@@ -7,6 +7,7 @@ With the .info index, a core is found from its `database` field instead, and
 the hand-tuned lists only decide the order.
 """
 
+import os
 import sys
 import tempfile
 import zipfile
@@ -139,6 +140,55 @@ def main():
     both_tables = sorted(set(libretro_systems.LIBRETRO_DB_BY_FOLDER)
                          & libretro_systems.NO_LIBRETRO_DB)
     check('no folder in both tables', both_tables, [])
+
+    # No local .info names a core: the download offer fetches the bundle.
+    import io
+    import time as _time
+    from romm_sync_engine import sync_core as SC
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as zf:
+        zf.writestr('supermodel_libretro.info', 'database = "Sega - Model 3"\n')
+    calls = []
+
+    class Resp:
+        content = buf.getvalue()
+
+        def raise_for_status(self):
+            pass
+
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as cache:
+        real_get, real_cache = SC.requests.get, SC.machine_cache_dir
+        SC.machine_cache_dir = lambda: Path(cache)
+        try:
+            SC.requests.get = lambda url, timeout=None: calls.append(url) or Resp()
+            ra = RetroArchInterface.__new__(RetroArchInterface)
+            ra.platform_core_map = {}
+            ra._info_dirs = lambda: [Path(d)]
+            ra.core_download_support = lambda: {'available': True}
+            ra.get_available_cores = lambda: {}
+            ra.list_downloadable_cores = lambda: {'supermodel': 1}
+            check('bundle fetched and used for the offer',
+                  ra.downloadable_cores_for_platform('Sega Model 3', 'model3'), ['supermodel'])
+            check('fetched once', len(calls), 1)
+            ra.downloadable_cores_for_platform('Sega Model 3', 'model3')
+            check('fresh bundle is not fetched again', len(calls), 1)
+
+            # A failed refresh keeps the old copy and backs off.
+            old = _time.time() - 2 * 86400
+            os.utime(Path(cache) / 'libretro_info.zip', (old, old))
+
+            def boom(url, timeout=None):
+                calls.append(url)
+                raise OSError('offline')
+            SC.requests.get = boom
+            ra._info_core_index_cache = None
+            ra._info_cores_for_slug = lambda slug: []
+            check('failed fetch keeps the old bundle',
+                  ra._info_bundle(fetch=True) is not None, True)
+            ra._info_bundle(fetch=True)
+            check('failed fetch backs off', len(calls), 2)
+        finally:
+            SC.requests.get, SC.machine_cache_dir = real_get, real_cache
 
     check('missing dir and bad zip never raise',
           libretro_systems.build_index(['/nonexistent'], '/nonexistent.zip'), {})

@@ -9493,10 +9493,7 @@ class RetroArchInterface:
         caches. Empty when neither exists; the hand-tuned lists still apply."""
         cached = getattr(self, '_info_core_index_cache', None)
         if cached is None:
-            try:
-                bundle = machine_cache_dir() / 'libretro_info.zip'
-            except Exception:
-                bundle = None
+            bundle = self._info_bundle()
             exts = {}
             cached = libretro_systems.build_index(self._info_dirs(), bundle, exts)
             self._info_core_index_cache = cached
@@ -9555,6 +9552,15 @@ class RetroArchInterface:
         index = self.list_downloadable_cores()
         if not index:
             return []
+        # No local .info file names a core for this platform (a bare RetroArch
+        # may ship none): fetch the buildbot's bundle so the offer isn't limited
+        # to the hand-tuned lists. Online already, since the listing above is.
+        if system_slug and not self._info_cores_for_slug(system_slug):
+            before = self._info_bundle()
+            before_mtime = before.stat().st_mtime if before else None
+            after = self._info_bundle(fetch=True)
+            if after and (not before or after.stat().st_mtime != before_mtime):
+                self._info_core_index_cache = None
         wanted = []
         for c in self._candidate_cores_for_platform(platform_name, system_slug):
             c = self._BUILDBOT_ALIASES.get(c, c)
@@ -12211,14 +12217,9 @@ class RetroArchInterface:
             if not info_dir.is_dir() or not os.access(info_dir, os.W_OK):
                 return
 
-            bundle = machine_cache_dir() / 'libretro_info.zip'
-            if (not bundle.exists()
-                    or time.time() - bundle.stat().st_mtime > 86400):
-                r = requests.get('https://buildbot.libretro.com/assets/frontend/info.zip',
-                                 timeout=30)
-                r.raise_for_status()
-                bundle.parent.mkdir(parents=True, exist_ok=True)
-                bundle.write_bytes(r.content)
+            bundle = self._info_bundle(fetch=True)
+            if not bundle:
+                return
 
             import zipfile
             name = f'{core_name}_libretro.info'
@@ -12229,6 +12230,31 @@ class RetroArchInterface:
                     (info_dir / name).write_bytes(z.read(member))
         except Exception:
             pass
+
+    _INFO_BUNDLE_URL = 'https://buildbot.libretro.com/assets/frontend/info.zip'
+
+    def _info_bundle(self, fetch=False):
+        """Path to the cached buildbot .info bundle, or None. With fetch=True a
+        missing or day-old bundle is downloaded first (~250 KB); a failed fetch
+        waits 10 minutes before the next try and keeps any older copy."""
+        try:
+            bundle = machine_cache_dir() / 'libretro_info.zip'
+        except Exception:
+            return None
+        fresh = bundle.exists() and time.time() - bundle.stat().st_mtime < 86400
+        failed_at = getattr(self, '_info_bundle_failed_at', None)
+        if fetch and not fresh and not (failed_at and time.time() - failed_at < 600):
+            try:
+                r = requests.get(self._INFO_BUNDLE_URL, timeout=30)
+                r.raise_for_status()
+                bundle.parent.mkdir(parents=True, exist_ok=True)
+                tmp = bundle.with_suffix('.zip.part')
+                tmp.write_bytes(r.content)
+                os.replace(tmp, bundle)   # never leave a half-written zip
+            except Exception as e:
+                self._info_bundle_failed_at = time.time()
+                print(f"⚠️  Could not fetch the libretro core info bundle: {e}")
+        return bundle if bundle.exists() else None
 
     def send_command(self, command):
         """Send UDP command to RetroArch"""
