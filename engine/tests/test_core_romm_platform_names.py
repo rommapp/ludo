@@ -50,7 +50,7 @@ def main():
     mgr.retroarch = SimpleNamespace(
         retroarch_executable='/usr/bin/retroarch',
         is_retrodeck_installation=lambda: False,
-        suggest_core_for_platform=lambda name, system_slug=None, platform_slug=None: (
+        suggest_core_for_platform=lambda name, system_slug=None, platform_slug=None, rom_path=None: (
             seen.append(platform_slug) or ('bluemsx', '/cores/bluemsx_libretro.so')))
     exe, opts = mgr._build_launch_command('/roms/g.rom', 'MSX2', 'msx2')
     check('shortcut passes slug', seen, ['msx2'])

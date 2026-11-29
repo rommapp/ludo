@@ -146,14 +146,29 @@ LIBRETRO_DB_BY_FOLDER = {
     'sega32x': ['Sega - 32X'],
     'sfc': ['Nintendo - Super Nintendo Entertainment System'],
     'sg-1000': ['Sega - SG-1000'],
+    'nomad': ['Sega - Mega Drive - Genesis'],  # Sega's handheld Genesis
 }
 
+# Folders Ludo knows that no libretro database names: standalone emulators
+# (switch, ps3, vita, …), MAME-only computers, or systems with no core.
+# test_core_info_lookup fails when a folder is in neither table, so a new
+# platform can't silently miss the .info lookup.
+NO_LIBRETRO_DB = frozenset([
+    'adam', 'android', 'apple2gs', 'archimedes', 'astrocde', 'atarijaguarcd',
+    'bbcmicro', 'c128', 'casioloopy', 'coco', 'crvision', 'daphne', 'dragon32',
+    'electron', 'fm7', 'fmtowns', 'gamate', 'gamecom', 'gmaster', 'gp32',
+    'hyperneogeo64', 'jaguarcd', 'mac', 'model2', 'playdate', 'playdia', 'ps3',
+    'ps4', 'pv1000', 'supracan', 'switch', 'switch2', 'ti83', 'ti99', 'vita',
+    'windows', 'xbox360', 'zxnext',
+])
+
 _DB_RE = re.compile(r'^\s*database\s*=\s*"([^"]*)"', re.M)
+_EXT_RE = re.compile(r'^\s*supported_extensions\s*=\s*"([^"]*)"', re.M)
 _EXPERIMENTAL_RE = re.compile(r'^\s*is_experimental\s*=\s*"true"', re.M)
 _SUFFIX = '_libretro.info'
 
 
-def _add(index, core, text, experimental):
+def _add(index, core, text, experimental, extensions):
     # *_launcher cores only hand off to a standalone emulator (dolphin_launcher).
     if core.endswith('_launcher'):
         return
@@ -162,6 +177,11 @@ def _add(index, core, text, experimental):
         return
     if _EXPERIMENTAL_RE.search(text):
         experimental.add(core)
+    if extensions is not None:
+        e = _EXT_RE.search(text)
+        exts = {x.strip().lower() for x in (e.group(1) if e else '').split('|') if x.strip()}
+        if exts:
+            extensions[core] = frozenset(exts)
     for db in m.group(1).split('|'):
         db = db.strip()
         if db and db.lower() != 'null':
@@ -170,10 +190,12 @@ def _add(index, core, text, experimental):
                 cores.append(core)
 
 
-def build_index(info_dirs=(), info_zip=None):
+def build_index(info_dirs=(), info_zip=None, extensions=None):
     """{database name: [core, ...]} from .info files in info_dirs and, for
     cores not found there, the buildbot's info.zip bundle. Core names are
     filenames minus `_libretro.info`, matching get_available_cores' keys.
+    When `extensions` is a dict, it is filled with {core: frozenset of file
+    types} for cores whose .info lists any.
     Never raises: unreadable files and a bad zip are skipped."""
     index = {}
     seen = set()
@@ -188,7 +210,7 @@ def build_index(info_dirs=(), info_zip=None):
             if core in seen:
                 continue
             try:
-                _add(index, core, f.read_text(errors='ignore'), experimental)
+                _add(index, core, f.read_text(errors='ignore'), experimental, extensions)
             except OSError:
                 continue
             seen.add(core)
@@ -202,7 +224,7 @@ def build_index(info_dirs=(), info_zip=None):
                     core = base[:-len(_SUFFIX)]
                     if core in seen:
                         continue
-                    _add(index, core, z.read(name).decode('utf-8', 'ignore'), experimental)
+                    _add(index, core, z.read(name).decode('utf-8', 'ignore'), experimental, extensions)
                     seen.add(core)
         except (OSError, zipfile.BadZipFile):
             pass
@@ -220,3 +242,20 @@ def cores_for_folder(index, folder):
             if c not in out:
                 out.append(c)
     return out
+
+
+# RetroArch unpacks these itself for most cores, and a folder is a multi-file
+# game; neither says anything about which core fits.
+_NEUTRAL_EXTS = {'', 'zip', '7z'}
+
+
+def core_accepts(extensions, core, rom_path):
+    """False only when the core's .info lists file types and this file's isn't
+    one of them. Unknown cores, folders and zip/7z always pass."""
+    if not rom_path:
+        return True
+    ext = os.path.splitext(str(rom_path))[1].lstrip('.').lower()
+    if ext in _NEUTRAL_EXTS or os.path.isdir(str(rom_path)):
+        return True
+    exts = extensions.get(core)
+    return not exts or ext in exts

@@ -7490,7 +7490,8 @@ class LudoBackend:
                     slug = (g.get('platform_slug')
                             or (g.get('romm_data') or {}).get('platform_slug'))
                     core, _ = ra.suggest_core_for_platform(
-                        self._platform_name_for(g), system_slug=slug)
+                        self._platform_name_for(g), system_slug=slug,
+                        rom_path=g.get('local_path'))
             except Exception:
                 pass
             auto = self._auto_sync
@@ -12481,7 +12482,8 @@ class LudoBackend:
                 slug = (game.get('platform_slug')
                         or (game.get('romm_data') or {}).get('platform_slug'))
                 core, _ = ra.suggest_core_for_platform(
-                    self._platform_name_for(game), system_slug=slug)
+                    self._platform_name_for(game), system_slug=slug,
+                    rom_path=game.get('local_path'))
         except Exception as e:
             logging.warning(f"could not resolve launch core: {e}")
         # Tell sync what this game is called on disk. RetroArch names saves and

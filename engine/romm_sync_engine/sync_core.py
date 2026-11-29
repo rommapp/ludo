@@ -9497,9 +9497,19 @@ class RetroArchInterface:
                 bundle = machine_cache_dir() / 'libretro_info.zip'
             except Exception:
                 bundle = None
-            cached = libretro_systems.build_index(self._info_dirs(), bundle)
+            exts = {}
+            cached = libretro_systems.build_index(self._info_dirs(), bundle, exts)
             self._info_core_index_cache = cached
+            self._info_core_exts_cache = exts
         return cached
+
+    def _core_fits_file(self, core, rom_path):
+        """Whether the core's .info accepts this file's type (True when unknown)."""
+        if not rom_path:
+            return True
+        self._info_core_index()
+        return libretro_systems.core_accepts(
+            getattr(self, '_info_core_exts_cache', None) or {}, core, rom_path)
 
     def _info_cores_for_slug(self, slug):
         """Cores whose .info says they run this platform. Takes a RomM slug
@@ -9553,7 +9563,7 @@ class RetroArchInterface:
         return [c for c in wanted if c not in installed and c in index]
 
     def suggest_core_for_platform(self, platform_name, system_slug=None,
-                                  platform_slug=None):
+                                  platform_slug=None, rom_path=None):
         """Suggest best core for a platform. `platform_slug` is the RomM slug,
         which the settings page pins under; `system_slug` the ROM's folder."""
         available_cores = self.get_available_cores()
@@ -9577,10 +9587,23 @@ class RetroArchInterface:
 
         # 3) Fall back to our hand-tuned exact/keyword guess map.
         return self._guess_core_for_platform(platform_name, available_cores,
-                                             platform_slug or system_slug)
+                                             platform_slug or system_slug, rom_path)
 
     def _guess_core_for_platform(self, platform_name, available_cores,
-                                 system_slug=None):
+                                 system_slug=None, rom_path=None):
+        if rom_path:
+            # Prefer a core whose .info takes this file type; if none does, keep
+            # the unfiltered answer so nothing that launched before stops.
+            fits = {c: p for c, p in available_cores.items()
+                    if self._core_fits_file(c, rom_path)}
+            if fits and fits != available_cores:
+                found = self._guess_core_for_platform(
+                    platform_name, fits, system_slug)
+                if found[0]:
+                    return found
+        return self._guess_core_unfiltered(platform_name, available_cores, system_slug)
+
+    def _guess_core_unfiltered(self, platform_name, available_cores, system_slug=None):
         """Hand-tuned exact + keyword core guessing (the last-resort fallback,
         used when there's no user override and no RetroDECK choice). Returns
         (core_key, core_path) or (None, None)."""
@@ -9814,7 +9837,7 @@ class RetroArchInterface:
         if not core_name and platform_name:
             core_name, _ = self.suggest_core_for_platform(
                 platform_name, system_slug=self._system_slug_from_path(rom_path),
-                platform_slug=platform_slug)
+                platform_slug=platform_slug, rom_path=rom_path)
             if not core_name:
                 # Name what's missing rather than just "none found": the caller
                 # surfaces this, and the core downloader can install it.
@@ -19522,7 +19545,8 @@ class AutoSyncManager:
         try:
             core, _ = self.retroarch.suggest_core_for_platform(
                 game.get('platform') or game.get('platform_name') or '',
-                system_slug=game.get('platform_slug') or None)
+                system_slug=game.get('platform_slug') or None,
+                rom_path=game.get('local_path'))
             return core
         except Exception:
             return None
@@ -22083,7 +22107,8 @@ class SteamShortcutManager:
 
         # Find the right core
         core_name, core_path = self.retroarch.suggest_core_for_platform(
-            platform_name, platform_slug, platform_slug=platform_slug)
+            platform_name, platform_slug, platform_slug=platform_slug,
+            rom_path=rom_path)
         if not core_name:
             return None, None
 

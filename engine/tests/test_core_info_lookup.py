@@ -98,6 +98,48 @@ def main():
         ra = ra_with(d, bundle)
         check('local .info beats bundle', ra._info_cores_for_slug('naomi'), [])
 
+    # File-type filter: a .chd skips a core whose .info doesn't list chd.
+    with tempfile.TemporaryDirectory() as d:
+        for core, exts in (('cartonly', 'bin|md'), ('cdcore', 'chd|cue'), ('anyfile', '')):
+            (Path(d) / f'{core}_libretro.info').write_text(
+                f'database = "Sega - Mega-CD - Sega CD"\nsupported_extensions = "{exts}"\n')
+        ra = ra_with(d, core_map={'Sega CD': ['cartonly', 'cdcore']})
+        exts = {}
+        ra._info_core_index_cache = libretro_systems.build_index([d], None, exts)
+        ra._info_core_exts_cache = exts
+        both = {'cartonly': '/c/a.so', 'cdcore': '/c/b.so'}
+        check('chd skips the core that cannot open it',
+              ra._guess_core_for_platform('Sega CD', both, 'segacd', '/r/Game.chd')[0], 'cdcore')
+        check('no path: order unchanged',
+              ra._guess_core_for_platform('Sega CD', both, 'segacd')[0], 'cartonly')
+        check('zip is never filtered',
+              ra._guess_core_for_platform('Sega CD', both, 'segacd', '/r/Game.zip')[0], 'cartonly')
+        check('nothing fits: unfiltered answer kept',
+              ra._guess_core_for_platform('Sega CD', {'cartonly': '/c/a.so'}, 'segacd',
+                                          '/r/Game.iso')[0], 'cartonly')
+        check('core with no listed types accepts anything',
+              ra._core_fits_file('anyfile', '/r/Game.iso'), True)
+
+    # 'wii' inside "Wii U" must not offer Dolphin for Wii U games.
+    ra = RetroArchInterface.__new__(RetroArchInterface)
+    ra.platform_core_map = {}
+    ra._info_core_index_cache = {}
+    check('Wii U gets no Dolphin', ra._candidate_cores_for_platform('Nintendo Wii U', 'wiiu'), [])
+    check('Wii still gets Dolphin', ra._candidate_cores_for_platform('Nintendo Wii', 'wii'), ['dolphin'])
+
+    # Every platform folder Ludo knows is mapped or explicitly has no core.
+    from romm_sync_engine.sync_core import ES_DE_FOLDER_BY_SLUG
+    from romm_sync_engine.platform_extensions import EXTENSIONS
+    known = set(ES_DE_FOLDER_BY_SLUG.values()) | set(EXTENSIONS)
+    unaccounted = sorted(f for f in known
+                         if f not in libretro_systems.LIBRETRO_DB_BY_FOLDER
+                         and f not in libretro_systems.NO_LIBRETRO_DB)
+    check('every known folder is in LIBRETRO_DB_BY_FOLDER or NO_LIBRETRO_DB',
+          unaccounted, [])
+    both_tables = sorted(set(libretro_systems.LIBRETRO_DB_BY_FOLDER)
+                         & libretro_systems.NO_LIBRETRO_DB)
+    check('no folder in both tables', both_tables, [])
+
     check('missing dir and bad zip never raise',
           libretro_systems.build_index(['/nonexistent'], '/nonexistent.zip'), {})
 
