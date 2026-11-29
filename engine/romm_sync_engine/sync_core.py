@@ -24,6 +24,7 @@ from .process_lock import ProcessLock
 from .owned_tasks import OwnedTasks
 from .save_channels import snapshots_supported
 from . import events as _events
+from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
                sigil_saves, switch_nsz, title_ids)
@@ -8475,6 +8476,7 @@ class RetroArchInterface:
         self._flatpak_installed_cache.clear()
         self._is_retrodeck_cache = None
         self._retrodeck_core_map_cache = None
+        self._info_core_index_cache = None
         self._resolve_installation()
         print(f"🔄 Emulator re-detected: {self.retroarch_executable or 'none'}")
         return self.emulator_status()
@@ -9391,7 +9393,8 @@ class RetroArchInterface:
         elif rd_default:
             resolved, source = rd_default, 'retrodeck'
         else:
-            guess, _ = self._guess_core_for_platform(platform_name, available_cores)
+            guess, _ = self._guess_core_for_platform(platform_name, available_cores,
+                                                     system_slug)
             resolved, source = (guess, 'guess') if guess else (None, 'none')
         platform_cores = self.installed_cores_for_platform(
             platform_name, system_slug, available_cores)
@@ -9446,7 +9449,65 @@ class RetroArchInterface:
                 for c in cores:
                     if c not in wanted:
                         wanted.append(c)
+        # Cores the hand-tuned lists don't name, from RetroArch's .info files.
+        for c in self._info_cores_for_slug(system_slug):
+            if c not in wanted:
+                wanted.append(c)
         return wanted
+
+    def _info_dirs(self):
+        """Folders that may hold RetroArch's core .info files, most specific
+        first. Missing ones are fine; build_index skips them."""
+        dirs = []
+        try:
+            setting = self.get_retroarch_config_setting('libretro_info_path', '') or ''
+        except Exception:
+            setting = ''
+        cfg_dir = None
+        try:
+            cfg_dir = self.find_retroarch_config_dir()
+        except Exception:
+            pass
+        if setting:
+            # ':' is RetroArch's shorthand for its own folder.
+            if setting.startswith(':') and cfg_dir:
+                setting = str(Path(cfg_dir) / setting.lstrip(':/\\'))
+            dirs.append(Path(os.path.expanduser(setting)))
+        if cfg_dir:
+            dirs.append(Path(cfg_dir) / 'info')
+        cores_dir = getattr(self, 'cores_dir', None)
+        if cores_dir:
+            dirs += [Path(cores_dir), Path(cores_dir).parent / 'info']
+        home = Path.home()
+        for root in (home / '.local/share/flatpak', Path('/var/lib/flatpak')):
+            for app in ('org.libretro.RetroArch', 'net.retrodeck.retrodeck'):
+                base = root / 'app' / app / 'current/active/files'
+                dirs += [base / 'share/libretro/info', base / 'retrodeck/info']
+        dirs += [home / '.local/share/Steam/steamapps/common/RetroArch/info',
+                 Path('/usr/share/libretro/info'), Path('/usr/lib/libretro/info')]
+        return dirs
+
+    def _info_core_index(self):
+        """{libretro database name: [core, ...]}, built once per process from
+        the .info files, falling back to the buildbot bundle _fetch_core_info
+        caches. Empty when neither exists; the hand-tuned lists still apply."""
+        cached = getattr(self, '_info_core_index_cache', None)
+        if cached is None:
+            try:
+                bundle = machine_cache_dir() / 'libretro_info.zip'
+            except Exception:
+                bundle = None
+            cached = libretro_systems.build_index(self._info_dirs(), bundle)
+            self._info_core_index_cache = cached
+        return cached
+
+    def _info_cores_for_slug(self, slug):
+        """Cores whose .info says they run this platform. Takes a RomM slug
+        or an ES-DE folder name."""
+        if not slug:
+            return []
+        return libretro_systems.cores_for_folder(
+            self._info_core_index(), platform_folder_name(slug))
 
     def installed_cores_for_platform(self, platform_name, system_slug=None,
                                      available_cores=None):
@@ -9515,9 +9576,11 @@ class RetroArchInterface:
                 return rd_core, available_cores[rd_core]
 
         # 3) Fall back to our hand-tuned exact/keyword guess map.
-        return self._guess_core_for_platform(platform_name, available_cores)
+        return self._guess_core_for_platform(platform_name, available_cores,
+                                             platform_slug or system_slug)
 
-    def _guess_core_for_platform(self, platform_name, available_cores):
+    def _guess_core_for_platform(self, platform_name, available_cores,
+                                 system_slug=None):
         """Hand-tuned exact + keyword core guessing (the last-resort fallback,
         used when there's no user override and no RetroDECK choice). Returns
         (core_key, core_path) or (None, None)."""
@@ -9539,6 +9602,12 @@ class RetroArchInterface:
                 if core in available_cores:
                     print(f"✅ Found fuzzy match core: {core}")
                     return core, available_cores[core]
+
+        # A core none of the lists name, found through its .info file.
+        for core in self._info_cores_for_slug(system_slug):
+            if core in available_cores:
+                print(f"✅ Found core from its .info file: {core}")
+                return core, available_cores[core]
 
         print(f"❌ No suitable core found for platform: {platform_name}")
         print(f"Available cores: {list(available_cores.keys())}")
@@ -12095,6 +12164,7 @@ class RetroArchInterface:
         if not self.cores_dir:
             self.cores_dir = dest_dir
         self._fetch_core_info(core_name)
+        self._info_core_index_cache = None
         print(f"✅ Installed core {core_name} → {final}")
         return {'success': True, 'core': core_name, 'path': str(final)}
 

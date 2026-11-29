@@ -31,6 +31,7 @@ def check(name, got, want):
 def candidates(name, slug):
     ra = RetroArchInterface.__new__(RetroArchInterface)
     ra.platform_core_map = {}
+    ra._info_core_index_cache = {}  # hand-tuned lists only; no real .info files
     return ra._candidate_cores_for_platform(name, slug)
 
 
