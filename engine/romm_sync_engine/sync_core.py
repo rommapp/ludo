@@ -21,6 +21,7 @@ from .process_lock import ProcessLock
 from .owned_tasks import OwnedTasks
 from .save_channels import snapshots_supported
 from . import events as _events
+from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
                sigil_saves, switch_nsz, title_ids)
@@ -8305,6 +8306,7 @@ class RetroArchInterface:
         self._flatpak_installed_cache.clear()
         self._is_retrodeck_cache = None
         self._retrodeck_core_map_cache = None
+        self._info_core_index_cache = None
         self._resolve_installation()
         print(f"🔄 Emulator re-detected: {self.retroarch_executable or 'none'}")
         return self.emulator_status()
@@ -9221,7 +9223,8 @@ class RetroArchInterface:
         elif rd_default:
             resolved, source = rd_default, 'retrodeck'
         else:
-            guess, _ = self._guess_core_for_platform(platform_name, available_cores)
+            guess, _ = self._guess_core_for_platform(platform_name, available_cores,
+                                                     system_slug)
             resolved, source = (guess, 'guess') if guess else (None, 'none')
         platform_cores = self.installed_cores_for_platform(
             platform_name, system_slug, available_cores)
@@ -9276,7 +9279,72 @@ class RetroArchInterface:
                 for c in cores:
                     if c not in wanted:
                         wanted.append(c)
+        # Cores the hand-tuned lists don't name, from RetroArch's .info files.
+        for c in self._info_cores_for_slug(system_slug):
+            if c not in wanted:
+                wanted.append(c)
         return wanted
+
+    def _info_dirs(self):
+        """Folders that may hold RetroArch's core .info files, most specific
+        first. Missing ones are fine; build_index skips them."""
+        dirs = []
+        try:
+            setting = self.get_retroarch_config_setting('libretro_info_path', '') or ''
+        except Exception:
+            setting = ''
+        cfg_dir = None
+        try:
+            cfg_dir = self.find_retroarch_config_dir()
+        except Exception:
+            pass
+        if setting:
+            # ':' is RetroArch's shorthand for its own folder.
+            if setting.startswith(':') and cfg_dir:
+                setting = str(Path(cfg_dir) / setting.lstrip(':/\\'))
+            dirs.append(Path(os.path.expanduser(setting)))
+        if cfg_dir:
+            dirs.append(Path(cfg_dir) / 'info')
+        cores_dir = getattr(self, 'cores_dir', None)
+        if cores_dir:
+            dirs += [Path(cores_dir), Path(cores_dir).parent / 'info']
+        home = Path.home()
+        for root in (home / '.local/share/flatpak', Path('/var/lib/flatpak')):
+            for app in ('org.libretro.RetroArch', 'net.retrodeck.retrodeck'):
+                base = root / 'app' / app / 'current/active/files'
+                dirs += [base / 'share/libretro/info', base / 'retrodeck/info']
+        dirs += [home / '.local/share/Steam/steamapps/common/RetroArch/info',
+                 Path('/usr/share/libretro/info'), Path('/usr/lib/libretro/info')]
+        return dirs
+
+    def _info_core_index(self):
+        """{libretro database name: [core, ...]}, built once per process from
+        the .info files, falling back to the buildbot bundle _fetch_core_info
+        caches. Empty when neither exists; the hand-tuned lists still apply."""
+        cached = getattr(self, '_info_core_index_cache', None)
+        if cached is None:
+            bundle = self._info_bundle()
+            exts = {}
+            cached = libretro_systems.build_index(self._info_dirs(), bundle, exts)
+            self._info_core_index_cache = cached
+            self._info_core_exts_cache = exts
+        return cached
+
+    def _core_fits_file(self, core, rom_path):
+        """Whether the core's .info accepts this file's type (True when unknown)."""
+        if not rom_path:
+            return True
+        self._info_core_index()
+        return libretro_systems.core_accepts(
+            getattr(self, '_info_core_exts_cache', None) or {}, core, rom_path)
+
+    def _info_cores_for_slug(self, slug):
+        """Cores whose .info says they run this platform. Takes a RomM slug
+        or an ES-DE folder name."""
+        if not slug:
+            return []
+        return libretro_systems.cores_for_folder(
+            self._info_core_index(), platform_folder_name(slug))
 
     def installed_cores_for_platform(self, platform_name, system_slug=None,
                                      available_cores=None):
@@ -9314,6 +9382,15 @@ class RetroArchInterface:
         index = self.list_downloadable_cores()
         if not index:
             return []
+        # No local .info file names a core for this platform (a bare RetroArch
+        # may ship none): fetch the buildbot's bundle so the offer isn't limited
+        # to the hand-tuned lists. Online already, since the listing above is.
+        if system_slug and not self._info_cores_for_slug(system_slug):
+            before = self._info_bundle()
+            before_mtime = before.stat().st_mtime if before else None
+            after = self._info_bundle(fetch=True)
+            if after and (not before or after.stat().st_mtime != before_mtime):
+                self._info_core_index_cache = None
         wanted = []
         for c in self._candidate_cores_for_platform(platform_name, system_slug):
             c = self._BUILDBOT_ALIASES.get(c, c)
@@ -9322,7 +9399,7 @@ class RetroArchInterface:
         return [c for c in wanted if c not in installed and c in index]
 
     def suggest_core_for_platform(self, platform_name, system_slug=None,
-                                  platform_slug=None):
+                                  platform_slug=None, rom_path=None):
         """Suggest best core for a platform. `platform_slug` is the RomM slug,
         which the settings page pins under; `system_slug` the ROM's folder."""
         available_cores = self.get_available_cores()
@@ -9345,9 +9422,24 @@ class RetroArchInterface:
                 return rd_core, available_cores[rd_core]
 
         # 3) Fall back to our hand-tuned exact/keyword guess map.
-        return self._guess_core_for_platform(platform_name, available_cores)
+        return self._guess_core_for_platform(platform_name, available_cores,
+                                             platform_slug or system_slug, rom_path)
 
-    def _guess_core_for_platform(self, platform_name, available_cores):
+    def _guess_core_for_platform(self, platform_name, available_cores,
+                                 system_slug=None, rom_path=None):
+        if rom_path:
+            # Prefer a core whose .info takes this file type; if none does, keep
+            # the unfiltered answer so nothing that launched before stops.
+            fits = {c: p for c, p in available_cores.items()
+                    if self._core_fits_file(c, rom_path)}
+            if fits and fits != available_cores:
+                found = self._guess_core_for_platform(
+                    platform_name, fits, system_slug)
+                if found[0]:
+                    return found
+        return self._guess_core_unfiltered(platform_name, available_cores, system_slug)
+
+    def _guess_core_unfiltered(self, platform_name, available_cores, system_slug=None):
         """Hand-tuned exact + keyword core guessing (the last-resort fallback,
         used when there's no user override and no RetroDECK choice). Returns
         (core_key, core_path) or (None, None)."""
@@ -9369,6 +9461,12 @@ class RetroArchInterface:
                 if core in available_cores:
                     print(f"✅ Found fuzzy match core: {core}")
                     return core, available_cores[core]
+
+        # A core none of the lists name, found through its .info file.
+        for core in self._info_cores_for_slug(system_slug):
+            if core in available_cores:
+                print(f"✅ Found core from its .info file: {core}")
+                return core, available_cores[core]
 
         print(f"❌ No suitable core found for platform: {platform_name}")
         print(f"Available cores: {list(available_cores.keys())}")
@@ -9426,6 +9524,10 @@ class RetroArchInterface:
             # exact map above does not hold.
             'dreamcast': ['flycast', 'redream'],
             'wii': ['dolphin'],
+            # Wii U runs on standalone Cemu, not Dolphin. Listing it makes
+            # 'wii' a substring of a longer hit, so it's dropped for "Wii U".
+            'wii u': [],
+            'wiiu': [],
             'gamecube': ['dolphin'],
             'saturn': ['beetle_saturn', 'mednafen_saturn', 'yabasanshiro', 'yabause', 'kronos'],
             'master system': ['genesis_plus_gx', 'picodrive'],
@@ -9571,7 +9673,7 @@ class RetroArchInterface:
         if not core_name and platform_name:
             core_name, _ = self.suggest_core_for_platform(
                 platform_name, system_slug=self._system_slug_from_path(rom_path),
-                platform_slug=platform_slug)
+                platform_slug=platform_slug, rom_path=rom_path)
             if not core_name:
                 # Name what's missing rather than just "none found": the caller
                 # surfaces this, and the core downloader can install it.
@@ -11851,6 +11953,7 @@ class RetroArchInterface:
         if not self.cores_dir:
             self.cores_dir = dest_dir
         self._fetch_core_info(core_name)
+        self._info_core_index_cache = None
         print(f"✅ Installed core {core_name} → {final}")
         return {'success': True, 'core': core_name, 'path': str(final)}
 
@@ -11874,14 +11977,9 @@ class RetroArchInterface:
             if not info_dir.is_dir() or not os.access(info_dir, os.W_OK):
                 return
 
-            bundle = machine_cache_dir() / 'libretro_info.zip'
-            if (not bundle.exists()
-                    or time.time() - bundle.stat().st_mtime > 86400):
-                r = requests.get('https://buildbot.libretro.com/assets/frontend/info.zip',
-                                 timeout=30)
-                r.raise_for_status()
-                bundle.parent.mkdir(parents=True, exist_ok=True)
-                bundle.write_bytes(r.content)
+            bundle = self._info_bundle(fetch=True)
+            if not bundle:
+                return
 
             import zipfile
             name = f'{core_name}_libretro.info'
@@ -11892,6 +11990,31 @@ class RetroArchInterface:
                     (info_dir / name).write_bytes(z.read(member))
         except Exception:
             pass
+
+    _INFO_BUNDLE_URL = 'https://buildbot.libretro.com/assets/frontend/info.zip'
+
+    def _info_bundle(self, fetch=False):
+        """Path to the cached buildbot .info bundle, or None. With fetch=True a
+        missing or day-old bundle is downloaded first (~250 KB); a failed fetch
+        waits 10 minutes before the next try and keeps any older copy."""
+        try:
+            bundle = machine_cache_dir() / 'libretro_info.zip'
+        except Exception:
+            return None
+        fresh = bundle.exists() and time.time() - bundle.stat().st_mtime < 86400
+        failed_at = getattr(self, '_info_bundle_failed_at', None)
+        if fetch and not fresh and not (failed_at and time.time() - failed_at < 600):
+            try:
+                r = requests.get(self._INFO_BUNDLE_URL, timeout=30)
+                r.raise_for_status()
+                bundle.parent.mkdir(parents=True, exist_ok=True)
+                tmp = bundle.with_suffix('.zip.part')
+                tmp.write_bytes(r.content)
+                os.replace(tmp, bundle)   # never leave a half-written zip
+            except Exception as e:
+                self._info_bundle_failed_at = time.time()
+                print(f"⚠️  Could not fetch the libretro core info bundle: {e}")
+        return bundle if bundle.exists() else None
 
     def send_command(self, command):
         """Send UDP command to RetroArch"""
@@ -19017,7 +19140,8 @@ class AutoSyncManager:
         try:
             core, _ = self.retroarch.suggest_core_for_platform(
                 game.get('platform') or game.get('platform_name') or '',
-                system_slug=game.get('platform_slug') or None)
+                system_slug=game.get('platform_slug') or None,
+                rom_path=game.get('local_path'))
             return core
         except Exception:
             return None
@@ -21550,7 +21674,8 @@ class SteamShortcutManager:
 
         # Find the right core
         core_name, core_path = self.retroarch.suggest_core_for_platform(
-            platform_name, platform_slug, platform_slug=platform_slug)
+            platform_name, platform_slug, platform_slug=platform_slug,
+            rom_path=rom_path)
         if not core_name:
             return None, None
 
