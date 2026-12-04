@@ -7722,8 +7722,13 @@ class RetroArchInterface:
             'pcee2': 'PCEE2',
             'play': 'Play!',
             
-            # GameCube cores
-            'dolphin': 'Dolphin',
+            # GameCube cores. The libretro core names itself "dolphin-emu", and
+            # that is the folder RetroArch sorts its states (and saves) into;
+            # "Dolphin" is only the display name, and states moved there were
+            # never found again by the core.
+            'dolphin': 'dolphin-emu',
+            'dolphin_emu': 'dolphin-emu',
+            'dolphin-emu': 'dolphin-emu',
             
             # Dreamcast cores
             'flycast': 'Flycast',
@@ -7752,7 +7757,6 @@ class RetroArchInterface:
             'melondsds': 'melonDS DS',
             'melonds_ds': 'melonDS DS',
             'citra': 'Citra',
-            'dolphin': 'Dolphin',
             'flycast': 'Flycast',
         }
 
