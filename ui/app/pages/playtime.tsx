@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { t } from "../i18n";
 import { _forceGamepadFocus } from "../shell";
 import { Focusable, GamepadButton } from "@ludo/host";
 import { FaCalendarAlt, FaChevronLeft, FaChevronRight, FaCloudDownloadAlt, FaCloudUploadAlt, FaGamepad, FaLayerGroup, FaTrophy } from "react-icons/fa";
@@ -19,7 +20,7 @@ import { MonthlyRecap, clearReturnToRecap, recapBumper, takeReturnToRecap } from
 // sections and their wording follow Argosy's Play Time screen; the layout uses
 // the width a TV or desktop has, where Argosy stacks for a phone.
 
-const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_NAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => t(`day.${d}`));
 const PLATFORM_COLORS = ['#ef4444', '#22c55e', '#eab308', '#38bdf8', '#f472b6', '#a78bfa'];
 const OTHERS = 'rgba(255,255,255,0.3)';
 
@@ -32,14 +33,14 @@ function hourLabel(h: number) {
 }
 
 function ago(ts: number | null | undefined) {
-  if (!ts) return 'Never';
+  if (!ts) return t('time.never');
   const s = Math.max(0, Date.now() / 1000 - ts);
-  if (s < 60) return 'Just now';
+  if (s < 60) return t('time.justNow');
   if (s < 3600) return `${Math.floor(s / 60)} minutes ago`;
   const d = new Date(ts * 1000);
   const today = new Date();
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (d.toDateString() === today.toDateString()) return `Today, ${time}`;
+  if (d.toDateString() === today.toDateString()) return t('time.todayAt', { time });
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + `, ${time}`;
 }
 
@@ -85,7 +86,7 @@ function Calendar({ days }: { days: Record<string, [number, number]> }) {
     const [ms, n] = days[key] || [0, 0];
     const level = ms ? 0.25 + 0.75 * Math.min(1, ms / max) : 0;
     cells.push(
-      <div key={key} title={ms ? `${fmtPlayTime(ms)} · ${n}x` : 'Nothing played'} style={{
+      <div key={key} title={ms ? `${fmtPlayTime(ms)} · ${n}x` : t('play.nothingPlayed')} style={{
         height: '38px', borderRadius: '7px', padding: '4px 6px',
         background: ms ? `rgba(139,116,232,${level})` : 'rgba(255,255,255,0.04)',
         boxShadow: key === todayKey ? `inset 0 0 0 1.5px ${V2.brand}` : 'none',
@@ -146,7 +147,7 @@ function Waveform({ wave }: { wave: number[] }) {
   return (
     <div style={{ ...card, padding: '14px 18px 10px' }}>
       <div style={{ display: 'flex', fontSize: '12px', color: V2.fgMuted, marginBottom: '6px' }}>
-        <span>Played time by hour of the week</span>
+        <span>{t('play.byHourOfWeek')}</span>
         <span style={{ marginLeft: 'auto', color: V2.brandHover, fontWeight: 700 }}>
           Peak {DAY_NAMES[Math.floor(peak / 24)]} {hourLabel(peak % 24)}
         </span>
@@ -190,7 +191,7 @@ function Waveform({ wave }: { wave: number[] }) {
       </svg>
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: V2.fgMuted, marginTop: '2px' }}>
         <span style={{ width: '14px', height: '10px', borderRadius: '2px', background: 'rgba(161,143,255,0.18)' }} />
-        Evenings, 6 PM – midnight
+        {t('play.evenings')}
       </div>
     </div>
   );
@@ -248,21 +249,21 @@ function Mosaic({ games }: { games: any[] }) {
         const colMs = col.reduce((a, t) => a + t.ms, 0);
         return (
           <div key={ci} style={{ flex: Math.max(colMs / total, 0.06), display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
-            {col.map((t, ti) => (
+            {col.map((tile, ti) => (
               <div key={ti} style={{
-                flex: t.ms / colMs, position: 'relative', borderRadius: V2.radiusArt, overflow: 'hidden',
-                background: t.g ? V2.coverPlaceholder : 'rgba(255,255,255,0.08)',
+                flex: tile.ms / colMs, position: 'relative', borderRadius: V2.radiusArt, overflow: 'hidden',
+                background: tile.g ? V2.coverPlaceholder : 'rgba(255,255,255,0.08)',
               }}>
-                {t.g ? (
+                {tile.g ? (
                   <>
-                    <div style={{ position: 'absolute', inset: 0 }}><GameCover romId={t.g.rom_id} hasCover large radius="0" /></div>
+                    <div style={{ position: 'absolute', inset: 0 }}><GameCover romId={tile.g.rom_id} hasCover large radius="0" /></div>
                     <span style={{
                       position: 'absolute', left: '7px', bottom: '5px', fontSize: '11px', fontWeight: 800,
                       color: V2.fg, textShadow: '0 1px 3px #000',
-                    }}>{fmtPlayTime(t.g.ms).split(' ')[0]}</span>
+                    }}>{fmtPlayTime(tile.g.ms).split(' ')[0]}</span>
                   </>
                 ) : (
-                  <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 700, color: V2.fgMuted }}>Others</div>
+                  <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 700, color: V2.fgMuted }}>{t('play.others')}</div>
                 )}
               </div>
             ))}
@@ -289,7 +290,7 @@ let _focusRowAfterDelete: number | null = null;
 function GameRow({ g, index, first, last, maxMs, onDeleted }: { g: any; index: number; first: boolean; last: boolean; maxMs: number; onDeleted: () => void }) {
   const { active, highlightHandlers } = useRowHighlight();
   const [armed, setArmed] = useState(false);
-  const name = g.name || 'Unknown game';
+  const name = g.name || t('play.unknownGame');
   const open = () => { _returnToList = 'games'; openGameById(g.rom_id, name, '/romm-sync-playtime'); };
   const del = async () => {
     if (!armed) { setArmed(true); return; }
@@ -297,7 +298,7 @@ function GameRow({ g, index, first, last, maxMs, onDeleted }: { g: any; index: n
     const r = await playTimeDeleteGame(g.rom_id).catch(() => null);
     if (r?.success) {
       _focusRowAfterDelete = index;
-      toaster.toast({ title: 'Play records deleted', body: name });
+      toaster.toast({ title: t('play.recordsDeleted'), body: name });
       onDeleted();
     }
   };
@@ -307,7 +308,7 @@ function GameRow({ g, index, first, last, maxMs, onDeleted }: { g: any; index: n
       onActivate={open}
       onClick={open}
       onOptionsButton={del}
-      onOptionsActionDescription={armed ? 'Confirm delete' : 'Delete play records'}
+      onOptionsActionDescription={armed ? t('menu.confirmDelete') : t('play.deleteRecords')}
       {...highlightHandlers}
       onBlur={(e: any) => { setArmed(false); (highlightHandlers as any).onBlur?.(e); }}
       style={{
@@ -326,8 +327,8 @@ function GameRow({ g, index, first, last, maxMs, onDeleted }: { g: any; index: n
         <div style={{ fontSize: '14px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
         <div style={{ fontSize: '12px', color: armed ? V2.danger : V2.fgMuted }}>
           {armed
-            ? 'All play history for this game is removed from this device. Press again to delete.'
-            : `${g.platform || 'Unknown platform'} · ${g.sessions} ${g.sessions === 1 ? 'session' : 'sessions'} · Last played ${new Date(g.last * 1000).toLocaleDateString()}`}
+            ? t('play.deleteArmed')
+            : `${g.platform || t('removed.unknownPlatform')} · ${t('play.sessions', { count: g.sessions })} · ${t('play.lastPlayedOn', { date: new Date(g.last * 1000).toLocaleDateString() })}`}
         </div>
         <ShareBar share={g.ms / maxMs} color={V2.brand} />
       </div>
@@ -453,8 +454,8 @@ export function PlayTimePage() {
   }, []);
 
   const back = () => (recap ? (clearReturnToRecap(), setRecap(null)) : list ? setList(null) : libBack('/romm-sync-settings'));
-  const title = recap ? 'Monthly recap' : list === 'platforms' ? 'By platform' : list === 'devices' ? 'By device'
-    : list === 'games' ? 'Top games' : 'Play time';
+  const title = recap ? t('play.monthlyRecap') : list === 'platforms' ? t('play.byPlatform') : list === 'devices' ? t('play.byDevice')
+    : list === 'games' ? t('play.topGames') : t('settings.playTime');
 
   const act = async (which: 'upload' | 'refresh') => {
     if (busy) return;
@@ -462,9 +463,9 @@ export function PlayTimePage() {
     const r = await (which === 'upload' ? playTimeUpload() : playTimeRefresh()).catch(() => null);
     setBusy(null);
     if (!r) return;
-    if (!r.success) toaster.toast({ title: 'Play time', body: r.message });
-    else if (which === 'upload') toaster.toast({ title: 'Play time', body: `Sent ${r.sent}, ${r.duplicates} already on RomM, ${r.failed} refused` });
-    else toaster.toast({ title: 'Play time', body: `${r.added} ${r.added === 1 ? 'session' : 'sessions'} from ${r.devices} ${r.devices === 1 ? 'device' : 'devices'}` });
+    if (!r.success) toaster.toast({ title: t('settings.playTime'), body: r.message });
+    else if (which === 'upload') toaster.toast({ title: t('settings.playTime'), body: t('play.uploadResult', { sent: r.sent, duplicates: r.duplicates, failed: r.failed }) });
+    else toaster.toast({ title: t('settings.playTime'), body: `${t('play.sessions', { count: r.added })} ${t('play.fromDevices', { count: r.devices })}` });
     load();
   };
 
@@ -475,77 +476,77 @@ export function PlayTimePage() {
   const lm = data?.last_month;
 
   const body = !data ? (
-    <div style={{ color: V2.fgMuted, fontSize: '13px', padding: '40px 2px' }}>Reading sessions…</div>
+    <div style={{ color: V2.fgMuted, fontSize: '13px', padding: '40px 2px' }}>{t('play.readingSessions')}</div>
   ) : recap ? (
     <MonthlyRecap month={recap} onMonth={setRecap} navSlot={navSlot} />
   ) : list ? (
     <ListView kind={list} data={data} onDeleted={load} />
   ) : !data.has_data ? (
     <div style={{ ...card, padding: '28px', marginTop: '8px' }}>
-      <div style={{ fontSize: '16px', fontWeight: 700 }}>No play sessions yet</div>
+      <div style={{ fontSize: '16px', fontWeight: 700 }}>{t('play.noSessions')}</div>
       <div style={{ fontSize: '13px', color: V2.fgMuted, marginTop: '6px', maxWidth: '560px', lineHeight: 1.5 }}>
-        Play a game and your patterns will build up here. Refresh from RomM to include sessions from your other devices.
+        {t('play.noSessionsHint')}
       </div>
     </div>
   ) : (
     <>
-      <Section title="Activity">
+      <Section title={t('play.activity')}>
         <div style={{ ...card, padding: '16px 18px', display: 'flex', gap: '28px' }}>
           <div style={{ width: '260px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px 14px', alignContent: 'start' }}>
-            <Fact label="Played" value={fmtPlayTime(s.total_ms)} sub={`Across ${s.window_days} ${s.window_days === 1 ? 'day' : 'days'}`} />
-            <Fact label="Platforms" value={s.platforms} />
-            <Fact label="Busiest hour" value={bh ? `${DAY_NAMES[bh.weekday]} ${hourLabel(bh.hour)}` : '—'} />
-            <Fact label="Most played on" value={s.most_played_on || '—'} />
-            <Fact label="Current streak" value={`${s.current_streak} ${s.current_streak === 1 ? 'day' : 'days'}`} />
-            <Fact label="Longest streak" value={`${s.longest_streak} ${s.longest_streak === 1 ? 'day' : 'days'}`}
+            <Fact label={t('play.played')} value={fmtPlayTime(s.total_ms)} sub={t('play.acrossDays', { count: s.window_days })} />
+            <Fact label={t('home.platforms')} value={s.platforms} />
+            <Fact label={t('play.busiestHour')} value={bh ? `${DAY_NAMES[bh.weekday]} ${hourLabel(bh.hour)}` : '—'} />
+            <Fact label={t('play.mostPlayedOn')} value={s.most_played_on || '—'} />
+            <Fact label={t('play.currentStreak')} value={t('play.days', { count: s.current_streak })} />
+            <Fact label={t('play.longestStreak')} value={t('play.days', { count: s.longest_streak })}
               sub={s.longest_streak_range && s.longest_streak > 1 ? `${shortDate(s.longest_streak_range[0])} – ${shortDate(s.longest_streak_range[1])}` : undefined} />
           </div>
           <Calendar days={data.calendar} />
         </div>
       </Section>
 
-      <Section title="When you play">
+      <Section title={t('play.whenYouPlay')}>
         <Waveform wave={data.wave} />
       </Section>
 
       <div style={{ display: 'flex', gap: '14px' }}>
-        <Section title="Platforms" style={{ flex: 1 }}>
+        <Section title={t('home.platforms')} style={{ flex: 1 }}>
           <div style={bandCard}>
-            <Band parts={topWithOthers(data.platforms, 3, PLATFORM_COLORS, 'Other platforms')} />
-            <V2CardRow divider last icon={<FaLayerGroup size={14} />} title="By platform"
+            <Band parts={topWithOthers(data.platforms, 3, PLATFORM_COLORS, t('play.otherPlatforms'))} />
+            <V2CardRow divider last icon={<FaLayerGroup size={14} />} title={t('play.byPlatform')}
               subtitle={`${data.platforms.length} ${data.platforms.length === 1 ? 'platform' : 'platforms'}`}
               onClick={() => setList('platforms')} right={chevron} />
           </div>
         </Section>
-        <Section title="Devices" style={{ flex: 1 }}>
+        <Section title={t('play.devices')} style={{ flex: 1 }}>
           <div style={bandCard}>
-            <Band parts={topWithOthers(data.devices, 4, DEVICE_COLORS, 'Other devices')} />
-            <V2CardRow divider last icon={<FaGamepad size={14} />} title="By device"
+            <Band parts={topWithOthers(data.devices, 4, DEVICE_COLORS, t('play.otherDevices'))} />
+            <V2CardRow divider last icon={<FaGamepad size={14} />} title={t('play.byDevice')}
               subtitle={`${data.devices.length} ${data.devices.length === 1 ? 'device' : 'devices'}`}
               onClick={() => setList('devices')} right={chevron} />
           </div>
         </Section>
       </div>
 
-      <Section title="What you play">
+      <Section title={t('play.whatYouPlay')}>
         <div style={card}>
           <Mosaic games={data.games} />
-          <V2CardRow divider last icon={<FaTrophy size={14} />} title="Top games"
+          <V2CardRow divider last icon={<FaTrophy size={14} />} title={t('play.topGames')}
             subtitle={`${data.games.length} ${data.games.length === 1 ? 'game' : 'games'}`}
             onClick={() => setList('games')} right={chevron} />
         </div>
       </Section>
 
       <div style={{ display: 'flex', gap: '14px' }}>
-        <Section title="Quick facts" style={{ flex: 1.6 }}>
+        <Section title={t('play.quickFacts')} style={{ flex: 1.6 }}>
           <div style={card}>
             {([
-              ['Average session', fmtPlayTime(f.average_ms)],
-              ['Longest session', fmtPlayTime(f.longest_ms)],
-              ['Sessions', String(f.sessions)],
-              ['Days played', `${f.days_played} of ${f.days_window}`],
-              ['Per day played', fmtPlayTime(f.per_day_ms)],
-              ['Busiest day', f.busiest_day ? `${shortDate(f.busiest_day.date)} · ${fmtPlayTime(f.busiest_day.ms)}` : 'None yet'],
+              [t('play.averageSession'), fmtPlayTime(f.average_ms)],
+              [t('play.longestSession'), fmtPlayTime(f.longest_ms)],
+              [t('play.sessionsLabel'), String(f.sessions)],
+              [t('play.daysPlayed'), t('play.ofDays', { played: f.days_played, total: f.days_window })],
+              [t('play.perDayPlayed'), fmtPlayTime(f.per_day_ms)],
+              [t('play.busiestDay'), f.busiest_day ? `${shortDate(f.busiest_day.date)} · ${fmtPlayTime(f.busiest_day.ms)}` : t('play.noneYet')],
             ] as [string, string][]).map(([k, v], i) => (
               <div key={k} style={{ display: 'flex', padding: '11px 16px', borderTop: i ? `1px solid ${V2.border}` : 'none' }}>
                 <span style={{ fontSize: '13px', color: V2.fg2 }}>{k}</span>
@@ -554,13 +555,13 @@ export function PlayTimePage() {
             ))}
           </div>
         </Section>
-        <Section title="Last month" style={{ flex: 1 }}>
+        <Section title={t('play.lastMonth')} style={{ flex: 1 }}>
           <LastMonthCard onOpen={() => openRecap(lm.month.slice(0, 7))}>
             <div style={{ fontSize: '15px', fontWeight: 800 }}>
               {new Date(lm.month + 'T00:00:00').toLocaleDateString([], { month: 'long', year: 'numeric' })}
             </div>
             <div style={{ fontSize: '12px', color: V2.fg2, marginTop: '4px' }}>
-              {lm.sessions ? `${fmtPlayTime(lm.total_ms)} over ${lm.sessions} ${lm.sessions === 1 ? 'session' : 'sessions'}` : 'Nothing played'}
+              {lm.sessions ? t('play.overSessions', { time: fmtPlayTime(lm.total_ms), count: lm.sessions }) : t('play.nothingPlayed')}
             </div>
             <div style={{ display: 'flex', gap: '6px', marginTop: 'auto', paddingTop: '14px' }}>
               {lm.top.map((id: number) => (
@@ -576,10 +577,10 @@ export function PlayTimePage() {
         </Section>
       </div>
 
-      <Section title="Monthly recap">
+      <Section title={t('play.monthlyRecap')}>
         <div style={card}>
-          <V2CardRow first last icon={<FaCalendarAlt size={14} />} title="Show last month's recap on Home"
-            subtitle="Once a month, the first time Home opens"
+          <V2CardRow first last icon={<FaCalendarAlt size={14} />} title={t('play.showRecapHome')}
+            subtitle={t('play.showRecapHomeHint')}
             onClick={() => {
               const on = !data.recap_auto;
               setData({ ...data, recap_auto: on });
@@ -592,12 +593,12 @@ export function PlayTimePage() {
       <Section title="RomM">
         <div style={{ ...card, display: 'flex', padding: '2px 16px' }}>
           {[
-            [['Sessions on RomM', '', String(rm.on_server)],
-             ['Ready to upload', 'Sent on the next upload', String(rm.pending), rm.pending ? V2.warning : undefined],
-             ['Unlinked', 'No matching RomM game to attach them to', String(rm.unlinked), V2.fgMuted]],
-            [['Last upload', '', ago(rm.last_upload)],
-             ['From other devices', '', String(rm.from_other_devices)],
-             ['Last refresh', '', ago(rm.last_refresh)]],
+            [[t('play.sessionsOnRomm'), '', String(rm.on_server)],
+             [t('play.readyToUpload'), t('play.sentNextUpload'), String(rm.pending), rm.pending ? V2.warning : undefined],
+             [t('play.unlinked'), t('play.unlinkedHint'), String(rm.unlinked), V2.fgMuted]],
+            [[t('play.lastUpload'), '', ago(rm.last_upload)],
+             [t('play.fromOtherDevices'), '', String(rm.from_other_devices)],
+             [t('play.lastRefresh'), '', ago(rm.last_refresh)]],
           ].map((col, ci) => (
             <div key={ci} style={{ flex: 1, paddingLeft: ci ? '20px' : 0, paddingRight: ci ? 0 : '20px' }}>
               {col.map(([t, sub, v, color], i) => (
@@ -615,14 +616,14 @@ export function PlayTimePage() {
         <Focusable flow-children="horizontal" style={{ display: 'flex', gap: '12px', marginTop: '10px' }}>
           <div style={{ ...card, flex: 1 }}>
             <V2CardRow first last icon={<FaCloudUploadAlt size={15} />}
-              title={busy === 'upload' ? 'Uploading…' : 'Upload now'}
-              subtitle={data.online ? 'Send local sessions to RomM' : 'Connect to RomM to upload'}
+              title={busy === 'upload' ? t('play.uploading') : t('play.uploadNow')}
+              subtitle={data.online ? t('play.uploadHint') : t('play.connectToUpload')}
               onClick={data.online ? () => act('upload') : undefined} />
           </div>
           <div style={{ ...card, flex: 1 }}>
             <V2CardRow first last icon={<FaCloudDownloadAlt size={15} />}
-              title={busy === 'refresh' ? 'Refreshing…' : 'Refresh from RomM'}
-              subtitle={data.online ? 'Pull sessions from your other devices' : 'Connect to RomM to refresh'}
+              title={busy === 'refresh' ? t('files.refreshing') : t('play.refreshFromRomm')}
+              subtitle={data.online ? t('play.refreshHint') : t('play.connectToRefresh')}
               onClick={data.online ? () => act('refresh') : undefined} />
           </div>
         </Focusable>

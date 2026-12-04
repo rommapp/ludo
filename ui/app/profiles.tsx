@@ -6,6 +6,7 @@
 // Desktop only: on the Deck there is one profile, get_profiles answers
 // {supported: false} and none of this renders.
 import { useEffect, useRef, useState, type Ref } from "react";
+import { t } from "./i18n";
 import { Focusable, GamepadButton, ModalRoot, host, showModal } from "@ludo/host";
 import { FaCheck, FaPen, FaPlus, FaSteam, FaTrash, FaUnlink, FaUsers } from "react-icons/fa";
 import { V2 } from "./theme";
@@ -58,7 +59,7 @@ export function ProfileAvatar({ profile, size }: { profile: Profile; size: numbe
 }
 
 function subtitle(p: Profile) {
-  if (!p.signed_in) return 'Not signed in yet';
+  if (!p.signed_in) return t('profiles.notSignedIn');
   // An unrenamed profile is named after its RomM user: only a renamed one
   // needs to say which account it is.
   return p.username && p.username.toLowerCase() !== p.name.toLowerCase() ? p.username : '';
@@ -104,7 +105,7 @@ export async function openProfile(id: string): Promise<boolean> {
     restartInto(id);
     return true;
   }
-  if (r?.status === 'error') toaster.toast({ urgent: true, title: 'Could not switch profile', body: r.message || '' });
+  if (r?.status === 'error') toaster.toast({ urgent: true, title: t('profiles.couldNotSwitch'), body: r.message || '' });
   return false;
 }
 
@@ -116,7 +117,7 @@ export async function discardNewProfile(): Promise<boolean> {
     restartInto(r.id, true);
     return true;
   }
-  toaster.toast({ urgent: true, title: 'Could not go back', body: r?.message || '' });
+  toaster.toast({ urgent: true, title: t('profiles.couldNotGoBack'), body: r?.message || '' });
   return false;
 }
 
@@ -149,7 +150,7 @@ export function SwitchProfileRow({ onOpen }: { onOpen: () => void }) {
   if (!list?.supported) return null;
   const others = (list.profiles ?? []).filter((p) => !p.current).slice(0, 3);
   return (
-    <UserMenuRow icon={<FaUsers size={15} />} label="Switch profile" onSelect={onOpen}
+    <UserMenuRow icon={<FaUsers size={15} />} label={t('profiles.switchProfile')} onSelect={onOpen}
       trailing={others.length ? (
         <div style={{ display: 'flex', marginLeft: 'auto' }}>
           {others.map((p, i) => (
@@ -174,7 +175,7 @@ function ProfileCard({ profile, onPick, onManage, cardRef, index, chosen, managi
   return (
     <Focusable noFocusRing ref={cardRef} onActivate={onPick} onClick={onPick}
       className={`pf-card${chosen ? ' pf-chosen' : ''}`} data-pid={profile.id}
-      onSecondaryButton={onManage} onSecondaryActionDescription="Manage"
+      onSecondaryButton={onManage} onSecondaryActionDescription={t('profiles.manage')}
       onFocus={() => setHot(true)} onBlur={() => setHot(false)}
       onMouseEnter={(e: any) => _forceGamepadFocus(e.currentTarget)}
       style={{
@@ -219,7 +220,7 @@ function ProfileCard({ profile, onPick, onManage, cardRef, index, chosen, managi
         </div>
       )}
       {profile.current
-        ? <div style={{ fontSize: '10.5px', fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: '#4ade80' }}>Playing now</div>
+        ? <div style={{ fontSize: '10.5px', fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: '#4ade80' }}>{t('profiles.playingNow')}</div>
         : <div style={{ height: '15px' }} />}
     </Focusable>
   );
@@ -247,7 +248,7 @@ function AddProfileCard({ onAdd, index }: { onAdd: () => void; index: number }) 
         justifyContent: 'center', background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.7)' }}>
         <FaPlus size={28} />
       </div>
-      <div style={{ fontSize: '16px', fontWeight: 700, color: V2.fg, marginTop: '4px' }}>Add profile</div>
+      <div style={{ fontSize: '16px', fontWeight: 700, color: V2.fg, marginTop: '4px' }}>{t('profiles.addProfile')}</div>
       <div style={{ height: '15px' }} />
     </Focusable>
   );
@@ -353,7 +354,7 @@ export function ProfilePickerModal({ closeModal, embedded, onLeaving, solid }:
         setLeaving(true);
         restartInto(r.id);
       } else {
-        toaster.toast({ urgent: true, title: 'Could not add a profile', body: r?.message || '' });
+        toaster.toast({ urgent: true, title: t('profiles.couldNotAdd'), body: r?.message || '' });
       }
     } finally { setBusy(false); }
   };
@@ -415,7 +416,7 @@ export function ProfilePickerModal({ closeModal, embedded, onLeaving, solid }:
         `}</style>
         <div onClick={close} style={{ position: 'absolute', inset: 0 }} />
         <div className="pf-rise" style={{ position: 'relative', textAlign: 'center' }}>
-          <div style={{ fontSize: '26px', fontWeight: 800 }}>Who's playing?</div>
+          <div style={{ fontSize: '26px', fontWeight: 800 }}>{t('profiles.whosPlaying')}</div>
         </div>
         <Focusable noFocusRing autoFocus ref={rowRef} flow-children="horizontal"
           style={{ position: 'relative', display: 'flex', gap: '18px', alignItems: 'stretch', flexWrap: 'wrap',
@@ -427,7 +428,7 @@ export function ProfilePickerModal({ closeModal, embedded, onLeaving, solid }:
         </Focusable>
         {list?.steam && (
           <div className="pf-rise" style={{ position: 'relative', fontSize: '12px', color: V2.fgMuted, animationDelay: '120ms' }}>
-            Signed in to Steam as <b style={{ color: V2.fg }}>{list.steam.name}</b>: the profile you pick opens here next time.
+            {t('profiles.steamSignedInPrefix')}<b style={{ color: V2.fg }}>{list.steam.name}</b>{t('profiles.steamSignedInSuffix')}
           </div>
         )}
       </Focusable>
@@ -468,23 +469,23 @@ function ProfileManageModal({ profile, accounts, profiles, onChanged, onPick, on
     setRemoving(false);
     if (r?.status === 'ok') { dropProfileStorage(profile.id); done(); return; }
     const body = r?.status === 'offline'
-      ? `Its saves couldn't be synced to RomM, so nothing was removed. Try again when ${profile.name} can reach the server.`
+      ? t('profiles.removeOffline', { name: profile.name })
       : r?.status === 'unsynced'
-        ? `${r.pending} ${r.pending === 1 ? 'game has' : 'games have'} saves that didn't sync, so nothing was removed. Open ${profile.name} to sort them out first.`
+        ? t('profiles.removeUnsynced', { count: r.pending, name: profile.name })
         : r?.message || '';
-    toaster.toast({ urgent: true, title: 'Profile not removed', body });
+    toaster.toast({ urgent: true, title: t('profiles.notRemoved'), body });
     done();
   });
   const saveName = async () => {
     const r = await renameProfile(profile.id, name);
-    if (r?.status !== 'ok') toaster.toast({ urgent: true, title: 'Could not rename profile', body: r?.message || '' });
+    if (r?.status !== 'ok') toaster.toast({ urgent: true, title: t('profiles.couldNotRename'), body: r?.message || '' });
     else window.dispatchEvent(new Event(PROFILES_CHANGED));
     done();
   };
   const unlink = async () => { await unlinkProfileSteam(profile.id); done(); };
   const link = async (a: SteamAccount) => {
     const r = await linkProfileSteam(profile.id, a.id);
-    if (r?.status !== 'ok') toaster.toast({ urgent: true, title: 'Could not link Steam user', body: r?.message || '' });
+    if (r?.status !== 'ok') toaster.toast({ urgent: true, title: t('profiles.couldNotLink'), body: r?.message || '' });
     done();
   };
   // Every Steam account signed in on this machine that isn't on this profile
@@ -516,26 +517,26 @@ function ProfileManageModal({ profile, accounts, profiles, onChanged, onPick, on
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: '13px', fontWeight: 700 }}>{profile.name}</div>
               <div style={{ fontSize: '10.5px', fontWeight: 600, color: V2.fgMuted, marginTop: '2px' }}>
-                {profile.signed_in ? `${profile.username} on RomM` : 'Not signed in yet'}
+                {profile.signed_in ? t('profiles.onRomm', { user: profile.username }) : t('profiles.notSignedIn')}
               </div>
             </div>
           </div>
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />
           {renaming ? (
             <div style={{ padding: '6px 6px 4px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <V2TextField label="Profile name" value={name} onChange={setName} maxLength={40}
-                placeholder={profile.username || 'Name'} onEnter={saveName} />
-              <UserMenuRow icon={<FaCheck size={14} />} label="Save name" onSelect={saveName} />
+              <V2TextField label={t('profiles.profileName')} value={name} onChange={setName} maxLength={40}
+                placeholder={profile.username || t('profiles.namePlaceholder')} onEnter={saveName} />
+              <UserMenuRow icon={<FaCheck size={14} />} label={t('profiles.saveName')} onSelect={saveName} />
             </div>
           ) : (
             <>
               {!profile.current && (
-                <UserMenuRow icon={<FaCheck size={14} />} label={`Switch to ${profile.name}`}
+                <UserMenuRow icon={<FaCheck size={14} />} label={t('profiles.switchTo', { name: profile.name })}
                   onSelect={() => { closeModal?.(); onPick(); }} />
               )}
-              <UserMenuRow icon={<FaPen size={14} />} label="Rename" onSelect={() => setRenaming(true)} />
+              <UserMenuRow icon={<FaPen size={14} />} label={t('profiles.rename')} onSelect={() => setRenaming(true)} />
               {linkable.map((a) => (
-                <UserMenuRow key={a.id} icon={<FaSteam size={14} />} label={`Link Steam user ${a.name}`} onSelect={() => link(a)}
+                <UserMenuRow key={a.id} icon={<FaSteam size={14} />} label={t('profiles.linkSteam', { name: a.name })} onSelect={() => link(a)}
                   trailing={a.linked_to && ownerName(a.linked_to) ? (
                     <span style={{ marginLeft: 'auto', fontSize: '11px', color: V2.fgMuted, whiteSpace: 'nowrap' }}>
                       from {ownerName(a.linked_to)}
@@ -543,18 +544,18 @@ function ProfileManageModal({ profile, accounts, profiles, onChanged, onPick, on
                   ) : undefined} />
               ))}
               {profile.steam.length > 0 && (
-                <UserMenuRow icon={<FaUnlink size={14} />} label={`Unlink Steam user ${profile.steam.join(', ')}`} onSelect={unlink} />
+                <UserMenuRow icon={<FaUnlink size={14} />} label={t('profiles.unlinkSteam', { name: profile.steam.join(', ') })} onSelect={unlink} />
               )}
               {!accounts.length && (
                 <div style={{ fontSize: '11px', color: V2.fgMuted, padding: '4px 12px 6px', lineHeight: 1.4 }}>
-                  No Steam account is signed in on this machine to link.
+                  {t('profiles.noSteamAccount')}
                 </div>
               )}
               {profile.removable && (
                 <>
                   <div style={{ height: '1px', background: V2.border, margin: '4px' }} />
                   <UserMenuRow icon={<FaTrash size={14} />} danger armed={remove.armed && !removing}
-                    label={removing ? (saveCount ? 'Syncing saves…' : 'Removing…') : remove.armed ? 'Press again to remove' : 'Remove profile'}
+                    label={removing ? (saveCount ? t('profiles.syncingSaves') : t('game.removing')) : remove.armed ? t('profiles.pressAgainRemove') : t('profiles.removeProfile')}
                     onSelect={removing ? () => {} : remove.press} />
                 </>
               )}

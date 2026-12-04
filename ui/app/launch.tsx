@@ -6,6 +6,7 @@ import { libCacheSetDownloaded } from "./libcache";
 import { launchGame, prepareSteamLaunch, downloadCore, getSyncEpoch, setCoreOverride, resolveSaveConflict } from "./rpc";
 import { askSaveConflict } from "./saveConflict";
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { V2_FOCUS_STYLE } from "./focus";
 import { V2 } from "./theme";
 import { FaChevronRight, FaCog, FaPlay, FaPuzzlePiece, FaDownload, FaSync, FaTimes} from "react-icons/fa";
@@ -79,9 +80,9 @@ function CoreDeadEndActions({ closeModal }: { closeModal?: () => void }) {
   return (
     <>
       <div style={{ height: '1px', background: V2.border, margin: '4px' }} />
-      <UserMenuRow icon={<FaCog size={14} />} label="Manage cores"
+      <UserMenuRow icon={<FaCog size={14} />} label={t('launch.manageCores')}
         onSelect={() => { closeModal?.(); libNavigate('/romm-sync-cores'); }} />
-      <UserMenuRow icon={<FaTimes size={14} />} label="Close"
+      <UserMenuRow icon={<FaTimes size={14} />} label={t('launch.close')}
         onSelect={() => closeModal?.()} />
     </>
   );
@@ -119,11 +120,11 @@ function CoreOption({ core, label, recommended, busy, disabled, onSelect }:
             <span style={{
               marginLeft: '7px', fontSize: '9.5px', fontWeight: 800, letterSpacing: '0.04em',
               textTransform: 'uppercase', color: V2.brandHover,
-            }}>recommended</span>
+            }}>{t('launch.recommended')}</span>
           )}
         </div>
         <div style={{ fontSize: '10.5px', color: V2.fgFaint, marginTop: '1px' }}>
-          {busy ? 'Installing…' : core}
+          {busy ? t('port.installing') : core}
         </div>
       </div>
     </Focusable>
@@ -158,7 +159,7 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
     try {
       const r = await downloadCore(core);
       if (!r?.success) {
-        setFailed(r?.message || `Could not install ${core}`);
+        setFailed(r?.message || t('launch.couldNotInstallCore', { core }));
         return;
       }
       // Pin it for this platform when it isn't the one we'd have guessed:
@@ -219,12 +220,12 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
             }}><FaPuzzlePiece size={16} /></div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: '14px', fontWeight: 700, lineHeight: 1.3 }}>
-                {done ? 'Core installed' : `${gap.platform_name} needs a core`}
+                {done ? t('launch.coreInstalled') : t('launch.needsCore', { platform: gap.platform_name })}
               </div>
               <div style={{ fontSize: '11.5px', color: V2.fgMuted, marginTop: '2px' }}>
                 {done
-                  ? `${coreLabel(done, gap.core_labels)} is ready — start the game.`
-                  : 'A core is the emulator that actually runs the game.'}
+                  ? t('launch.coreReady', { core: coreLabel(done, gap.core_labels) })
+                  : t('launch.coreExplains')}
               </div>
             </div>
           </div>
@@ -239,7 +240,7 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
           )}
 
           {done ? (
-            <UserMenuRow icon={<FaPlay size={14} />} label="Play now" onSelect={playNow} />
+            <UserMenuRow icon={<FaPlay size={14} />} label={t('launch.playNow')} onSelect={playNow} />
           ) : !gap.can_download ? (
             // Dead ends still need a focusable row: without one nothing inside
             // the panel takes gamepad focus, so B never reaches this modal and
@@ -247,7 +248,7 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
             <>
               <div style={{ padding: '4px 12px 10px', fontSize: '12px', color: V2.fgMuted, lineHeight: 1.45 }}>
                 {gap.download_reason
-                  || 'Cores cannot be installed from here. Add one in RetroArch, then try again.'}
+                  || t('launch.coresNotInstallable')}
               </div>
               <CoreDeadEndActions closeModal={closeModal} />
             </>
@@ -273,7 +274,7 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
               ))}
               {others.length > INLINE_CORES && !showAll && (
                 <UserMenuRow icon={<FaChevronRight size={13} />}
-                  label={`Other cores (${others.length})`} disabled={!!busy}
+                  label={t('launch.otherCores', { count: others.length })} disabled={!!busy}
                   onSelect={() => setShowAll(true)} />
               )}
               {others.length > INLINE_CORES && showAll && others.map((c) => (
@@ -281,7 +282,7 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
                   onSelect={() => install(c)} />
               ))}
               <div style={{ height: '1px', background: V2.border, margin: '4px' }} />
-              <UserMenuRow icon={<FaCog size={14} />} label="Manage cores"
+              <UserMenuRow icon={<FaCog size={14} />} label={t('launch.manageCores')}
                 disabled={!!busy}
                 onSelect={() => { closeModal?.(); libNavigate('/romm-sync-cores'); }} />
             </>
@@ -340,11 +341,11 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
       // Firmware is not a BIOS file, so the BIOS check above never sees it;
       // this points at the same page, which installs both.
       const w = r.switch_warning;
-      const what = w.firmware && w.keys ? 'firmware and prod.keys'
-        : w.firmware ? 'firmware' : 'prod.keys';
+      const what = w.firmware && w.keys ? t('launch.firmwareAndKeys')
+        : w.firmware ? t('launch.firmware') : 'prod.keys';
       toaster.toast({
-        title: 'Switch firmware missing',
-        body: `Eden needs ${what} to run games. Open Firmware / BIOS to install ${w.firmware && w.keys ? 'them' : 'it'}.`,
+        title: t('launch.switchFirmwareMissing'),
+        body: t('launch.edenNeeds', { what }),
         duration: 10000,
         onClick: () => libNavigate('/romm-sync-bios'),
       });
@@ -359,11 +360,11 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
       const w = r.bios_warning;
       const miss: string[] = w.missing_bios || [];
       toaster.toast({
-        title: `${w.platform_name || 'This platform'} BIOS missing`,
-        body: `${w.severity === 'required'
-          ? `${w.core} will not boot without ` : `${label || gameName} may need `}`
-          + `${miss.slice(0, 3).join(', ')}${miss.length > 3 ? '…' : ''}. `
-          + 'Open Firmware / BIOS to download them.',
+        title: t('launch.biosMissing', { platform: w.platform_name || t('launch.thisPlatform') }),
+        body: (w.severity === 'required'
+          ? t('launch.willNotBootWithout', { core: w.core, files: `${miss.slice(0, 3).join(', ')}${miss.length > 3 ? '…' : ''}` })
+          : t('launch.mayNeed', { game: label || gameName, files: `${miss.slice(0, 3).join(', ')}${miss.length > 3 ? '…' : ''}` }))
+          + ' ' + t('launch.openBiosToDownload'),
         duration: 10000,
         // The index, not this platform's panel: the toast is clicked at some
         // remove from the launch, often with RetroArch already up, and a modal
@@ -378,9 +379,8 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
     else if (r?.success && r?.bios_fetched?.length) {
       const got: string[] = r.bios_fetched;
       toaster.toast({
-        title: `Launching ${label || gameName}`,
-        body: `Downloaded ${got.length} missing BIOS file${got.length > 1 ? 's' : ''} first: `
-          + `${got.slice(0, 3).join(', ')}${got.length > 3 ? '…' : ''}`,
+        title: t('launch.launching', { game: label || gameName }),
+        body: t('launch.downloadedBiosFirst', { count: got.length, files: `${got.slice(0, 3).join(', ')}${got.length > 3 ? '…' : ''}` }),
       });
     }
     // No toast on a plain successful launch: the emulator takes over the
@@ -395,7 +395,7 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
       romId, gameName, disc, label, setBusy, onDone, siblingRomId))) {
       // The picker owns the outcome now — no toast.
     } else {
-      toaster.toast({ title: r?.title || 'Launch failed', body: r?.message || 'Error' });
+      toaster.toast({ title: r?.title || t('common.launchFailed'), body: r?.message || t('common.error') });
       // Self-heal a stale "downloaded" tile: if launch failed because the files
       // aren't actually there (deleted off-device in a prior session, cache not
       // yet reconciled), flip every cached surface back to not-downloaded so the
@@ -403,7 +403,7 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
       if (/not downloaded/i.test(r?.message || '')) libCacheSetDownloaded(romId, false);
     }
   } catch (e) {
-    toaster.toast({ title: 'Launch failed', body: String(e) });
+    toaster.toast({ title: t('common.launchFailed'), body: String(e) });
   } finally {
     // Still busy for the relaunch; it clears busy and calls onDone itself.
     if (again) void runLaunch(romId, gameName, disc, label, setBusy, onDone, siblingRomId);
@@ -428,8 +428,8 @@ export async function launchGameSmart(romId: number, disc: string | null = null,
     if (romId === _rommLastLaunchedRomId && host.launcher.resumeSession()) {
       return { success: true, resumed: true };
     }
-    return { success: false, title: 'A game is still running',
-      message: 'Quit it before starting another one.' };
+    return { success: false, title: t('launch.gameStillRunning'),
+      message: t('launch.quitFirst') };
   }
   // Armed here rather than per caller so every way into a game — tile, disc
   // picker, region picker, resume — gets its rows refreshed when it ends. A
@@ -474,7 +474,7 @@ export function offerCoreInstall(r: any, retry: () => void): boolean {
   showModal(
     <MissingCoreModal
       gap={{
-        platform_name: r.platform_name || 'This platform',
+        platform_name: r.platform_name || t('launch.thisPlatform'),
         platform_slug: r.platform_slug || '',
         candidates: r.candidates || [],
         core_labels: r.core_labels || {},

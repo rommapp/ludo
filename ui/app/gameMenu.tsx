@@ -9,6 +9,7 @@
  * Same glass chrome as PlatformActionsModal, so the two read as one menu.
  */
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { FaBan, FaCheck, FaCompactDisc, FaDownload, FaGlobe, FaInfoCircle, FaPlay, FaSteam, FaSync, FaTrash } from "react-icons/fa";
 import { V2 } from "./theme";
@@ -48,7 +49,7 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
   const [armed, setArmed] = useState(false);
   const close = () => closeModal?.();
   const run = (fn: () => void) => () => { close(); fn(); };
-  const sub = [spec.platform || '', spec.downloaded ? 'Downloaded' : ''].filter(Boolean).join('  ·  ');
+  const sub = [spec.platform || '', spec.downloaded ? t('tile.downloaded') : ''].filter(Boolean).join('  ·  ');
 
   return (
     <ModalRoot bHideCloseIcon onCancel={close} onEscKeypress={close}
@@ -102,15 +103,15 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
               label={spec.primary.label} onSelect={run(spec.primary.run)} />
           )}
           {spec.onRegions && (
-            <UserMenuRow icon={<FaGlobe size={14} />} label="Choose region" onSelect={run(spec.onRegions)} />
+            <UserMenuRow icon={<FaGlobe size={14} />} label={t('menu.chooseRegion')} onSelect={run(spec.onRegions)} />
           )}
           {spec.onDiscs && (
-            <UserMenuRow icon={<FaCompactDisc size={14} />} label="Choose disc" onSelect={run(spec.onDiscs)} />
+            <UserMenuRow icon={<FaCompactDisc size={14} />} label={t('menu.chooseDisc')} onSelect={run(spec.onDiscs)} />
           )}
 
           {/* After the version pickers: those qualify Play/Download. */}
           {spec.onDetails && (
-            <UserMenuRow icon={<FaInfoCircle size={15} />} label="Details" onSelect={run(spec.onDetails)} />
+            <UserMenuRow icon={<FaInfoCircle size={15} />} label={t('tile.details')} onSelect={run(spec.onDetails)} />
           )}
           {steam.supported && (
             <>
@@ -118,7 +119,7 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
               {/* Stays open while it works, so the row can show the new state. */}
               <UserMenuRow disabled={steam.busy}
                 icon={steam.busy ? <FaSync size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <FaSteam size={15} />}
-                label={steam.installed ? 'Remove from Steam' : 'Add to Steam'}
+                label={steam.installed ? t('menu.removeFromSteam') : t('menu.addToSteam')}
                 onSelect={steam.toggle}
                 trailing={steam.installed && !steam.busy ? <InSteamChip /> : undefined} />
             </>
@@ -129,8 +130,8 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
               <div style={{ height: '1px', background: V2.border, margin: '4px' }} />
               <UserMenuRow danger armed={armed}
                 icon={armed ? <FaCheck size={13} /> : <FaTrash size={13} />}
-                label={armed ? (spec.deleteLabel || 'Confirm delete') : 'Delete'}
-                okHint={armed ? 'Confirm delete' : 'Delete'}
+                label={armed ? (spec.deleteLabel || t('menu.confirmDelete')) : t('menu.delete')}
+                okHint={armed ? t('menu.confirmDelete') : t('menu.delete')}
                 onSelect={() => { if (armed) run(spec.onDelete!)(); else setArmed(true); }} />
             </>
           )}
@@ -147,7 +148,7 @@ function InSteamChip() {
       fontSize: '10.5px', fontWeight: 700, color: V2.success,
       padding: '2px 7px', borderRadius: '999px', background: 'rgba(74,222,128,0.12)',
     }}>
-      <FaCheck size={9} /> In Steam
+      <FaCheck size={9} /> {t('game.inSteam')}
     </span>
   );
 }

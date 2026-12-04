@@ -8,6 +8,7 @@
 // While open it keeps gamepad focus and takes Up / Down itself.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { Focusable, GamepadButton } from "@ludo/host";
 import { V2 } from "./theme";
 import { EMOJI_FONT, versionParts } from "./tiles";
@@ -190,7 +191,7 @@ export function VersionPill({ versions, selected, defaultId, onSelect, onOpenCha
     }}>
       <Focusable noFocusRing ref={boxRef}
         onActivate={toggle}
-        onOKActionDescription={open ? 'Pick version' : 'Choose version'}
+        onOKActionDescription={open ? t('pill.pickVersion') : t('pill.chooseVersion')}
         onCancelButton={open ? () => setOpen(false) : undefined}
         onButtonDown={(e: any) => {
           if (!open) return;

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { applyAppImageUpdate, getPlayTime, setMostPlayedHome, checkForUpdate, clearRecentActivity, downloadUpdate, enablePlatform, refreshFromRomm, deleteOrphanGame, getAccountUsername, getCheckOnStartup, getConfig, getFetchBenchmark, getLibraryAutoUpdate, getLoggingEnabled, getOrphanGames, getPlatformSync, getPluginVersion, getRecentActivity, getResumeStateEnabled, getRetrodeckButtonEnabled, getSteamTileStatus, getUpdateChannel, getVirtualCollectionsVisible, getScreenshotMode, setScreenshotModeRpc, isDebugMode, logout, rebuildLibrary, setCheckOnStartup, setLibraryAutoUpdate, setResumeStateEnabled, setRetrodeckButtonEnabled, setSteamTile, setSyncIndicatorRpc, setUpdateChannel, setVirtualCollectionsVisibleRpc, timeColdFetch, updateLoggingEnabled, getSyncIndicator} from "../rpc";
 import { getRegionOrder } from "../rpc";
-import { GameActionButton, UpdateActionBtn, V2Button, V2Segment, V2SettingsRow, V2SettingsSection, V2Switch, _gameLabel, V2CardRow, RSwitchTrack} from "../kit";
+import { LOCALES, detectedLocale, getLocaleSetting, setLocaleSetting, t } from "../i18n";
+import { GameActionButton, UpdateActionBtn, V2Button, V2Segment, V2SettingsRow, V2SettingsSection, V2Switch, _gameLabel, V2CardRow, RSwitchTrack, PickerModal} from "../kit";
 import { V2, fmtAgo, fmtBytes, fmtPlayTime } from "../theme";
-import { FaGlobe, FaBell, FaBookmark, FaBug, FaCameraRetro, FaCheck, FaCheckCircle, FaChevronDown, FaChevronLeft, FaChevronRight, FaClock, FaCloudUploadAlt, FaDownload, FaExternalLinkAlt, FaGithub, FaHistory, FaLayerGroup, FaPlay, FaRedo, FaRegWindowMaximize, FaStopwatch, FaSync, FaTimes, FaTimesCircle, FaTrash, FaUndo, FaWifi, FaExclamationTriangle, FaSave, FaUser} from "react-icons/fa";
-import { Focusable, Navigation, host } from "@ludo/host";
+import { FaGlobe, FaBell, FaLanguage, FaBookmark, FaBug, FaCameraRetro, FaCheck, FaCheckCircle, FaChevronDown, FaChevronLeft, FaChevronRight, FaClock, FaCloudUploadAlt, FaDownload, FaExternalLinkAlt, FaGithub, FaHistory, FaLayerGroup, FaPlay, FaRedo, FaRegWindowMaximize, FaStopwatch, FaSync, FaTimes, FaTimesCircle, FaTrash, FaUndo, FaWifi, FaExclamationTriangle, FaSave, FaUser} from "react-icons/fa";
+import { Focusable, Navigation, host, showModal } from "@ludo/host";
 import { toaster, notificationPrefs, saveNotificationPrefs, loadNotificationPrefs } from "../toast";
 import { useAutoFocus } from "../shell";
 import { _broadcastLibRefresh } from "../events";
@@ -93,8 +94,8 @@ function _startBenchPoll(before: string | null) {
         _benchRunning = false;
         _benchListeners.forEach((l) => { try { l(b); } catch { /* ignore */ } });
         toaster.toast({
-          title: 'Cold fetch timed',
-          body: `${fmtFetchDuration(b.seconds)} for ${b.roms ?? '?'} ROMs`,
+          title: t('debug.coldFetchTimed'),
+          body: t('debug.fetchResult', { duration: fmtFetchDuration(b.seconds), roms: b.roms ?? '?' }),
           onClick: () => { try { Navigation.Navigate('/romm-sync-settings'); } catch { /* ignore */ } },
         });
       }
@@ -291,20 +292,20 @@ export function RemovedFromRomMSection() {
     try {
       const r = await deleteOrphanGame(romId);
       if (r?.success) {
-        toaster.toast({ title: 'Moved to trash', body: r.trash || '' });
+        toaster.toast({ title: t('removed.movedToTrash'), body: r.trash || '' });
         setGames(gs => gs.filter(g => g.rom_id !== romId));
       } else {
-        toaster.toast({ title: 'Could not delete', body: r?.message || '' });
+        toaster.toast({ title: t('removed.couldNotDelete'), body: r?.message || '' });
       }
     } catch {
-      toaster.toast({ title: 'Could not delete', body: 'The backend did not answer.' });
+      toaster.toast({ title: t('removed.couldNotDelete'), body: t('removed.noAnswer') });
     }
     setArmed(null);
     setBusy(null);
   };
 
   return (
-    <V2SettingsSection title="Removed from RomM">
+    <V2SettingsSection title={t('removed.title')}>
       <div style={{
         borderRadius: V2.radiusCard, background: V2.surface,
         border: `1px solid ${V2.border}`, overflow: 'hidden',
@@ -313,8 +314,7 @@ export function RemovedFromRomMSection() {
           padding: '10px 14px', fontSize: '11px', color: V2.fgMuted,
           borderBottom: `1px solid ${V2.border}`,
         }}>
-          Deleted on RomM but still on this device. Deleting removes the game
-          files and its saves together — moved to trash, never unlinked.
+          {t('removed.explains')}
         </div>
         {games.map((g, i) => (
           <div key={g.rom_id} style={{
@@ -330,7 +330,7 @@ export function RemovedFromRomMSection() {
                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
               }}>{_gameLabel(g.name)}</div>
               <div style={{ fontSize: '11px', color: V2.fgMuted }}>
-                {g.platform || 'Unknown platform'}
+                {g.platform || t('removed.unknownPlatform')}
                 {g.local_size ? ` · ${fmtBytes(g.local_size)}` : ''}
               </div>
             </div>
@@ -339,8 +339,8 @@ export function RemovedFromRomMSection() {
                 variant={armed === g.rom_id ? 'danger' : 'tonal'}
                 onClick={() => busy === null && doDelete(g.rom_id)}
               >
-                {busy === g.rom_id ? 'Deleting…'
-                  : armed === g.rom_id ? 'Press again to confirm' : 'Delete'}
+                {busy === g.rom_id ? t('tile.deleting')
+                  : armed === g.rom_id ? t('removed.pressAgain') : t('menu.delete')}
               </V2Button>
             </Focusable>
           </div>
@@ -390,21 +390,21 @@ export function RecentActivitySection() {
         refreshFromRomm(false).then(() => _broadcastLibRefresh()).catch(() => { });
       }
     } catch {
-      toaster.toast({ title: 'Platforms', body: 'Could not turn the platform on' });
+      toaster.toast({ title: t('home.platforms'), body: t('activity.couldNotTurnOn') });
     }
   };
 
   // One "control panel" card: all entries as compact divided rows inside a
   // single surface, with the controls in a footer bar — not a card per event.
   return (
-    <V2SettingsSection title="Recent Activity">
+    <V2SettingsSection title={t('activity.title')}>
       <div style={{
         borderRadius: V2.radiusCard, background: V2.surface,
         border: `1px solid ${V2.border}`, overflow: 'hidden',
       }}>
         {events.length === 0 ? (
           <div style={{ padding: '14px 16px', fontSize: '12px', color: V2.fgMuted }}>
-            Nothing yet — downloads, collection syncs and save syncs will show up here.
+            {t('activity.nothingYet')}
           </div>
         ) : shown.map((e, i) => {
           const Icon = ACTIVITY_ICONS[e.kind] || FaHistory;
@@ -428,7 +428,7 @@ export function RecentActivitySection() {
                 }}>{_gameLabel(e.detail)}</div>}
               </div>
               {e.action?.kind === 'enable_platform' && (e.action.done ? (
-                <div style={{ flexShrink: 0, fontSize: '11px', color: V2.fgMuted }}>Turned on</div>
+                <div style={{ flexShrink: 0, fontSize: '11px', color: V2.fgMuted }}>{t('activity.turnedOn')}</div>
               ) : (
                 <V2Button variant="tonal" onClick={() => turnOnPlatform(e.action!.platform || '')}>
                   <span>{e.action.label}</span>
@@ -448,14 +448,14 @@ export function RecentActivitySection() {
             {events.length > 6 && (
               <V2Button variant="tonal" onClick={() => setExpanded(x => !x)}>
                 <FaChevronDown size={11} style={{ transform: expanded ? 'rotate(180deg)' : 'none' }} />
-                <span>{expanded ? 'Show less' : `Show all (${events.length})`}</span>
+                <span>{expanded ? t('activity.showLess') : t('activity.showAll', { count: events.length })}</span>
               </V2Button>
             )}
             <V2Button variant="tonal" onClick={async () => {
               try { await clearRecentActivity(); } catch { }
               setEvents([]); setExpanded(false);
             }}>
-              <FaTimes size={11} /><span>Clear</span>
+              <FaTimes size={11} /><span>{t('activity.clear')}</span>
             </V2Button>
           </Focusable>
         )}
@@ -490,12 +490,14 @@ export function SettingsPage() {
   // is destroyed, but it costs a full walk of the server, so it must not
   // happen on one stray press.
   const [refetchArmed, setRefetchArmed] = useState(false);
-  const [regionSummary, setRegionSummary] = useState('Which version a game opens with.');
+  // The page remounts on a change (RouteGuard), so the setting read here is current.
+  const localeSetting = getLocaleSetting();
+  const [regionSummary, setRegionSummary] = useState(t('settings.regionHint'));
   useEffect(() => {
     getRegionOrder().then((r: any) => {
       if (!r?.success) return;
       const shown = (r.follow ? r.server : r.order).slice(0, 4).join(', ');
-      if (shown) setRegionSummary(`${r.follow ? 'Following RomM' : 'This device'}: ${shown}`);
+      if (shown) setRegionSummary(`${r.follow ? t('settings.followingRomm') : t('settings.thisDevice')}: ${shown}`);
     }).catch(() => { });
   }, []);
   const [refetching, setRefetching] = useState(false);
@@ -513,18 +515,18 @@ export function SettingsPage() {
       const res = await rebuildLibrary();
       if (res?.success) {
         toaster.toast({
-          title: 'Refetching library',
-          body: 'Reading everything from RomM again. This can take a few minutes.',
+          title: t('settings.refetching'),
+          body: t('settings.refetchingBody'),
         });
         _clearStale();
         _broadcastLibRefresh();
       } else if (res?.busy) {
-        toaster.toast({ title: 'Already refreshing', body: 'A library fetch is in progress.' });
+        toaster.toast({ title: t('lib.alreadyRefreshing'), body: t('lib.fetchInProgress') });
       } else {
-        toaster.toast({ title: 'Refetch failed', body: res?.message ?? 'Unknown error' });
+        toaster.toast({ title: t('settings.refetchFailed'), body: res?.message ?? t('common.unknownError') });
       }
     } catch (e: any) {
-      toaster.toast({ title: 'Refetch failed', body: String(e?.message ?? e) });
+      toaster.toast({ title: t('settings.refetchFailed'), body: String(e?.message ?? e) });
     } finally {
       setRefetching(false);
     }
@@ -808,7 +810,7 @@ export function SettingsPage() {
       // alone knows whether we're an AppImage, a packaged binary or a checkout.
       const spec = enabled ? host.app.launchSpec() : null;
       if (enabled && !spec?.exe) {
-        setTileNote('Could not determine how to relaunch this app.');
+        setTileNote(t('settings.noRelaunch'));
         return;
       }
       const r = await setSteamTile(enabled, spec?.exe || '', spec?.startDir || '', spec?.args || '');
@@ -820,7 +822,7 @@ export function SettingsPage() {
         // cover: Steam wasn't running, so the tile is simply there.
         setTileNote(r.steam_running ? '' : (r.message || ''));
       } else {
-        setTileNote(r?.message || 'Could not update the Steam library tile.');
+        setTileNote(r?.message || t('settings.tileNotUpdated'));
       }
     } catch (e) {
       setTileNote(String(e));
@@ -919,9 +921,9 @@ export function SettingsPage() {
     setUpdateInfo(info);
     setLastChecked(checkedAt);
     if (!info?.success) {
-      setStatusMsg({ kind: 'err', text: `Couldn't check for updates — ${info?.message ?? 'unknown error'}` });
+      setStatusMsg({ kind: 'err', text: t('updates.couldNotCheck', { reason: info?.message ?? t('updates.unknownError') }) });
     } else if (!info.available) {
-      setStatusMsg({ kind: 'ok', text: `Up to date — v${info.current} is the latest on ${ch}.` });
+      setStatusMsg({ kind: 'ok', text: t('updates.upToDate', { version: info.current, channel: ch }) });
     } else {
       setStatusMsg(null);
     }
@@ -957,16 +959,16 @@ export function SettingsPage() {
       // checks — auto-checks (mount, channel switch) must stay silent.
       if (force) {
         if (!info?.success) {
-          toaster.toast({ title: 'Updates', body: `Couldn’t check — ${info?.message ?? 'unknown error'}` });
+          toaster.toast({ title: t('updates.title'), body: t('updates.couldNotCheck', { reason: info?.message ?? t('updates.unknownError') }) });
         } else if (!info.available) {
-          toaster.toast({ title: 'Updates', body: `Up to date — v${info.current} is the latest on ${ch}.` });
+          toaster.toast({ title: t('updates.title'), body: t('updates.upToDate', { version: info.current, channel: ch }) });
         }
         // An available update needs no toast: the card itself changes loudly
         // (version line, "Install v…" button, release notes).
       }
     } catch (error) {
       setLastChecked(Date.now());
-      setStatusMsg({ kind: 'err', text: `Couldn't check for updates — ${String(error)}` });
+      setStatusMsg({ kind: 'err', text: t('updates.couldNotCheck', { reason: String(error) }) });
     } finally {
       setChecking(false);
     }
@@ -989,20 +991,20 @@ export function SettingsPage() {
         // so a percentage would sit at 0 for the whole ~170MB and read as
         // stalled. Use the busy state and say what is happening instead.
         setInstallPct(null);
-        setUpdatePhase(`Downloading v${updateInfo.latest}…`);
-        setStatusMsg({ kind: 'ok', text: `Downloading v${updateInfo.latest} — this may take a minute.` });
+        setUpdatePhase(t('updates.downloadingVersion', { version: updateInfo.latest }));
+        setStatusMsg({ kind: 'ok', text: t('updates.downloadingTakesMinute', { version: updateInfo.latest }) });
         const dl = await downloadUpdate(updateInfo.url, updateInfo.asset_name);
         if (!dl?.success) {
-          setStatusMsg({ kind: 'err', text: `Download failed — ${dl?.message ?? 'unknown error'}` });
+          setStatusMsg({ kind: 'err', text: t('updates.downloadFailed', { reason: dl?.message ?? t('updates.unknownError') }) });
           setUpdatePhase(null);
           setUpdating(false);
           setInstallPct(null);
           return;
         }
-        setUpdatePhase('Installing…');
+        setUpdatePhase(t('port.installing'));
         const applied = await applyAppImageUpdate(dl.path);
         if (!applied?.success) {
-          setStatusMsg({ kind: 'err', text: `Install failed — ${applied?.message ?? 'unknown error'}` });
+          setStatusMsg({ kind: 'err', text: t('updates.installFailed', { reason: applied?.message ?? t('updates.unknownError') }) });
           setUpdatePhase(null);
           setUpdating(false);
           setInstallPct(null);
@@ -1014,7 +1016,7 @@ export function SettingsPage() {
         // Clear `available`: the update is on disk, so offering "Install"
         // again is wrong. The action button becomes Restart instead.
         setUpdateInfo({ ...updateInfo, available: false, restartRequired: true });
-        setStatusMsg({ kind: 'ok', text: `v${updateInfo.latest} installed — restart to finish.` });
+        setStatusMsg({ kind: 'ok', text: t('updates.installedRestart', { version: updateInfo.latest }) });
         return;
       }
 
@@ -1063,7 +1065,7 @@ export function SettingsPage() {
             restore();
             setUpdating(false);
             setInstallPct(null);
-            setStatusMsg({ kind: 'err', text: `Install failed — ${String(e?.message ?? e)}` });
+            setStatusMsg({ kind: 'err', text: t('updates.installFailed', { reason: String(e?.message ?? e) }) });
           });
         };
         const onInfo = (percent: number) => {
@@ -1073,7 +1075,7 @@ export function SettingsPage() {
           if (name !== 'Ludo') return;
           restore();
           setInstallPct(100);
-          toaster.toast({ title: `Updated to v${updateInfo.latest}`, body: '', duration: 5000 });
+          toaster.toast({ title: t('updates.updatedTo', { version: updateInfo.latest }), body: '', duration: 5000 });
           // Do NOT call loader/reload_plugin here: utilities/install_plugin
           // ALREADY reloads us (its _install does stop() + import_plugin(), and
           // import_plugin re-imports the frontend via the loader/import_plugin
@@ -1092,7 +1094,7 @@ export function SettingsPage() {
             restore();
             setUpdating(false);
             setInstallPct(null);
-            setStatusMsg({ kind: 'err', text: 'Install timed out — try again or install from ZIP.' });
+            setStatusMsg({ kind: 'err', text: t('updates.installTimedOut') });
           }
         }, 90000);
 
@@ -1122,14 +1124,14 @@ export function SettingsPage() {
       // "Install plugin from ZIP" developer flow.
       const dl = await downloadUpdate(updateInfo.url, updateInfo.asset_name);
       if (!dl?.success) {
-        setStatusMsg({ kind: 'err', text: `Download failed — ${dl?.message ?? 'unknown error'}` });
+        setStatusMsg({ kind: 'err', text: t('updates.downloadFailed', { reason: dl?.message ?? t('updates.unknownError') }) });
         return;
       }
-      setStatusMsg({ kind: 'ok', text: `v${updateInfo.latest} downloaded — install it via Decky ▸ gear ▸ Install plugin from ZIP.` });
+      setStatusMsg({ kind: 'ok', text: t('updates.downloadedInstallViaDecky', { version: updateInfo.latest }) });
       setUpdateInfo({ ...updateInfo, downloadedPath: dl.path });
       setUpdating(false);
     } catch (error) {
-      setStatusMsg({ kind: 'err', text: `Update failed — ${String(error)}` });
+      setStatusMsg({ kind: 'err', text: t('updates.updateFailed', { reason: String(error) }) });
       setUpdating(false);
       setInstallPct(null);
       setUpdatePhase(null);
@@ -1171,7 +1173,7 @@ export function SettingsPage() {
       const r = await timeColdFetch();
       if (!r?.success) {
         setTimingFetch(false);
-        toaster.toast({ title: 'Cold fetch', body: r?.message || 'Could not start' });
+        toaster.toast({ title: t('debug.coldFetch'), body: r?.message || t('debug.couldNotStart') });
         return;
       }
       _startBenchPoll(r.previous_at || null);
@@ -1203,10 +1205,10 @@ export function SettingsPage() {
         // by a session that already toasted once.
         resetAnnouncementShown();
         toaster.toast({
-          title: 'Logged out',
+          title: t('account.loggedOut'),
           body: wipeData
-            ? `${result.deleted_roms ?? 0} ROM file(s) deleted. Signed out of RomM.`
-            : 'Signed out of RomM. Downloaded files were kept.',
+            ? t('account.deletedAndSignedOut', { count: result.deleted_roms ?? 0 })
+            : t('account.signedOutKept'),
         });
         // Hand back to the setup wizard so the user can sign in again. Pop the
         // library route off the history stack FIRST (like the wizard's own
@@ -1215,10 +1217,10 @@ export function SettingsPage() {
         try { Navigation.NavigateBack(); } catch { /* ignore */ }
         setTimeout(() => { Navigation.Navigate("/romm-sync-setup"); Navigation.CloseSideMenus(); }, 60);
       } else {
-        toaster.toast({ title: 'Logout failed', body: result?.error ?? 'Unknown error' });
+        toaster.toast({ title: t('account.logoutFailed'), body: result?.error ?? t('common.unknownError') });
       }
     } catch (error) {
-      toaster.toast({ title: 'Logout failed', body: String(error) });
+      toaster.toast({ title: t('account.logoutFailed'), body: String(error) });
     } finally {
       setLoggingOut(false);
       setConfirmLogout(false);
@@ -1232,7 +1234,7 @@ export function SettingsPage() {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Settings</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('common.settings')}</div>
       </div>
 
       {/* Held at opacity 0 for the one round-trip it takes to learn whether the
@@ -1244,7 +1246,7 @@ export function SettingsPage() {
         opacity: shapeReady ? 1 : 0,
         transition: 'opacity 140ms ease-out',
       }}>
-      <V2SettingsSection title="Library">
+      <V2SettingsSection title={t('settings.library')}>
         {/* One card, not one per option — same shape as Emulator & folders:
             these are all answers to "what does my library contain", and they
             read as a block. The rows are fixed (no conditional ones), so
@@ -1257,53 +1259,69 @@ export function SettingsPage() {
           <V2CardRow
             first
             icon={<FaSync size={16} />}
-            title="Update your library automatically"
-            subtitle="Re-reads changed platforms automatically."
+            title={t('settings.autoUpdate')}
+            subtitle={t('settings.autoUpdateHint')}
             onClick={() => handleAutoUpdateLibToggle(!autoUpdateLib)}
             right={<V2Switch checked={autoUpdateLib} />}
           />
           <V2CardRow
             divider
             icon={<FaBookmark size={16} />}
-            title="Show virtual collections"
-            subtitle="Shown on the Home and Collections pages."
+            title={t('settings.showVirtual')}
+            subtitle={t('settings.showVirtualHint')}
             onClick={() => handleShowVirtualToggle(!showVirtual)}
             right={<V2Switch checked={showVirtual} />}
           />
           <V2CardRow
             divider
             icon={refetchArmed ? <FaCheck size={16} /> : <FaRedo size={16} />}
-            title={refetching ? 'Refetching…'
-              : refetchArmed ? 'Press again to refetch' : 'Refetch library'}
-            subtitle={refetchArmed
-              ? 'Refetches everything. Nothing downloaded is deleted.'
-              : 'Refetch everything from RomM.'}
+            title={refetching ? t('settings.refetchingShort')
+              : refetchArmed ? t('settings.pressAgainRefetch') : t('settings.refetchLibrary')}
+            subtitle={refetchArmed ? t('settings.refetchArmedHint') : t('settings.refetchHint')}
             onClick={refetching ? undefined : doRefetch}
           />
           <V2CardRow
             divider
             icon={<FaLayerGroup size={16} />}
-            title="Platforms"
+            title={t('home.platforms')}
             subtitle={platformSummary
-              || 'Choose which platforms Ludo syncs.'}
+              || t('settings.platformsHint')}
             onClick={() => libNavigate("/romm-sync-platforms")}
             right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />}
           />
           <V2CardRow
             divider
-            last
             icon={<FaGlobe size={16} />}
-            title="Region order"
+            title={t('regions.title')}
             subtitle={regionSummary}
             onClick={() => libNavigate("/romm-sync-regions")}
             right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />}
+          />
+          <V2CardRow
+            divider
+            last
+            icon={<FaLanguage size={16} />}
+            title={t('settings.language')}
+            subtitle={t('settings.languageHint')}
+            onClick={() => showModal(
+              <PickerModal title={t('settings.language')} items={[
+                { key: 'auto', label: t('settings.languageAuto', { name: LOCALES.find((l) => l.code === detectedLocale())?.name || detectedLocale() }),
+                  active: localeSetting === 'auto', onSelect: () => setLocaleSetting('auto') },
+                ...LOCALES.map((l) => ({ key: l.code, label: l.name, active: localeSetting === l.code, onSelect: () => setLocaleSetting(l.code) })),
+              ]} />,
+            )}
+            right={<span style={{ fontSize: '13px', color: V2.fgMuted }}>
+              {localeSetting === 'auto'
+                ? t('settings.languageAuto', { name: LOCALES.find((l) => l.code === detectedLocale())?.name || detectedLocale() })
+                : LOCALES.find((l) => l.code === localeSetting)?.name || localeSetting}
+            </span>}
           />
         </div>
       </V2SettingsSection>
 
       <RemovedFromRomMSection />
 
-      <V2SettingsSection title="Gameplay">
+      <V2SettingsSection title={t('settings.gameplay')}>
         <div style={{
           borderRadius: V2.radiusCard, background: V2.surface,
           border: `1px solid ${V2.border}`, overflow: 'hidden',
@@ -1311,18 +1329,18 @@ export function SettingsPage() {
           <V2CardRow
             first
             icon={<FaPlay size={16} />}
-            title="Resume from your last save state"
-            subtitle="Continue playing boots into the newest save state."
+            title={t('settings.resumeStates')}
+            subtitle={t('settings.resumeStatesHint')}
             onClick={() => handleResumeStatesToggle(!resumeStates)}
             right={<V2Switch checked={resumeStates} />}
           />
           <V2CardRow
             divider
             icon={<FaClock size={16} />}
-            title="Play time"
+            title={t('settings.playTime')}
             subtitle={playTotal
-              ? `${fmtPlayTime(playTotal.total_ms)} across ${playTotal.games} ${playTotal.games === 1 ? 'game' : 'games'} · synced with RomM`
-              : 'How long you play, on every device.'}
+              ? t('settings.playTimeTotal', { time: fmtPlayTime(playTotal.total_ms), count: playTotal.games })
+              : t('settings.playTimeHint')}
             onClick={() => libNavigate("/romm-sync-playtime")}
             right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />}
           />
@@ -1330,8 +1348,8 @@ export function SettingsPage() {
             divider
             last
             icon={<FaStopwatch size={16} />}
-            title="Show Most played on Home"
-            subtitle="A row of the games you've played the longest."
+            title={t('settings.mostPlayedHome')}
+            subtitle={t('settings.mostPlayedHomeHint')}
             onClick={() => {
               const v = !mostPlayedHome;
               setMostPlayedHomeState(v);
@@ -1346,8 +1364,8 @@ export function SettingsPage() {
         <V2SettingsSection title="RetroDECK">
           <V2SettingsRow
             icon={<FaExternalLinkAlt size={16} />}
-            title="Show RetroDECK launch button"
-            subtitle="Adds a top-bar button to launch RetroDECK."
+            title={t('settings.rdButton')}
+            subtitle={t('settings.rdButtonHint')}
             onClick={() => handleRdButtonToggle(!rdButton)}
             right={<V2Switch checked={rdButton} />}
           />
@@ -1355,19 +1373,19 @@ export function SettingsPage() {
       )}
 
       {host.capabilities.shortcutTile && tileState.available && (
-        <V2SettingsSection title="Steam">
+        <V2SettingsSection title={t('settings.steam')}>
           <V2SettingsRow
             icon={<FaExternalLinkAlt size={16} />}
-            title="Add to Steam library"
+            title={t('settings.addToSteamLibrary')}
             subtitle={tileNote
-              || 'Adds a "Ludo" tile. Restart Steam to see it.'}
+              || t('settings.addToSteamLibraryHint')}
             onClick={() => handleSteamTileToggle(!tileState.installed)}
             right={<V2Switch checked={tileState.installed} />}
           />
         </V2SettingsSection>
       )}
 
-      <V2SettingsSection title="Notifications">
+      <V2SettingsSection title={t('settings.notifications')}>
         {/* One card, like Library: every row here answers "what is Ludo allowed
             to interrupt me with", including the upload badge — which is a
             notification whether or not it is a toast. The position block is the
@@ -1380,8 +1398,8 @@ export function SettingsPage() {
           <V2CardRow
             first
             icon={<FaBell size={16} />}
-            title="Show notifications"
-            subtitle="Turn off all notification types"
+            title={t('settings.showNotifications')}
+            subtitle={t('settings.showNotificationsHint')}
             onClick={() => handleNotifsToggle(!notifsOn)}
             right={<V2Switch checked={notifsOn} />}
           />
@@ -1390,10 +1408,8 @@ export function SettingsPage() {
           <V2CardRow
             divider
             icon={<FaWifi size={16} />}
-            title="Connection notifications"
-            subtitle={notifsOn
-              ? 'Turn off connection related notifications'
-              : 'All notifications are off'}
+            title={t('settings.connNotifications')}
+            subtitle={notifsOn ? t('settings.connNotificationsHint') : t('settings.allNotificationsOff')}
             onClick={() => { if (notifsOn) handleConnNotifsToggle(!connNotifs); }}
             right={<V2Switch checked={notifsOn && connNotifs} />}
           />
@@ -1401,8 +1417,8 @@ export function SettingsPage() {
             divider
             last={!canPlaceToasts}
             icon={<FaCloudUploadAlt size={16} />}
-            title="Show saves being uploaded"
-            subtitle="Shows a badge while a save uploads"
+            title={t('settings.showUploads')}
+            subtitle={t('settings.showUploadsHint')}
             onClick={() => handleSyncPillToggle(!syncPill)}
             right={<V2Switch checked={syncPill} />}
           />
@@ -1420,19 +1436,19 @@ export function SettingsPage() {
                   <FaRegWindowMaximize size={16} />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-                  <span style={{ fontSize: '14px', fontWeight: 600 }}>Position</span>
+                  <span style={{ fontSize: '14px', fontWeight: 600 }}>{t('settings.position')}</span>
                   <span style={{ fontSize: '12px', color: V2.fgMuted }}>
-                    Which corner notifications appear in
+                    {t('settings.positionHint')}
                   </span>
                 </div>
               </div>
               <div style={{ alignSelf: 'flex-start' }}>
                 <V2Segment
                   options={[
-                    { id: 'top-left', label: 'Top left' },
-                    { id: 'top-right', label: 'Top right' },
-                    { id: 'bottom-left', label: 'Bottom left' },
-                    { id: 'bottom-right', label: 'Bottom right' },
+                    { id: 'top-left', label: t('settings.topLeft') },
+                    { id: 'top-right', label: t('settings.topRight') },
+                    { id: 'bottom-left', label: t('settings.bottomLeft') },
+                    { id: 'bottom-right', label: t('settings.bottomRight') },
                   ]}
                   value={toastPos} onChange={handleToastPos} />
               </div>
@@ -1441,7 +1457,7 @@ export function SettingsPage() {
         </div>
       </V2SettingsSection>
 
-      <V2SettingsSection title="Updates">
+      <V2SettingsSection title={t('updates.title')}>
         <div style={{
           display: 'flex', flexDirection: 'column', gap: '12px', padding: '16px',
           borderRadius: V2.radiusCard, background: V2.surface, border: `1px solid ${V2.border}`,
@@ -1453,12 +1469,12 @@ export function SettingsPage() {
               {/* Status subline: one glanceable row with icon */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', lineHeight: 1.3 }}>
                 {checking ? (
-                  <span style={{ color: V2.fgMuted }}>Checking…</span>
+                  <span style={{ color: V2.fgMuted }}>{t('updates.checking')}</span>
                 ) : updateInfo?.available ? (
                   <>
                     <FaDownload size={10} style={{ color: V2.brand, flexShrink: 0 }} />
                     <span style={{ color: V2.brand, fontWeight: 600 }}>
-                      v{updateInfo.latest} available{updateInfo.prerelease ? ' (pre-release)' : ''}
+                      {t('updates.available', { version: updateInfo.latest })}{updateInfo.prerelease ? t('updates.prerelease') : ''}
                     </span>
                   </>
                 ) : statusMsg?.kind === 'err' ? (
@@ -1470,15 +1486,15 @@ export function SettingsPage() {
                   <>
                     <FaCheckCircle size={10} style={{ color: '#4ade80', flexShrink: 0 }} />
                     <span style={{ color: V2.fgMuted }}>
-                      Up to date{lastChecked != null && ` · checked ${Date.now() - lastChecked < 60000 ? 'just now' : `${Math.round((Date.now() - lastChecked) / 60000)}m ago`}`}
+                      {t('updates.upToDateShort')}{lastChecked != null && ` · ${Date.now() - lastChecked < 60000 ? t('updates.checkedJustNow') : t('updates.checkedMinutesAgo', { count: Math.round((Date.now() - lastChecked) / 60000) })}`}
                     </span>
                   </>
                 ) : (
-                  <span style={{ color: V2.fgMuted }}>{channel} channel</span>
+                  <span style={{ color: V2.fgMuted }}>{t('updates.channel', { channel })}</span>
                 )}
               </div>
             </div>
-            <V2Segment options={[{ id: 'stable', label: 'Stable' }, { id: 'beta', label: 'Beta' }]}
+            <V2Segment options={[{ id: 'stable', label: t('updates.stable') }, { id: 'beta', label: t('updates.beta') }]}
               value={channel} onChange={handleChannelChange} disabled={updating} />
           </div>
           {/* Action: full width, fixed height; fills with brand color while installing */}
@@ -1486,11 +1502,11 @@ export function SettingsPage() {
               restart. A separate restart button alongside a re-enabled
               "Install" reads as if the install failed. */}
           <UpdateActionBtn
-            label={updating ? (updatePhase ?? `Installing…${installPct != null ? ` ${installPct}%` : ''}`)
-              : checking ? 'Checking…'
-                : updateInfo?.restartRequired ? 'Restart to finish updating'
-                  : updateInfo?.available ? `Install v${updateInfo.latest}`
-                    : 'Check for Updates'}
+            label={updating ? (updatePhase ?? `${t('port.installing')}${installPct != null ? ` ${installPct}%` : ''}`)
+              : checking ? t('updates.checking')
+                : updateInfo?.restartRequired ? t('updates.restartToFinish')
+                  : updateInfo?.available ? t('updates.installVersion', { version: updateInfo.latest })
+                    : t('updates.checkForUpdates')}
             icon={updateInfo?.restartRequired ? <FaSync size={13} />
               : updateInfo?.available && !updating ? <FaDownload size={13} />
                 : <FaSync size={13} />}
@@ -1504,7 +1520,7 @@ export function SettingsPage() {
           />
           {updateInfo?.downloadedPath && (
             <div style={{ fontSize: '11px', color: V2.fgMuted, wordBreak: 'break-all' }}>
-              Downloaded to: {updateInfo.downloadedPath}
+              {t('updates.downloadedTo', { path: updateInfo.downloadedPath })}
             </div>
           )}
           {updateInfo?.available && _updateNotes(updateInfo).length > 0 && !updating && (
@@ -1513,8 +1529,8 @@ export function SettingsPage() {
               <div style={{ fontSize: '12px', color: V2.fg2, lineHeight: 1.5 }}>
                 <div style={{ fontWeight: 600, color: V2.fg, marginBottom: '6px' }}>
                   {_updateNotes(updateInfo).length > 1
-                    ? `What's new since v${updateInfo.current}`
-                    : `What's new in v${updateInfo.latest}`}
+                    ? t('updates.whatsNewSince', { version: updateInfo.current })
+                    : t('updates.whatsNewIn', { version: updateInfo.latest })}
                 </div>
                 {/* Every release the update passes, newest first, each under its
                     own version, shown in full. Not in a scroll box of its own:
@@ -1556,8 +1572,8 @@ export function SettingsPage() {
           <RomSwitch
             checked={checkOnStartup}
             onChange={handleCheckOnStartupToggle}
-            label="Check on startup"
-            description="Notify me when an update is available."
+            label={t('updates.checkOnStartup')}
+            description={t('updates.checkOnStartupHint')}
           />
         </div>
       </V2SettingsSection>
@@ -1566,12 +1582,12 @@ export function SettingsPage() {
 
       <FoldersSection />
 
-      <V2SettingsSection title="Account">
+      <V2SettingsSection title={t('common.account')}>
         {!confirmLogout ? (
           <V2SettingsRow
             icon={<FaUndo size={16} />}
-            title="Log out"
-            subtitle={serverInfo ? `Signed in as ${serverInfo}` : undefined}
+            title={t('account.logOut')}
+            subtitle={serverInfo ? t('account.signedInAs', { who: serverInfo }) : undefined}
             onClick={() => setConfirmLogout(true)}
             danger
           />
@@ -1582,36 +1598,35 @@ export function SettingsPage() {
             border: `1px solid rgba(255,80,80,0.40)`,
           }}>
             <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.4 }}>
-              You’ll return to the setup wizard either way. Deleting also removes
-              local saves and savestates — anything not already synced to RomM is gone.
+              {t('account.logoutExplains')}
             </div>
-            <GameActionButton icon={<FaUndo size={14} />} label={loggingOut ? 'Logging out…' : 'Log out (keep downloads)'}
+            <GameActionButton icon={<FaUndo size={14} />} label={loggingOut ? t('account.loggingOut') : t('account.logOutKeep')}
               focusRef={logoutFirstRef} onClick={() => handleLogout(false)} disabled={loggingOut} />
-            <GameActionButton icon={<FaTrash size={14} />} label={loggingOut ? 'Logging out…' : 'Log out & delete downloads and saves'}
+            <GameActionButton icon={<FaTrash size={14} />} label={loggingOut ? t('account.loggingOut') : t('account.logOutDelete')}
               variant="danger" onClick={() => handleLogout(true)} disabled={loggingOut} />
-            <GameActionButton icon={<FaTimes size={14} />} label="Cancel"
+            <GameActionButton icon={<FaTimes size={14} />} label={t('common.cancel')}
               onClick={() => setConfirmLogout(false)} disabled={loggingOut} />
           </div>
         )}
       </V2SettingsSection>
 
-      <V2SettingsSection title="Debug">
+      <V2SettingsSection title={t('debug.title')}>
         <V2SettingsRow
           icon={<FaBug size={16} />}
-          title="Enable debug logging"
-          subtitle="Write logs to ~/.config/ludo/debug.log"
+          title={t('debug.enableLogging')}
+          subtitle={t('debug.enableLoggingHint')}
           onClick={loading ? undefined : () => handleLoggingToggle(!loggingEnabled)}
           right={<V2Switch checked={loggingEnabled} />}
           disabled={loading}
         />
         {debugMode && <V2SettingsRow
           icon={<FaStopwatch size={16} />}
-          title={timingFetch ? 'Timing a cold fetch…' : 'Time a cold library fetch'}
+          title={timingFetch ? t('debug.timingColdFetch') : t('debug.timeColdFetch')}
           subtitle={
             timingFetch
-              ? 'Clearing caches and refetching — this can take minutes'
+              ? t('debug.clearingCaches')
               : benchmark
-                ? `Last: ${fmtFetchDuration(benchmark.seconds)} for ${benchmark.roms ?? '?'} ROMs`
+                ? t('debug.lastFetch', { duration: fmtFetchDuration(benchmark.seconds), roms: benchmark.roms ?? '?' })
                   + (benchmark.pages ? ` (${benchmark.pages} pages` : '')
                   + (benchmark.pages && benchmark.seconds_per_page
                       ? `, ${benchmark.seconds_per_page}s each)` : benchmark.pages ? ')' : '')
@@ -1624,14 +1639,14 @@ export function SettingsPage() {
         />}
         {debugMode && <V2SettingsRow
           icon={<FaCameraRetro size={16} />}
-          title="Screenshot mode"
-          subtitle="Hides Nintendo platforms, games and collections, and shows the account as \u201CUser\u201D with the default avatar. Nothing is renamed, unsynced or deleted."
+          title={t('debug.screenshotMode')}
+          subtitle={t('debug.screenshotModeHint')}
           onClick={() => handleScreenshotModeToggle(!screenshotMode)}
           right={<V2Switch checked={screenshotMode} />}
         />}
       </V2SettingsSection>
 
-      <V2SettingsSection title="About">
+      <V2SettingsSection title={t('about.title')}>
         <div style={{
           display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px',
           padding: '20px 16px', borderRadius: V2.radiusCard, background: V2.surface,
@@ -1641,11 +1656,11 @@ export function SettingsPage() {
             <span style={{ fontWeight: 800, fontSize: '16px' }}>Ludo</span>
             <span style={{ color: V2.fgMuted, fontSize: '12px' }}>v{version || '1.0.0'}</span>
           </div>
-          <div style={{ color: V2.fgMuted, fontSize: '12px' }}>by Covin</div>
+          <div style={{ color: V2.fgMuted, fontSize: '12px' }}>{t('about.by', { author: 'Covin' })}</div>
           <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
             {[
               { icon: <FaGithub size={13} />, label: 'GitHub', url: 'https://github.com/rommapp/ludo' },
-              { icon: <FaBug size={13} />, label: 'Report Issue', url: 'https://github.com/rommapp/ludo/issues' },
+              { icon: <FaBug size={13} />, label: t('about.reportIssue'), url: 'https://github.com/rommapp/ludo/issues' },
             ].map(({ icon, label, url }) => (
               <V2Button key={label} variant="tonal" onClick={() => Navigation.NavigateToExternalWeb(url)}>
                 {icon}<span>{label}</span>

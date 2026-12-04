@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { Focusable, GamepadButton, ModalRoot, host, showModal } from "@ludo/host";
 import { toaster } from "./toast";
 import { V2 } from "./theme";
@@ -97,8 +98,8 @@ export function clearIdentityCache() {
 // than a bare success.
 function _refreshSummary(res: any): string {
   const r = res?.reconciled;
-  if (r && (r.added || r.removed || r.updated)) return res.message || 'Library updated.';
-  return 'No changes — your library matches RomM.';
+  if (r && (r.added || r.removed || r.updated)) return res.message || t('topbar.libraryUpdated');
+  return t('topbar.noChanges');
 }
 
 export type NavChrome = {
@@ -279,10 +280,10 @@ export function V2NavBar({ active, onTab, activeRef, chrome, onLaunchRd }:
   const { iso, word, username, role, avatar, rdEnabled, rdIcon } = chrome;
   const wideBar = useWideTopBar();
   const tabs: { id: NavId; label: string; Icon: any }[] = [
-    { id: 'home', label: 'Home', Icon: FaHome },
-    { id: 'platforms', label: 'Platforms', Icon: FaGamepad },
-    { id: 'collections', label: 'Collections', Icon: FaBookmark },
-    { id: 'search', label: 'Search', Icon: FaSearch },
+    { id: 'home', label: t('nav.home'), Icon: FaHome },
+    { id: 'platforms', label: t('home.platforms'), Icon: FaGamepad },
+    { id: 'collections', label: t('home.collections'), Icon: FaBookmark },
+    { id: 'search', label: t('nav.search'), Icon: FaSearch },
   ];
 
   // Sliding active indicator (RSliderBtnGroup): one white pill whose left/width
@@ -445,7 +446,7 @@ export function UserMenuModal({ username, role, avatar, closeModal }:
     try {
       const res = await refreshFromRomm(false); // incremental
       if (res?.success) {
-        toaster.toast({ title: 'Library refreshed', body: _refreshSummary(res) });
+        toaster.toast({ title: t('topbar.libraryRefreshed'), body: _refreshSummary(res) });
         // A manual refresh IS the update the stale banner was offering, so it
         // dismisses it — otherwise the banner survives the very thing that
         // resolved it and reads as a failure.
@@ -453,12 +454,12 @@ export function UserMenuModal({ username, role, avatar, closeModal }:
         _broadcastLibRefresh();
       } else if (res?.busy) {
         // Not a failure — a fetch is already doing exactly what was asked.
-        toaster.toast({ title: 'Already refreshing', body: 'A library fetch is in progress.' });
+        toaster.toast({ title: t('lib.alreadyRefreshing'), body: t('lib.fetchInProgress') });
       } else {
-        toaster.toast({ title: 'Refresh failed', body: res?.message ?? 'Unknown error' });
+        toaster.toast({ title: t('topbar.refreshFailed'), body: res?.message ?? t('common.unknownError') });
       }
     } catch (e) {
-      toaster.toast({ title: 'Refresh failed', body: String(e) });
+      toaster.toast({ title: t('topbar.refreshFailed'), body: String(e) });
     } finally {
       setRefreshing(false);
     }
@@ -540,24 +541,24 @@ export function UserMenuModal({ username, role, avatar, closeModal }:
           </div>
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />
           <UserMenuRow icon={<FaDownload size={15} />}
-            label={`Downloads${dlGlimpse.count > 0 ? ` (${dlGlimpse.count})` : ''}`}
+            label={dlGlimpse.count > 0 ? t('topbar.downloadsCount', { count: dlGlimpse.count }) : t('downloads.title')}
             onSelect={() => go("/romm-sync-downloads")} />
           <UserMenuRow
             icon={<FaSync size={15} style={refreshing ? { animation: 'spin 1s linear infinite' } : undefined} />}
-            label={refreshing ? 'Refreshing…' : 'Refresh library'} disabled={refreshing} onSelect={doRefresh} />
+            label={refreshing ? t('files.refreshing') : t('topbar.refreshLibrary')} disabled={refreshing} onSelect={doRefresh} />
           <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
-          <UserMenuRow icon={<FaClock size={15} />} label="Play time" onSelect={() => go("/romm-sync-playtime")} />
-          <UserMenuRow icon={<FaChartBar size={15} />} label="Stats" onSelect={() => go("/romm-sync-stats")} />
+          <UserMenuRow icon={<FaClock size={15} />} label={t('settings.playTime')} onSelect={() => go("/romm-sync-playtime")} />
+          <UserMenuRow icon={<FaChartBar size={15} />} label={t('stats.title')} onSelect={() => go("/romm-sync-stats")} />
           <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
-          <UserMenuRow icon={<FaPuzzlePiece size={15} />} label="Emulator Cores" onSelect={() => go("/romm-sync-cores")} />
-          <UserMenuRow icon={<FaMicrochip size={15} />} label="Firmware / BIOS" onSelect={() => go("/romm-sync-bios")} />
-          <UserMenuRow icon={<FaCog size={15} />} label="Settings" onSelect={() => go("/romm-sync-settings")} />
+          <UserMenuRow icon={<FaPuzzlePiece size={15} />} label={t('cores.title')} onSelect={() => go("/romm-sync-cores")} />
+          <UserMenuRow icon={<FaMicrochip size={15} />} label={t('grid.firmwareBios')} onSelect={() => go("/romm-sync-bios")} />
+          <UserMenuRow icon={<FaCog size={15} />} label={t('common.settings')} onSelect={() => go("/romm-sync-settings")} />
           <SwitchProfileRow onOpen={() => setPicker(true)} />
           {canExit && (
             <>
               <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
               <UserMenuRow icon={quitArmed ? <FaCheck size={15} /> : <FaPowerOff size={15} />}
-                label={quitArmed ? 'Confirm quit' : 'Quit'} danger armed={quitArmed} onSelect={doQuit} />
+                label={quitArmed ? t('topbar.confirmQuit') : t('topbar.quit')} danger armed={quitArmed} onSelect={doQuit} />
             </>
           )}
         </Focusable>
@@ -622,17 +623,17 @@ export function CollectionActionsModal({ title, isCollection, isVirtual, isSynce
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />
           <UserMenuRow
             icon={syncing ? <FaSync size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <FaDownload size={14} />}
-            label={`Download missing${missing ? ` (${missing})` : ''}`}
+            label={missing ? t('grid.downloadMissingCount', { count: missing }) : t('grid.downloadMissing')}
             disabled={syncDisabled}
             onSelect={() => { if (syncDisabled) return; closeModal?.(); onSyncMissing(); }} />
-          <UserMenuRow icon={<FaRegClock size={14} />} label="View downloads"
+          <UserMenuRow icon={<FaRegClock size={14} />} label={t('grid.viewDownloads')}
             onSelect={() => { closeModal?.(); libNavigate("/romm-sync-downloads"); }} />
           {/* Platforms only — BIOS is a property of the platform, and a
               collection spans several. Opens this platform's panel in place
               rather than navigating: the answer is three lines long, and the
               user is mid-browse in the grid underneath. */}
           {platformSlug && (
-            <UserMenuRow icon={<FaMicrochip size={14} />} label="Firmware / BIOS"
+            <UserMenuRow icon={<FaMicrochip size={14} />} label={t('grid.firmwareBios')}
               onSelect={() => {
                 closeModal?.();
                 showModal(<BiosDetailModal slug={platformSlug} platformName={title} />);
@@ -643,7 +644,7 @@ export function CollectionActionsModal({ title, isCollection, isVirtual, isSynce
           {isCollection && (
             <UserMenuRow
               icon={<FaSync size={14} />}
-              label={isSynced ? 'Disable auto-sync' : 'Enable auto-sync'}
+              label={isSynced ? t('grid.disableAutoSync') : t('grid.enableAutoSync')}
               onSelect={() => { closeModal?.(); onToggleSync(); }} />
           )}
           {!isVirtual && (
@@ -651,7 +652,8 @@ export function CollectionActionsModal({ title, isCollection, isVirtual, isSynce
               <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
               <UserMenuRow
                 icon={armed ? <FaCheck size={14} /> : <FaTrash size={14} />}
-                label={armed ? 'Confirm remove' : `Remove downloaded${downloaded ? ` (${downloaded})` : ''}`}
+                label={armed ? t('grid.confirmRemove')
+                  : downloaded ? t('grid.removeDownloadedCount', { count: downloaded }) : t('grid.removeDownloaded')}
                 danger disabled={removeDisabled}
                 onSelect={() => {
                   if (removeDisabled) return;

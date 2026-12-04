@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { downloadBios, getBiosInventory, getSwitchAddonMode, setSwitchAddonMode, switchFirmwareStatus } from "../rpc";
 import { Focusable, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "../toast";
@@ -91,27 +92,25 @@ export function BiosPage() {
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Firmware / BIOS</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('grid.firmwareBios')}</div>
       </div>
 
-      <V2SettingsSection title={biosDir ? `Stored in ${biosDir}` : 'BIOS'}>
+      <V2SettingsSection title={biosDir ? t('bios.storedIn', { dir: biosDir }) : 'BIOS'}>
         {loading ? (
-          <V2SettingsRow icon={<FaMicrochip size={16} />} title="Checking BIOS files…" />
+          <V2SettingsRow icon={<FaMicrochip size={16} />} title={t('bios.checking')} />
         ) : !connected ? (
           <V2SettingsRow icon={<FaMicrochip size={16} />}
-            title="Not connected to RomM"
-            subtitle="Connect to RomM to see its firmware." />
+            title={t('bios.notConnected')}
+            subtitle={t('bios.notConnectedHint')} />
         ) : unavailable ? (
           <V2SettingsRow icon={<FaMicrochip size={16} />}
-            title={libraryLoading ? 'Waiting for your library to finish loading…'
-              : 'Couldn’t read firmware from RomM'}
+            title={libraryLoading ? t('bios.waitingLibrary') : t('bios.couldNotRead')}
             subtitle={libraryLoading
-              ? 'Your server is busy sending the library. Retrying…'
-              : 'Your server didn’t answer. Retrying…'} />
+              ? t('bios.serverBusy') : t('bios.serverNoAnswer')} />
         ) : rows.length === 0 ? (
           <V2SettingsRow icon={<FaMicrochip size={16} />}
-            title="No firmware on the server"
-            subtitle="Upload BIOS files to a platform in RomM." />
+            title={t('bios.noneOnServer')}
+            subtitle={t('bios.noneOnServerHint')} />
         ) : rows.map((row) => (
           <V2SettingsRow key={row.slug}
             bareIcon
@@ -221,16 +220,16 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
         const r = await installSwitchFirmwareWatched(
           (tick) => setProgress(fmtFirmwareProgress(tick)));
         setProgress('');
-        toaster.toast({ title: 'Switch firmware', body: switchInstallSummary(r) });
+        toaster.toast({ title: t('firmware.switchFirmware'), body: switchInstallSummary(r) });
       } else {
         const r = await downloadBios(slug, '');
-        if (!r?.success) toaster.toast({ title: 'BIOS', body: r?.message || 'Download failed' });
+        if (!r?.success) toaster.toast({ title: 'BIOS', body: r?.message || t('tile.downloadFailed') });
       }
       await load();
       if (isSwitch) await loadFirmware();
       onChanged?.();
     } catch {
-      toaster.toast({ title: isSwitch ? 'Switch firmware' : 'BIOS', body: 'Download failed' });
+      toaster.toast({ title: isSwitch ? t('firmware.switchFirmware') : 'BIOS', body: t('tile.downloadFailed') });
     } finally { setBusy(false); }
   };
 
@@ -260,9 +259,9 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
   // installed_version is deliberately null when Eden's registered/ is empty,
   // so an absent firmware never reads as a version number.
   const fwLine = !isSwitch || !fw ? null
-    : fw.installed_version ? `Firmware: ${fw.installed_version}`
-    : fw.installed ? `Firmware: version unknown (${fw.installed} files)`
-    : 'Firmware: not installed';
+    : fw.installed_version ? t('bios.firmwareVersion', { version: fw.installed_version })
+    : fw.installed ? t('bios.firmwareUnknown', { count: fw.installed })
+    : t('bios.firmwareNotInstalled');
   return (
     <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}>
       <Focusable noFocusRing style={{
@@ -299,11 +298,10 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />
 
           {loading ? (
-            <UserMenuRow icon={<FaMicrochip size={13} />} label="Checking…" disabled onSelect={() => {}} />
+            <UserMenuRow icon={<FaMicrochip size={13} />} label={t('updates.checking')} disabled onSelect={() => {}} />
           ) : !row ? (
             <div style={{ padding: '10px 10px 14px', fontSize: '12px', color: V2.fgMuted, lineHeight: 1.45 }}>
-              RomM holds no firmware for this platform. Upload it under the
-              platform’s Firmware tab and it will show up here.
+              {t('bios.noneForPlatform')}
             </div>
           ) : (
             <>
@@ -343,30 +341,30 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
                     silent failure this block exists to make loud. */}
                 <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '4px 10px 12px' }}>
-                  <div style={{ fontSize: '12px', color: V2.fg2 }}>Updates &amp; DLC</div>
+                  <div style={{ fontSize: '12px', color: V2.fg2 }}>{t('addons.updatesAndDlc')}</div>
                   {/* The pill sizes to its labels. In a column flex parent it
                       would otherwise stretch edge to edge, which reads as a
                       progress bar rather than a two-way choice. */}
                   <div style={{ display: 'flex' }}>
                     <V2Segment
-                      options={[{ id: 'extcontent', label: 'Folder' },
-                                { id: 'nand', label: 'Install to NAND' }]}
+                      options={[{ id: 'extcontent', label: t('bios.folderMode') },
+                                { id: 'nand', label: t('bios.nandMode') }]}
                       value={addOn?.mode || 'extcontent'}
                       disabled={addOnBusy}
                       onChange={changeAddOnMode} />
                   </div>
                   <div style={{ fontSize: '11.5px', color: V2.fgMuted, lineHeight: 1.45 }}>
                     {addOn?.mode === 'nand'
-                      ? 'Add-ons are installed into Eden’s NAND. Works on any Eden version, and stores each add-on twice.'
+                      ? t('bios.nandExplains')
                       : addOn?.eden_registered
-                      ? `Eden reads add-ons from ${addOn?.folder || 'the library folder'} — one copy, nothing in NAND.`
+                      ? t('bios.folderExplains', { folder: addOn?.folder || t('bios.libraryFolder') })
                       : !addOn?.folder
-                      ? 'Add-ons will go in a folder Eden reads. Download a Switch game first, so there is a folder to put them in.'
+                      ? t('bios.folderNoGame')
                       : !addOn?.eden_configured
-                      ? 'Add-ons go in a folder Eden reads. Run Eden once so it writes its config — Ludo will point it at the folder by itself after that.'
+                      ? t('bios.folderRunEden')
                       : addOn?.eden_running
-                      ? 'Eden is open, and it rewrites its config when it closes — so Ludo will point it at the folder once Eden has quit. Nothing for you to do.'
-                      : 'Ludo could not write Eden’s config. Add the folder yourself under Settings → General → External Content. Needs Eden 0.2.0-rc1 or newer.'}
+                      ? t('bios.folderEdenOpen')
+                      : t('bios.folderWriteFailed')}
                   </div>
                 </div>
                 </>
@@ -384,9 +382,9 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
                       ? <FaSync size={13} style={{ animation: 'spin 1s linear infinite' }} />
                       : <FaDownload size={13} />}
                     label={busy
-                      ? (isSwitch ? (progress || 'Installing…') : 'Downloading…')
-                      : isSwitch ? 'Install firmware into Eden'
-                      : `Download ${missing} missing file${missing === 1 ? '' : 's'}`}
+                      ? (isSwitch ? (progress || t('port.installing')) : t('game.downloading'))
+                      : isSwitch ? t('bios.installIntoEden')
+                      : t('bios.downloadMissing', { count: missing })}
                     disabled={busy}
                     onSelect={() => { if (!busy) fetchAll(); }} />
                 </>

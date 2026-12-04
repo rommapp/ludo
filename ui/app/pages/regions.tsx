@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { Focusable } from "@ludo/host";
 import { FaChevronLeft, FaGlobe, FaGripLines } from "react-icons/fa";
 import { v2Page } from "../focus";
@@ -56,10 +57,10 @@ export function RegionsPage() {
       setRegionOrder(f ? [] : o)
         .then(() => rebuildLibrary())
         .then(() => {
-          toaster.toast({ title: 'Region order saved', body: 'Updating your library from RomM.' });
+          toaster.toast({ title: t('regions.saved'), body: t('regions.savedBody') });
           _broadcastLibRefresh();
         })
-        .catch((e: any) => toaster.toast({ title: 'Region order not saved', body: String(e?.message ?? e) }));
+        .catch((e: any) => toaster.toast({ title: t('regions.notSaved'), body: String(e?.message ?? e) }));
     };
   }, []);
 
@@ -84,26 +85,26 @@ export function RegionsPage() {
   return v2Page(
     <Focusable noFocusRing
       onCancelButton={() => { if (held) cancel(); else libBack("/romm-sync-settings"); }}
-      onCancelActionDescription={held ? 'Cancel' : 'Back'}
+      onCancelActionDescription={held ? t('common.cancel') : t('common.back')}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Region order</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('regions.title')}</div>
       </div>
       <div style={{ fontSize: '13px', color: V2.fgMuted, margin: '0 4px 16px' }}>
-        Decides which version a game opens with when it has several. A version you marked as main still comes first.
+        {t('regions.intro')}
       </div>
       <div style={{ borderRadius: V2.radiusCard, background: V2.surface, border: `1px solid ${V2.border}`, overflow: 'hidden', marginBottom: '20px' }}>
         <V2CardRow first last
           icon={<FaGlobe size={16} />}
-          title="Use the order from RomM"
+          title={t('regions.useRomm')}
           subtitle={follow
-            ? `${(loaded?.server || []).join(', ') || 'No order set'}. Set on the server, shared by everyone on it.`
-            : 'Off: this device uses the order below.'}
+            ? t('regions.useRommOn', { order: (loaded?.server || []).join(', ') || t('regions.noOrder') })
+            : t('regions.useRommOff')}
           onClick={() => { setHeld(null); setFollow(!follow); }}
           right={<V2Switch checked={follow} />} />
       </div>
-      <V2SettingsSection title={follow ? 'Order in use' : 'Your order'}>
+      <V2SettingsSection title={follow ? t('regions.orderInUse') : t('regions.yourOrder')}>
         <ScrollFade maxHeight="calc(100vh - 330px)" refresh={order.join()}
           style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '2px' }}>
           {(follow ? (loaded?.server || []) as string[] : order).map((name, i) => (
@@ -149,7 +150,7 @@ function RegionRow({ name, rank, editable, held, setRef, onActivate, onFocused, 
       <div style={{ width: '32px', height: '32px', borderRadius: V2.radiusMd, display: 'flex', alignItems: 'center', justifyContent: 'center', background: V2.bgElevated, color: V2.brandHover, fontSize: '13px', fontWeight: 700 }}>{rank}</div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: '14px', fontWeight: 600 }}>{flag(name)} {name}</div>
-        {held && <div style={{ fontSize: '12px', color: V2.fgMuted }}>Moving: up and down to place, A to drop</div>}
+        {held && <div style={{ fontSize: '12px', color: V2.fgMuted }}>{t('regions.moving')}</div>}
       </div>
       {editable && (
         <div style={{ color: V2.fgFaint, cursor: 'grab', touchAction: 'none', padding: '6px' }}
@@ -176,7 +177,7 @@ function RegionRow({ name, rank, editable, held, setRef, onActivate, onFocused, 
   if (!editable) return body;
   return (
     <Focusable noFocusRing onActivate={onActivate}
-      onOKActionDescription={held ? 'Drop' : 'Move'}
+      onOKActionDescription={held ? t('common.drop') : t('common.move')}
       onFocus={() => { setLit(true); onFocused(); }} onBlur={() => setLit(false)}>
       {body}
     </Focusable>

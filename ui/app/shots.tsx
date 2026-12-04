@@ -1,6 +1,7 @@
 import { ButtonGlyph, Focusable, GamepadButton } from "@ludo/host";
 import { FaChevronLeft, FaChevronRight, FaImages, FaTimes } from "react-icons/fa";
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { V2 } from "./theme";
 import { Bumper, Shimmer } from "./kit";
 import { qGetImage } from "./media";
@@ -116,9 +117,9 @@ export function ScreenshotViewer({ paths, index, title, closeModal }:
           <div style={{
             fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase',
             color: V2.fgFaint, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums',
-          }}>{multi ? `Screenshot ${i + 1} of ${n}` : 'Screenshot'}</div>
+          }}>{multi ? t('shots.ofN', { i: i + 1, n }) : t('shots.screenshot')}</div>
           <div style={{ color: V2.fg, fontSize: '16px', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {title || 'Screenshots'}
+            {title || t('media.screenshots')}
           </div>
         </div>
         <div className="rd-btn" style={{ ...glassBtn, padding: '0 10px' }} onClick={() => closeModal?.()}>
@@ -149,7 +150,7 @@ export function ScreenshotViewer({ paths, index, title, closeModal }:
           }} />
         )}
         {uri === null && (
-          <div style={{ color: V2.fgMuted, fontSize: '13px' }}>This screenshot could not be loaded.</div>
+          <div style={{ color: V2.fgMuted, fontSize: '13px' }}>{t('shots.couldNotLoad')}</div>
         )}
         {uri && (
           // Keyed by index so each shot fades in fresh as you step.
@@ -168,8 +169,8 @@ export function ScreenshotViewer({ paths, index, title, closeModal }:
 
       {multi && (
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '18px', padding: '0 4px', fontSize: '11.5px', color: V2.fgMuted, minHeight: '20px' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><Bumper label="←→" /><span>Browse</span></span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><Bumper label="L1 R1" /><span>Browse</span></span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><Bumper label="←→" /><span>{t('shots.browse')}</span></span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><Bumper label="L1 R1" /><span>{t('shots.browse')}</span></span>
           {n <= MAX_DOTS && (
             // Centred on the panel, not on the gap between the hints and the
             // counter, which sit at uneven widths either side.
