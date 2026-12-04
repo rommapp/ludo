@@ -19,6 +19,20 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 
+# The engine reports with print() (its ⏭️ / ⚠️ / ❌ lines: a platform
+# abandoned mid-walk, a save left alone), which Decky captures through a
+# pipe, where Python buffers stdout in blocks: the line that explains a
+# problem reached the loader's log minutes late, or never, when the plugin
+# died with the buffer unflushed. Line by line, as on a terminal.
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+except (AttributeError, ValueError, OSError):
+    pass
+
+# What the loader's process had imported before this plugin: its own doing,
+# not ours. See _log_modules_outside_decky.
+_PRELOADED = frozenset(sys.modules)
+
 # Add py_modules to path so the vendored engine and backend are importable.
 # decky-build.sh dereferences the dev symlinks in there when packaging the zip,
 # so on-device these are real directories.
@@ -53,8 +67,53 @@ if _pillow_libs.exists():
     except Exception as e:
         logging.warning(f"[PIL] Error preloading pillow libraries: {e}")
 
+# The backend's own imports pull requests in before any engine module runs,
+# so what must not be reached for from the OS's Python is settled here.
+from romm_sync_engine import shell  # noqa: E402  (pure Python)
+
+shell.shun_os_modules()
+
 from ludo_app.backend import LudoBackend  # noqa: E402  (bootstrap must precede)
 from ludo_app.host import HostProfile, read_package_version  # noqa: E402
+
+# Says which tree loads, now that the backend's import has opened debug.log:
+# anything logged before it only reaches the loader's own plugin log. On a
+# native aarch64 Decky the x86_64 tree fails with "cannot open shared object
+# file", and debug.log is where that shows.
+if _native.is_dir():
+    logging.info(f"native modules for {_ARCH} from {_native}")
+
+
+def _log_modules_outside_decky():
+    """Name every module read from outside Decky's own Python and this plugin.
+
+    Decky Loader's PyInstaller bundle holds only the standard library its own
+    code uses, and appends the OS's Python paths to sys.path for the rest. A
+    module found there belongs to whatever Python the OS ships -- 3.15 on
+    Fedora 45, whose sources use syntax Decky's 3.14 refuses -- so the engine
+    imports nothing the bundle lacks (romm_sync_engine.shell says why). This
+    log line is how a regression shows up: it lists what slipped through, at
+    load time, before the OS's next upgrade turns it into a dead plugin.
+
+    Only what this plugin brought in: the loader's process has modules of
+    its own by the time main.py runs (some distributions' builds import
+    cairo from the system Python), and those are its exposure, not something
+    Ludo can change.
+    """
+    bundle = getattr(sys, "_MEIPASS", None)
+    if not bundle:
+        return
+    foreign = sorted(
+        f"{name} ({mod.__file__})" for name, mod in list(sys.modules.items())
+        if name not in _PRELOADED
+        and getattr(mod, "__file__", None)
+        and not mod.__file__.startswith((bundle, str(HERE))))
+    if foreign:
+        logging.warning("modules read from outside Decky's Python: "
+                        + ", ".join(foreign))
+
+
+_log_modules_outside_decky()
 
 
 def _decky_host() -> HostProfile:
