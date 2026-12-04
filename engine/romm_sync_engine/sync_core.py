@@ -13637,7 +13637,8 @@ class AutoSyncManager:
                             self.retroarch.restore_overlaid_settings()
                             # RomM session-based sync: reconcile all saves now that
                             # RetroArch has flushed them on exit.
-                            self.trigger_session_save_sync("RetroArch closed")
+                            self.trigger_session_save_sync(
+                                "RetroArch closed", after=self._run_deferred_content_syncs)
                         retroarch_was_running = retroarch_running
 
                     # The same session boundary for Eden. Without this, a
@@ -13684,7 +13685,7 @@ class AutoSyncManager:
                                 # For display: use filename if path, strip CRC if content label
                                 display_name = Path(current_content).name if '/' in current_content else current_content.split(',crc32=')[0]
                                 self.log(f"🎯 RetroArch content loaded: {display_name}")
-                                self.sync_saves_for_rom_file(current_content)
+                                self._defer_content_sync(current_content)
                                 self.last_sync_time[current_content] = current_time
                                 last_network_state = network_responding
                                 network_retry_count = 0
@@ -13724,7 +13725,7 @@ class AutoSyncManager:
                                     self.log(f"🔍 RetroArch history shows: {Path(current_content).name}")
                             elif current_mtime != last_mtime and current_content:
                                 self.log(f"🎯 History fallback - game change: {Path(current_content).name}")
-                                self.sync_saves_for_rom_file(current_content)
+                                self._defer_content_sync(current_content)
                                 self.last_sync_time[current_content] = current_time
                                 last_content = current_content
                                 last_mtime = current_mtime
@@ -16857,7 +16858,32 @@ class AutoSyncManager:
         except Exception as e:
             logging.debug(f"flush_pending_states failed: {e}")
 
-    def trigger_session_save_sync(self, reason=""):
+    def _defer_content_sync(self, content):
+        """Note a game RetroArch loaded; its saves and states are pulled at close.
+
+        Nothing is written while a game runs: the core has already read its
+        save into memory (a download now would be overwritten by its next save),
+        and a state replaced mid-session is not the one the player just made.
+        A launch through Ludo already pulled before the game started; a game
+        started from RetroArch's own menu gets its pull when it closes, ready
+        for the next launch. Uploads are unaffected (watcher, session sync).
+        """
+        pending = self.__dict__.setdefault('_deferred_content_syncs', [])
+        if content not in pending:
+            pending.append(content)
+        self.log(f"⏸️ {Path(content).name if '/' in content else content.split(',crc32=')[0]}: "
+                 f"server saves/states are pulled when the game closes, not during play")
+
+    def _run_deferred_content_syncs(self):
+        pending = self.__dict__.get('_deferred_content_syncs') or []
+        self._deferred_content_syncs = []
+        for content in pending:
+            try:
+                self.sync_saves_for_rom_file(content)
+            except Exception as e:
+                self.log(f"❌ Deferred sync failed for {content}: {e}")
+
+    def trigger_session_save_sync(self, reason="", after=None):
         """Run a session-based save-sync in the background (coalesced).
 
         RomM's protocol is session-based ("sync once per session, not per save"),
@@ -16899,6 +16925,10 @@ class AutoSyncManager:
                 self.flush_pending_states()
                 _t2 = time.monotonic()
                 summary = self.run_negotiated_save_sync(trigger=reason)
+                # The pulls deferred while the game ran (see _defer_content_sync),
+                # once this session's uploads have landed.
+                if after:
+                    after()
                 _t3 = time.monotonic()
                 ok = bool(summary) and summary.get('session_id') is not None \
                     and not summary.get('errors') and not summary.get('conflicts')
