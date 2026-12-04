@@ -2,6 +2,7 @@ import { cancelDownload, dequeueDownload, useActiveDownloads, useQueuedDownloads
 import { toaster } from "../toast";
 import { usePendingUploads, useServiceStatus } from "../status";
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { getRecentActivity, toggleCollectionSync } from "../rpc";
 import { _forceGamepadFocus } from "../shell";
 import { v2Page } from "../focus";
@@ -80,9 +81,9 @@ function CompletedDownloadRow({ event, first }: {
 async function stopCollection(c: any) {
   try {
     await toggleCollectionSync(c.key ?? c.name, false);
-    toaster.toast({ title: 'Collection sync stopped', body: `${c.name} — turn sync back on from the collection to resume` });
+    toaster.toast({ title: t('downloads.syncStopped'), body: t('downloads.syncStoppedBody', { name: c.name }) });
   } catch (e) {
-    toaster.toast({ title: "Couldn't stop sync", body: String(e) });
+    toaster.toast({ title: t('downloads.couldNotStopSync'), body: String(e) });
   }
 }
 
@@ -129,17 +130,17 @@ export function DownloadsPage() {
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 80px' }}>
       <div ref={hostRef} style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Downloads</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('downloads.title')}</div>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        <V2StatsSectionBox title={`Active${activeCount ? ` (${activeCount})` : ''}`} icon={<FaDownload size={14} />}>
+        <V2StatsSectionBox title={activeCount ? t('downloads.activeCount', { count: activeCount }) : t('downloads.active')} icon={<FaDownload size={14} />}>
           {activeCount === 0 ? (
             <div style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
               padding: '24px', color: V2.fgMuted, fontSize: '13px',
             }}>
-              <FaBoxOpen size={20} /><span>No active downloads</span>
+              <FaBoxOpen size={20} /><span>{t('downloads.noneActive')}</span>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -158,7 +159,7 @@ export function DownloadsPage() {
         </V2StatsSectionBox>
 
         {queued.length > 0 && (
-          <V2StatsSectionBox title={`Queued (${queued.length})`} icon={<FaRegClock size={14} />}>
+          <V2StatsSectionBox title={t('downloads.queued', { count: queued.length })} icon={<FaRegClock size={14} />}>
             {queued.slice(0, 12).map((q, i) => (
               <div key={q.romId} style={{
                 display: 'flex', alignItems: 'center', gap: '10px', padding: '9px 14px',
@@ -169,7 +170,7 @@ export function DownloadsPage() {
                   flex: '1 1 auto', minWidth: 0, fontSize: '12.5px', fontWeight: 500, color: V2.fg2,
                   whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                 }}>{_gameLabel(q.name)}</div>
-                <div style={{ flexShrink: 0, fontSize: '10.5px', color: V2.fgMuted }}>Waiting</div>
+                <div style={{ flexShrink: 0, fontSize: '10.5px', color: V2.fgMuted }}>{t('downloads.waiting')}</div>
                 <CancelDownloadButton onCancel={() => dequeueDownload(q.romId)} />
               </div>
             ))}
@@ -184,15 +185,14 @@ export function DownloadsPage() {
 
         {pendingUploads.length > 0 && (
           <V2StatsSectionBox
-            title={`Waiting to upload (${pendingUploads.length})`}
+            title={t('downloads.waitingToUpload', { count: pendingUploads.length })}
             icon={<FaCloudUploadAlt size={14} />}>
             <div style={{
               padding: '9px 14px', fontSize: '11.5px', color: V2.fgMuted,
               borderBottom: `1px solid ${V2.border}`,
             }}>
               {offline
-                ? 'These saves will sync automatically when you’re back online.'
-                : 'These local changes will sync on the next pass.'}
+                ? t('downloads.syncWhenOnline') : t('downloads.syncNextPass')}
             </div>
             {pendingUploads.slice(0, 12).map((p, i) => {
               const slots = p.files.length;
@@ -210,12 +210,12 @@ export function DownloadsPage() {
                       whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                     }}>{p.game}</div>
                     <div style={{ fontSize: '10.5px', color: V2.fgMuted, marginTop: '1px' }}>
-                      {p.type === 'states' ? 'Save state' : 'Save'}
+                      {p.type === 'states' ? t('downloads.saveState') : t('saves.save')}
                       {slots > 1 ? ` · ${slots} files` : ''}
                       {p.emulator ? ` · ${p.emulator}` : ''}
                     </div>
                   </div>
-                  <div style={{ flexShrink: 0, fontSize: '10.5px', color: V2.fgMuted }}>Waiting</div>
+                  <div style={{ flexShrink: 0, fontSize: '10.5px', color: V2.fgMuted }}>{t('downloads.waiting')}</div>
                 </div>
               );
             })}
@@ -228,10 +228,10 @@ export function DownloadsPage() {
           </V2StatsSectionBox>
         )}
 
-        <V2StatsSectionBox title="Recently completed" icon={<FaHistory size={14} />}>
+        <V2StatsSectionBox title={t('downloads.recentlyCompleted')} icon={<FaHistory size={14} />}>
           {recent.length === 0 ? (
             <div style={{ padding: '14px 16px', fontSize: '12px', color: V2.fgMuted }}>
-              Nothing yet — finished downloads will show up here.
+              {t('downloads.nothingYet')}
             </div>
           ) : recent.map((e, i) => (
             <CompletedDownloadRow key={`${e.timestamp}-${i}`} event={e} first={i === 0} />

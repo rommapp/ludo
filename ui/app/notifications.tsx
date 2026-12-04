@@ -4,6 +4,7 @@ import { Navigation } from "@ludo/host";
 import { toaster } from "./toast";
 import { _pushSaveActivity, useSaveActivity, useServiceStatus} from "./status";
 import { useRef } from "react";
+import { t } from "./i18n";
 import { FaCloudUploadAlt, FaExclamationTriangle } from "react-icons/fa";
 import { V2 } from "./theme";
 import { PlatformIcon, ToastCover, _gameLabel} from "./kit";
@@ -92,7 +93,7 @@ function LibraryFetchToastBody({ snapshot }: { snapshot?: any }) {
   // Before the first page lands there's no total to divide by, and the fetch is
   // dismissed the instant progress clears — so this covers the opening seconds
   // and the single frame between the last page and the dismiss.
-  return box(line('Fetching from RomM…'));
+  return box(line(t('notif.fetchingFromRomm')));
 }
 
 // Body of that toast, live — the same self-subscribing trick as
@@ -104,20 +105,20 @@ function SaveSyncToastBody() {
   const a = useSaveActivity();
   const live = !a ? null
     : a.games > 1
-      ? `${a.games} games`
+      ? t('notif.gamesCount', { count: a.games })
       : a.game
         // Through _gameLabel: save activity carries the ROM's fs_name, so a
         // Switch title arrived as "Mario Party Superstars[01006FE013472000][v0]"
         // — the title ID and version tags read as a stray number glued to the
         // name. Same helper every list in the app already titles games with.
         ? _gameLabel(a.game)
-        : a.state === 'queued' ? 'Waiting for the save to finish writing' : 'Uploading to RomM';
+        : a.state === 'queued' ? t('notif.waitingSaveWrite') : t('notif.uploadingToRomm');
   // The toast outlives the activity by up to SAVE_TOAST_MIN_MS, and its TITLE
   // is snapshotted at push time and cannot follow. So hold the last real line
   // rather than swapping in a completion message the title would contradict —
   // the notification simply finishes saying what it was saying, and the
   // separate completion toast reports the result.
-  const last = useRef<string>('Uploading to RomM');
+  const last = useRef<string>(t('notif.uploadingToRomm'));
   if (live) last.current = live;
   const text = live ?? last.current;
   return (
@@ -305,20 +306,20 @@ const checkConnection = async () => {
             const r = st?.unreachable_reason;
             const noNet = r === 'no_network' || r === 'airplane_mode';
             toaster.toast({
-              title: r === 'airplane_mode' ? 'Airplane mode is on'
-                : noNet ? 'No internet connection'
-                : r === 'auth_rejected' ? 'Sign in to RomM again' : "Can't reach RomM server",
+              title: r === 'airplane_mode' ? t('offline.airplane')
+                : noNet ? t('offline.noInternet')
+                : r === 'auth_rejected' ? t('offline.signInAgain') : t('notif.cantReachRomm'),
               body: noNet
-                ? 'Showing your downloaded games — saves sync when you’re back online.'
+                ? t('notif.showingDownloadedSync')
                 : r === 'auth_rejected'
-                  ? 'RomM no longer accepts this device — pair it again in Settings.'
-                  : 'The server isn’t responding — showing your downloaded games.',
+                  ? t('notif.pairAgain')
+                  : t('notif.serverNotResponding'),
               duration: 5000,
               category: 'connection',
             });
           } else if ((_prevConn === 'offline_cached' || _prevConn === 'disconnected') && conn === 'online') {
             toaster.toast({
-              title: 'Back online', body: 'Reconnected to RomM — syncing.',
+              title: t('notif.backOnline'), body: t('notif.reconnected'),
               duration: 4000, category: 'connection',
             });
           }
@@ -349,7 +350,7 @@ const checkConnection = async () => {
             // on screen and only the platforms that moved are being re-read.
             // Snapshotted at push time like the rest of the toast, which is
             // fine: a walk doesn't change kind halfway through.
-            title: fetching.platform_name ? 'Updating your library…' : 'Loading your library…',
+            title: fetching.platform_name ? t('offline.updatingLibrary') : t('offline.loadingLibrary'),
             body: <LibraryFetchToastBody snapshot={fetching} />,
             logo: <LibraryFetchToastLogo snapshot={fetching} />,
             duration: TOAST_SEGMENT_MS,
@@ -394,7 +395,7 @@ const checkConnection = async () => {
         if (!_saveToast) {
           _saveToastAt = Date.now();
           _saveToast = toaster.toast({
-            title: 'Uploading save',
+            title: t('notif.uploadingSave'),
             body: <SaveSyncToastBody />,
             logo: <SaveSyncToastLogo />,
             duration: TOAST_SEGMENT_MS,
@@ -425,12 +426,12 @@ const checkConnection = async () => {
         _annShown = true;   // stop the next 2s tick re-toasting before the ack lands
         if (ann.kind === 'ready') {
           toaster.toast({
-            title: 'Your library is ready',
+            title: t('notif.libraryReady'),
             // Report the server's own ROM count, not our grouped entry count:
             // it's the number RomM shows the user everywhere else, and the
             // grouping is an implementation detail a completion toast is the
             // wrong place to explain.
-            body: `${(ann.files ?? ann.games ?? 0).toLocaleString()} games from RomM`,
+            body: t('notif.gamesFromRomm', { n: (ann.files ?? ann.games ?? 0).toLocaleString() }),
             duration: 6000,
             onClick: () => { try { Navigation.Navigate('/romm-sync-library'); } catch { /* ignore */ } },
           });
@@ -440,22 +441,22 @@ const checkConnection = async () => {
           // through 17,000 c64 ROMs is exactly the moment the user wants to
           // know WHICH platform is being read and why.
           const bits: string[] = [];
-          if (ann.added) bits.push(`${ann.added.toLocaleString()} added`);
-          if (ann.removed) bits.push(`${ann.removed.toLocaleString()} removed`);
+          if (ann.added) bits.push(t('stale.added', { n: ann.added.toLocaleString() }));
+          if (ann.removed) bits.push(t('stale.removed', { n: ann.removed.toLocaleString() }));
           const where = (ann.platforms || []).length
-            ? ` in ${(ann.platforms as string[]).slice(0, 3).join(', ')}`
-            + ((ann.platforms.length > 3) ? ` +${ann.platforms.length - 3} more` : '')
+            ? ' ' + t('notif.inPlatforms', { platforms: (ann.platforms as string[]).slice(0, 3).join(', ') })
+            + ((ann.platforms.length > 3) ? ' ' + t('notif.more', { count: ann.platforms.length - 3 }) : '')
             : '';
           toaster.toast({
-            title: 'Library updated',
-            body: `${bits.join(', ') || 'Synced'}${where}`,
+            title: t('lib.updated'),
+            body: `${bits.join(', ') || t('notif.synced')}${where}`,
             duration: 6000,
             onClick: () => { try { Navigation.Navigate('/romm-sync-library'); } catch { /* ignore */ } },
           });
         } else {
           toaster.toast({
-            title: "Couldn't load your library",
-            body: "Ludo can’t reach your RomM server. Check that it’s running, then try again from Settings.",
+            title: t('notif.couldNotLoad'),
+            body: t('notif.couldNotLoadBody'),
             duration: 8000,
             onClick: () => { try { Navigation.Navigate('/romm-sync-settings'); } catch { /* ignore */ } },
           });

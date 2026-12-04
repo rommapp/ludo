@@ -8,6 +8,7 @@
 // re-deriving what a focusable thing has to do.
 
 import { useState, useEffect, useLayoutEffect, useRef, forwardRef, type Ref, ChangeEvent} from "react";
+import { t } from "./i18n";
 import { Focusable, TextField, GamepadButton, ModalRoot, useKeyboardBumpers} from "@ludo/host";
 import { V2, fmtBytes, formatEta, formatSpeed } from "./theme";
 import { V2Focus, V2_FOCUS_STYLE} from "./focus";
@@ -358,8 +359,8 @@ export function DownloadStatusRow({ romId, name, onCancel }: { romId: number; na
   // The phase goes on this line, not beside the percent: there it would
   // squeeze the game's name into an ellipsis.
   const sub = extracting
-    ? (prog?.message ? [prog.message, prog.detail].filter(Boolean).join(' ') : 'Unpacking archive…')
-    : [prog?.message, bytes, eta ? `${eta} left` : ''].filter(Boolean).join('  ·  ');
+    ? (prog?.message ? [prog.message, prog.detail].filter(Boolean).join(' ') : t('kit.unpackingArchive'))
+    : [prog?.message, bytes, eta ? t('game.timeLeft', { eta }) : ''].filter(Boolean).join('  ·  ');
   const barColor = V2.brand;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px 12px' }}>
@@ -373,7 +374,7 @@ export function DownloadStatusRow({ romId, name, onCancel }: { romId: number; na
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{_gameLabel(name)}</span>
         </span>
         <span style={{ fontSize: '11.5px', fontWeight: 600, color: V2.fgMuted, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-          {extracting ? (prog?.message ? `${pct}%` : `Extracting… ${pct}%`) : `${prog && prog.speed > 0 ? `${formatSpeed(prog.speed)} · ` : ''}${pct}%`}
+          {extracting ? (prog?.message ? `${pct}%` : `${t('game.extracting')} ${pct}%`) : `${prog && prog.speed > 0 ? `${formatSpeed(prog.speed)} · ` : ''}${pct}%`}
         </span>
       </div>
       <div style={{ height: '4px', borderRadius: '2px', background: V2.surface, marginTop: '7px', overflow: 'hidden' }}>
@@ -615,7 +616,7 @@ export function GameActionButton({ icon, label, onClick, variant = 'surface', ac
       onButtonDown={hold.onButtonDown} onButtonUp={hold.onButtonUp}
       onOKActionDescription={okHint}
       onOptionsButton={onOptionsButton ? () => !disabled && onOptionsButton() : undefined}
-      onOptionsActionDescription={onOptionsButton ? 'Select disc' : undefined}
+      onOptionsActionDescription={onOptionsButton ? t('kit.selectDisc') : undefined}
       onFocus={() => { setActive(true); onFocused?.(); }} onBlur={() => { setActive(false); onBlurred?.(); }}
       onMouseEnter={() => setActive(true)} onMouseLeave={() => setActive(false)}
       style={{ ...base, ...tone, ...glow }}

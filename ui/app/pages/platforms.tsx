@@ -1,4 +1,5 @@
 import { v2Page } from "../focus";
+import { t } from "../i18n";
 import { Focusable } from "@ludo/host";
 import { libBack } from "../nav";
 import { GameActionButton, V2SettingsSection, ScrollFade} from "../kit";
@@ -25,7 +26,7 @@ export function PlatformsPage() {
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Platforms</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('home.platforms')}</div>
       </div>
 
       {/* Same bounded-with-fades treatment as the wizard's platform step. The
@@ -46,10 +47,7 @@ export function PlatformsPage() {
         fontSize: '12px', color: V2.fgMuted, lineHeight: 1.45,
         padding: '0 4px 24px',
       }}>
-        Turning a platform off stops Ludo reading it from RomM, so your library
-        loads faster and stays smaller. Nothing is deleted — games you already
-        downloaded stay on this device and stay playable. Turn it back on and
-        Ludo fetches that platform again.
+        {t('platforms.explains')}
       </div>
     </Focusable>
   );

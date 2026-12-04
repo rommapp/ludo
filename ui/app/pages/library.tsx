@@ -1,6 +1,7 @@
 import { LibGame, LibGroup } from "../types";
 import { viewerOpen } from "../glass";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from "react";
+import { t, useLocale } from "../i18n";
 import { deleteCollectionRoms, getConfig, getMostPlayed, getRecapDue, dismissRecap, playTimeSyncIfDue, getHomeData, getLibraryGames, getLibraryGroups, getResumeStateEnabled, getServiceStatus, repairEmulatorPaths, searchGames, toggleCollectionSync, checkLibraryStale, refreshFromRomm} from "../rpc";
 import { CardRow, CollectionTile, GameTile, PlatformTile, _resumeStatesPref, _setResumeStatesPref, _stateThumbListeners, _stateThumbs, loadStateThumbs, tileElFor} from "../tiles";
 import { _autoFocusFirstRef, _forceGamepadFocus, _gpFocusEl, playSteamSound, returnFocusRomId, setReturnFocusTarget, useAutoFocus } from "../shell";
@@ -11,7 +12,7 @@ import { Focusable, GamepadButton, Navigation, host, showModal } from "@ludo/hos
 import { toaster } from "../toast";
 import { FaBookmark, FaCheck, FaChevronRight, FaDownload, FaEllipsisH, FaExclamationTriangle, FaGamepad, FaLayerGroup, FaPlay, FaRegClock, FaStopwatch, FaSync, FaTimes } from "react-icons/fa";
 import { LibView, NavId, libBack, libNavigate, navExitPlugin, pushLibView, setLibViewHooks } from "../nav";
-import { _groupsCache, _libGamesCache, libCacheFindGame, getHomeCache, getLibGameHolder, getLibGroupHolder, getLibGroupsHolder, getLibLastTab, libCacheSet, libCacheSetDownloaded, persistGroupsCache, persistHomeCache, setHomeCache, setLibGameHolder, setLibGameOrigin, setLibGroupHolder, setLibGroupsHolder, setLibLastTab, _focusedPlatformSubs, _focusedPlatform, libCacheDelete} from "../libcache";
+import { _groupsCache, _libGamesCache, libCacheFindGame, getHomeCache, getLibGameHolder, getLibGroupHolder, getLibGroupsHolder, getLibLastTab, libCacheSet, libCacheSetDownloaded, persistGroupsCache, persistHomeCache, setHomeCache, setLibGameHolder, setLibGameOrigin, setLibGroupHolder, setLibGroupsHolder, setLibLastTab, _focusedPlatformSubs, _focusedPlatform, libCacheDelete, getGridDownloadedOnly, setGridDownloadedOnly} from "../libcache";
 import { useOffline, useServiceStatus, StaleInfo, _STALE_CHECK_MS, _STALE_RANK, _setStale, _staleInfo, _staleSubs, _clearStale, lastStaleCheck, markStaleChecked} from "../status";
 import { _broadcastLibRefresh, _libRefreshListeners } from "../events";
 import { openRecapNext } from "./recap";
@@ -121,11 +122,11 @@ export async function _applyStaleUpdate(): Promise<boolean> {
   try {
     const res = await refreshFromRomm(false);
     if (res?.busy) {
-      toaster.toast({ title: 'Already refreshing', body: 'A library fetch is in progress.' });
+      toaster.toast({ title: t('lib.alreadyRefreshing'), body: t('lib.fetchInProgress') });
       return false;
     }
     if (!res?.success) {
-      toaster.toast({ title: 'Update failed', body: res?.message ?? 'Unknown error' });
+      toaster.toast({ title: t('lib.updateFailed'), body: res?.message ?? t('common.unknownError') });
       return false;
     }
     // Clear only on success. A failed update leaves the library genuinely
@@ -138,10 +139,10 @@ export async function _applyStaleUpdate(): Promise<boolean> {
     delete _groupsCache['platform'];
     delete _groupsCache['collection'];
     _broadcastLibRefresh();
-    toaster.toast({ title: 'Library updated', body: res.message || 'Synced with RomM.' });
+    toaster.toast({ title: t('lib.updated'), body: res.message || t('lib.syncedWithRomm') });
     return true;
   } catch (e) {
-    toaster.toast({ title: 'Update failed', body: String(e) });
+    toaster.toast({ title: t('lib.updateFailed'), body: String(e) });
     return false;
   }
 }
@@ -196,9 +197,7 @@ function openGroupPage(mode: string, group: LibGroup, siblings?: LibGroup[]) {
 function staleCopy(stale: EmuStalePath[]): { title: string; body: string } {
   const worst = [...stale].sort(
     (a, b) => (_STALE_RANK[a.kind] ?? 9) - (_STALE_RANK[b.kind] ?? 9))[0];
-  const rest = stale.length < 2 ? ''
-    : stale.length === 2 ? ' One other folder needs the same fix.'
-      : ` ${stale.length - 1} other folders need the same fix.`;
+  const rest = stale.length < 2 ? '' : ' ' + t('emu.othersNeedFix', { count: stale.length - 1 });
   // Both emulators installed, folders pointing at the one we don't launch. The
   // 'removed' copy below is a plain falsehood here — nothing was uninstalled,
   // and a user who reads "an emulator that was removed" while both are in their
@@ -206,41 +205,26 @@ function staleCopy(stale: EmuStalePath[]): { title: string; body: string } {
   // the whole explanation: it's the only version of this that tells someone why
   // a BIOS they can see in one folder isn't found by the game.
   if (worst?.cause === 'other_install') {
-    const owner = worst.owner || 'another emulator';
-    const active = worst.active || 'your emulator';
+    const owner = worst.owner || t('emu.anotherEmulator');
+    const active = worst.active || t('emu.yourEmulator');
     const both = stale.length > 1
       && stale.every((p) => p.cause === 'other_install');
     if (both) {
-      return { title: `Your folders point at ${owner}, but games run on ${active}`,
-        body: `Saves and BIOS files are going to ${owner}’s folders, so `
-          + `${active} never sees them — games that need a BIOS will not start, `
-          + 'and your saves are being written where nothing reads them.' };
+      return { title: t('emu.bothTitle', { owner, active }), body: t('emu.bothBody', { owner, active }) };
     }
     return worst.kind === 'bios'
-      ? { title: `${active} cannot see your BIOS files`,
-        body: `Your BIOS folder points at ${owner}, but games run on ${active}. `
-          + `The files are downloaded — ${active} just looks somewhere else, so `
-          + 'the games that need them will not start.' + rest }
-      : { title: `Your saves are going to ${owner}`,
-        body: `Games run on ${active}, so it writes its saves elsewhere and `
-          + 'nothing here is syncing the ones you actually make.' + rest };
+      ? { title: t('emu.biosOtherTitle', { active }), body: t('emu.biosOtherBody', { owner, active }) + rest }
+      : { title: t('emu.savesOtherTitle', { owner }), body: t('emu.savesOtherBody', { active }) + rest };
   }
   switch (worst?.kind) {
     case 'saves':
-      return { title: 'Saves are going to the wrong place',
-        body: 'Your save folder still points into an emulator that was removed. '
-          + 'Saves are being written where nothing will read them.' + rest };
+      return { title: t('emu.savesTitle'), body: t('emu.savesBody') + rest };
     case 'bios':
-      return { title: 'BIOS files are going to the wrong place',
-        body: 'Your BIOS folder still points into an emulator that was removed, so '
-          + 'games that need a BIOS will not start.' + rest };
+      return { title: t('emu.biosTitle'), body: t('emu.biosBody') + rest };
     case 'exe':
-      return { title: 'Your emulator path is broken',
-        body: 'Ludo is set to launch an emulator that is no longer there, so nothing '
-          + 'will start until this is cleared.' + rest };
+      return { title: t('emu.exeTitle'), body: t('emu.exeBody') + rest };
     default:
-      return { title: 'A folder points at a removed emulator',
-        body: 'One of your folders belongs to an emulator that is gone.' + rest };
+      return { title: t('emu.otherTitle'), body: t('emu.otherBody') + rest };
   }
 }
 
@@ -355,13 +339,13 @@ export function SearchPanel({ onOpen, onBg, visible }: { onOpen: (g: LibGame) =>
       </div>
       {tooShort ? (
         <div style={{ padding: '24px', color: V2.fgMuted, fontSize: '13px', textAlign: 'center' }}>
-          {`Type at least ${MIN_CHARS} characters to search your library.`}
+          {t('search.typeAtLeast', { count: MIN_CHARS })}
         </div>
       ) : results.length === 0 ? (
         // Only the empty grid swaps to a text state: loading on first fetch,
         // "no match" once a fetch has resolved with nothing.
         <div style={{ padding: loading ? '16px' : '24px', color: V2.fgMuted, fontSize: '13px', textAlign: 'center' }}>
-          {loading ? 'Searching…' : `No games match "${query}".`}
+          {loading ? t('search.searching') : t('search.noMatch', { query })}
         </div>
       ) : (
         // Results present: keep the grid mounted even while a refined query is
@@ -444,7 +428,7 @@ export function EmulatorBanner() {
   // so the toast says which folders changed rather than implying a migration.
   const fixStale = async () => {
     setFixing(true);
-    const title = 'Emulator folders';
+    const title = t('emu.folders');
     try {
       const keys = stale.map((p) => `${p.section}.${p.key}`);
       const r = await repairEmulatorPaths(keys);
@@ -453,30 +437,30 @@ export function EmulatorBanner() {
       if (r?.success && r.repaired?.length) {
         publishEmulatorStatus({ ...status, stale_paths: r.stale_paths || [] });
         const names = r.repaired.map((x: any) => x.label || x.key).join(', ');
-        toaster.toast({ title, body: `Pointed back at your emulator: ${names}` });
+        toaster.toast({ title, body: t('emu.pointedBack', { names }) });
       } else if (r?.success) {
         await loadEmulatorStatus(true);
-        toaster.toast({ title, body: 'Nothing changed — check Settings ▸ Emulator & folders' });
+        toaster.toast({ title, body: t('emu.nothingChanged') });
       } else {
-        toaster.toast({ title, body: r?.message || 'Could not update them' });
+        toaster.toast({ title, body: r?.message || t('emu.couldNotUpdate') });
       }
-    } catch { toaster.toast({ title, body: 'Could not update them' }); }
+    } catch { toaster.toast({ title, body: t('emu.couldNotUpdate') }); }
     finally { setFixing(false); }
   };
 
   const body = install.active
-    ? [install.phase || 'Installing RetroArch',
+    ? [install.phase || t('emu.installing'),
        installSize(install),
        install.detail,
-       'You can keep browsing while it runs.']
+       t('emu.keepBrowsing')]
       .filter(Boolean).join(' · ')
     : status.installed
       ? copy.body
       : status.install.available
-        ? 'Downloading and syncing still work — you just need an emulator to play. Installing RetroArch takes a few minutes.'
+        ? t('emu.installAvailable')
         // Can't install from here (Windows, no flatpak, running as root): say why
         // rather than offering a button that can only fail.
-        : `Downloading and syncing still work, but playing needs RetroArch or RetroDECK — ${status.install.reason || 'install one to play'}.`;
+        : t('emu.installUnavailable', { reason: status.install.reason || t('emu.installOneToPlay') });
 
   return (
     <div style={{ padding: '4px 20px 12px' }}>
@@ -494,9 +478,9 @@ export function EmulatorBanner() {
         </div>
         <div style={{ flex: '1 1 auto', minWidth: 0 }}>
           <div style={{ fontSize: '14px', fontWeight: 700 }}>
-            {install.active ? 'Installing RetroArch'
+            {install.active ? t('emu.installing')
               : status.installed ? copy.title
-                : 'No emulator installed'}
+                : t('emu.noneInstalled')}
           </div>
           <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.4, marginTop: '2px' }}>{body}</div>
           {install.active && <InstallProgressBar pct={install.pct} />}
@@ -506,7 +490,7 @@ export function EmulatorBanner() {
             {status.installed ? (
               <>
                 <GameActionButton variant="emphasized" disabled={fixing} onClick={fixStale}
-                  label={fixing ? 'Fixing…' : stale.length > 1 ? 'Fix all' : 'Fix'}
+                  label={fixing ? t('emu.fixing') : stale.length > 1 ? t('emu.fixAll') : t('emu.fix')}
                   icon={fixing
                     ? <FaSync size={14} style={{ animation: 'spin 1s linear infinite' }} />
                     : <FaCheck size={14} />} />
@@ -519,7 +503,7 @@ export function EmulatorBanner() {
               <>
                 {status.install.available && (
                   <GameActionButton variant="emphasized" onClick={startEmulatorInstall}
-                    label="Install RetroArch" icon={<FaDownload size={14} />} />
+                    label={t('emu.installRetroArch')} icon={<FaDownload size={14} />} />
                 )}
                 <GameActionButton variant="surface" onClick={() => libNavigate('/romm-sync-cores')}
                   icon={<FaChevronRight size={15} />} />
@@ -587,7 +571,7 @@ function RecapBannerStrip({ r, name, open, done }: BannerProps) {
           </div>
         </div>
         <Focusable noFocusRing flow-children="horizontal" style={{ position: 'relative', display: 'flex', gap: '8px', flexShrink: 0 }}>
-          <GameActionButton variant="emphasized" onClick={open} label="See recap" icon={<FaChevronRight size={14} />} />
+          <GameActionButton variant="emphasized" onClick={open} label={t('home.seeRecap')} icon={<FaChevronRight size={14} />} />
           <GameActionButton variant="surface" onClick={done} icon={<FaTimes size={14} />} />
         </Focusable>
       </div>
@@ -752,7 +736,10 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
   // Collections tab makes. Both still hand the FULL list to onOpenGroup so L1/R1
   // paging inside a collection walks every one of them, as it did before.
   const ownCollections = collections.filter((g) => !g.virtual);
-  const virtualCollections = collections.filter((g) => g.virtual);
+  // Ludo's own Installed collection ends the Recently Downloaded row instead
+  // of sitting among RomM's virtual collections: it is the row's "see all".
+  const installed = collections.find((g) => g.local);
+  const virtualCollections = collections.filter((g) => g.virtual && !g.local);
   // RomM can autogenerate hundreds of virtual collections (377 on a real
   // library): mounting every collage tile cost ~1s of main-thread time each
   // time Home opened on a Deck. Mount a screenful and grow as focus nears
@@ -788,7 +775,7 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
       <RecapBanner />
       {/* Continue playing — per-user last_played from RomM (cross-device). */}
       {continuePlaying.length > 0 && (
-        <CardRow icon={<FaPlay size={14} />} title="Continue playing" count={continuePlaying.length}>
+        <CardRow icon={<FaPlay size={14} />} title={t('home.continuePlaying')} count={continuePlaying.length}>
           {continuePlaying.map((g, i) => (
             // Screenshot cards size to their natural (landscape) width; games
             // with no screenshot fall back to the portrait 132px cover.
@@ -810,7 +797,7 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
 
       {/* Most played — total time across every device (Settings ▸ Play time). */}
       {mostPlayed.length > 0 && (
-        <CardRow icon={<FaStopwatch size={14} />} title="Most played" count={mostPlayed.length}>
+        <CardRow icon={<FaStopwatch size={14} />} title={t('home.mostPlayed')} count={mostPlayed.length}>
           {mostPlayed.map(({ g, ms }) => (
             <div key={g.rom_id} style={{ width: '132px', flexShrink: 0 }}>
               <GameTile game={g} playMs={ms} onOpen={onOpen} onActiveCover={onBg} focusable={visible} />
@@ -822,19 +809,26 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
       {/* Downloaded — locally installed games, latest download first, so a
           just-downloaded game is one row away instead of a search away. */}
       {downloaded.length > 0 && (
-        <CardRow icon={<FaDownload size={14} />} title="Recently Downloaded" count={downloaded.length}>
+        <CardRow icon={<FaDownload size={14} />} title={t('home.recentlyDownloaded')} count={installed?.count ?? downloaded.length}>
           {downloaded.map((g, i) => (
             <div key={g.rom_id} style={{ width: '132px', flexShrink: 0 }}>
               <GameTile game={g} onOpen={onOpen} onActiveCover={onBg}
                 focusRef={firstList === 'dl' && i === 0 ? firstRef : undefined} focusable={visible} />
             </div>
           ))}
+          {/* The row keeps its 15 latest; the tile at its end is every game on
+              this machine, the count on the header says how many. */}
+          {installed && (
+            <div key={installed.key} style={{ width: '132px', flexShrink: 0 }}>
+              <CollectionTile group={installed} onOpen={openCollection} focusable={visible} />
+            </div>
+          )}
         </CardRow>
       )}
 
       {/* Recently added */}
       {recent.length > 0 && (
-        <CardRow icon={<FaRegClock size={16} />} title="Recently added" count={recent.length}>
+        <CardRow icon={<FaRegClock size={16} />} title={t('home.recentlyAdded')} count={recent.length}>
           {recent.map((g, i) => (
             <div key={g.rom_id} style={{ width: '132px', flexShrink: 0 }}>
               <GameTile game={g} onOpen={onOpen} onActiveCover={onBg}
@@ -846,7 +840,7 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
 
       {/* Platforms */}
       {platforms.length > 0 && (
-        <CardRow icon={<FaGamepad size={16} />} title="Platforms" count={platforms.length}>
+        <CardRow icon={<FaGamepad size={16} />} title={t('home.platforms')} count={platforms.length}>
           {platforms.map((g, i) => (
             <div key={g.key} style={{ width: '150px', flexShrink: 0 }}>
               <PlatformTile group={g} onOpen={openPlatform}
@@ -861,7 +855,7 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
           user curated, and the Collections tab already separates them the same
           way. Merged into one row they buried the handful of real collections. */}
       {ownCollections.length > 0 && (
-        <CardRow icon={<FaLayerGroup size={15} />} title="Collections" count={ownCollections.length} onNearEnd={ownWin.onNearEnd}>
+        <CardRow icon={<FaLayerGroup size={15} />} title={t('home.collections')} count={ownCollections.length} onNearEnd={ownWin.onNearEnd}>
           {ownCollections.slice(0, ownWin.n).map((g, i) => (
             <div key={g.key} style={{ width: '132px', flexShrink: 0 }} onFocus={() => ownWin.onFocus(i)}>
               <CollectionTile group={g} onOpen={openCollection}
@@ -873,7 +867,7 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
 
       {/* Autogenerated (virtual) collections */}
       {virtualCollections.length > 0 && (
-        <CardRow icon={<FaLayerGroup size={15} />} title="Virtual collections" count={virtualCollections.length} onNearEnd={virtWin.onNearEnd}>
+        <CardRow icon={<FaLayerGroup size={15} />} title={t('home.virtualCollections')} count={virtualCollections.length} onNearEnd={virtWin.onNearEnd}>
           {virtualCollections.slice(0, virtWin.n).map((g, i) => (
             <div key={g.key} style={{ width: '132px', flexShrink: 0 }} onFocus={() => virtWin.onFocus(i)}>
               <CollectionTile group={g} onOpen={openCollection}
@@ -897,9 +891,7 @@ export function HomePanel({ onOpen, onOpenGroup, onBg, visible }:
           ? <HomeSkeleton />
           : (
             <div style={{ padding: '16px', color: V2.fgMuted, fontSize: '13px' }}>
-              {offline
-                ? 'No downloaded games yet. Reconnect to browse and download your library.'
-                : 'No games in your library yet.'}
+              {offline ? t('home.noDownloadedOffline') : t('home.noGamesYet')}
             </div>
           )
       )}
@@ -1103,10 +1095,8 @@ export function GroupsPanel({ mode, visible, onOpenGroup, svcStatus }:
     return (
       <div style={{ padding: '16px', color: V2.fgMuted, fontSize: '13px' }}>
         {offline
-          ? (mode === 'collection'
-              ? "Collections aren't available offline — reconnect to browse them."
-              : 'No downloaded games yet. Reconnect to download from your library.')
-          : (mode === 'collection' ? 'No collections found on the server.' : 'No games found.')}
+          ? (mode === 'collection' ? t('groups.collectionsOffline') : t('groups.noDownloadedOffline'))
+          : (mode === 'collection' ? t('groups.noCollections') : t('groups.noGames'))}
       </div>
     );
   }
@@ -1131,8 +1121,8 @@ export function GroupsPanel({ mode, visible, onOpenGroup, svcStatus }:
   // favorite and smart collections share one list (smart told apart by its
   // bolt badge), virtual (autogenerated) ones get their own section.
   const sections: { title: string; kinds: string[] }[] = [
-    { title: 'Collections', kinds: ['favorite', 'collection', 'smart'] },
-    { title: 'Virtual', kinds: ['virtual'] },
+    { title: t('groups.sectionCollections'), kinds: ['favorite', 'collection', 'smart'] },
+    { title: t('groups.sectionVirtual'), kinds: ['virtual'] },
   ];
   // Focus target across all sections: the remembered group (focusKey) if it
   // renders here, else the very first rendered tile.
@@ -1194,16 +1184,16 @@ export function StaleLibraryBanner({ status }: { status: any }) {
   if (!stale || status?.library_progress) return null;
 
   const bits = [];
-  if (stale.added) bits.push(`${stale.added.toLocaleString()} added`);
-  if (stale.removed) bits.push(`${stale.removed.toLocaleString()} removed`);
+  if (stale.added) bits.push(t('stale.added', { count: stale.added, n: stale.added.toLocaleString() }));
+  if (stale.removed) bits.push(t('stale.removed', { count: stale.removed, n: stale.removed.toLocaleString() }));
   // Name the platforms while the list is short enough to read — that is what
   // turns "something changed" into "I know what this is and whether I care".
   // The SUBJECT of the headline, not a trailing clause: as a suffix on the
   // second line it landed as "from your last sync in Game Boy Advance", which
   // reads as though the sync itself happened in GBA.
-  const what = stale.platforms.length === 0 ? 'Your library'
+  const what = stale.platforms.length === 0 ? t('stale.yourLibrary')
     : stale.platforms.length <= 3 ? stale.platforms.join(', ')
-      : `${stale.platforms.length} platforms`;
+      : t('stale.platforms', { count: stale.platforms.length });
 
   const onUpdate = async () => {
     if (busy) return;
@@ -1217,7 +1207,7 @@ export function StaleLibraryBanner({ status }: { status: any }) {
   return (
     <Focusable noFocusRing
       onActivate={onUpdate} onClick={onUpdate}
-      onOKActionDescription="Update"
+      onOKActionDescription={t('common.update')}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       onMouseEnter={() => setFocused(true)} onMouseLeave={() => setFocused(false)}
       style={{
@@ -1237,13 +1227,10 @@ export function StaleLibraryBanner({ status }: { status: any }) {
         <div style={{ fontWeight: 600, color: V2.fg }}>
           {/* Row counts, pre-grouping — so this says what changed on the
               server, not how many library entries will appear. */}
-          {bits.length ? `${what} changed on RomM — ${bits.join(', ')}`
-            : `${what} changed on RomM`}
+          {bits.length ? t('stale.changedWith', { what, bits: bits.join(', ') }) : t('stale.changed', { what })}
         </div>
         <div style={{ color: V2.fgMuted, marginTop: '1px' }}>
-          {busy
-            ? 'Fetching the platforms that changed…'
-            : "You're still seeing your last sync."}
+          {busy ? t('stale.fetching') : t('stale.lastSync')}
         </div>
       </div>
       <div style={{
@@ -1255,7 +1242,7 @@ export function StaleLibraryBanner({ status }: { status: any }) {
         transform: focused ? 'scale(1.06)' : 'none',
         transition: 'background 0.15s, color 0.15s, transform 0.15s',
       }}>
-        {busy ? 'Updating…' : 'Update'}
+        {busy ? t('stale.updating') : t('common.update')}
       </div>
     </Focusable>
   );
@@ -1289,10 +1276,8 @@ export function OfflineBanner({ status }: { status: any }) {
   const pending = status?.pending_saves || 0;
 
   // Short title fragment + remedy sentence for the no-connectivity cases.
-  const netTitle = airplane ? 'Airplane mode is on' : 'No internet connection';
-  const netRemedy = airplane
-    ? 'Turn off airplane mode to browse your library and sync saves.'
-    : 'Connect to a network to browse your library and sync saves.';
+  const netTitle = airplane ? t('offline.airplane') : t('offline.noInternet');
+  const netRemedy = airplane ? t('offline.airplaneRemedy') : t('offline.networkRemedy');
 
   let dot = V2.warning, title = '', detail = '';
   if (conn === 'connecting' || (conn === 'online' && loading)) {
@@ -1309,47 +1294,37 @@ export function OfflineBanner({ status }: { status: any }) {
     // library. snapshot_fetched_at is present in both status branches and is
     // null until a fetch has succeeded once.
     const firstRun = !status?.snapshot_fetched_at;
-    const meanwhile = firstRun ? '' : ' — you can play your downloaded games meanwhile';
+    const meanwhile = firstRun ? '' : t('offline.meanwhile');
     if (prog?.platform_name && prog?.platform_total > 0) {
       // A scoped walk — reconciliation re-reading the platforms that actually
       // changed, not the library. The banner used to report only the raw
       // counter, so a 17,000-ROM c64 walk looked identical to a full fetch of
       // a library that size and gave no hint why it was happening. The toast
       // has carried platform_name/index all along; this is the same payload.
-      title = 'Updating your library…';
-      detail = `${prog.platform_name} — `
-        + `${(prog.platform_loaded ?? 0).toLocaleString()} of `
-        + `${prog.platform_total.toLocaleString()}`
-        + (prog.platform_count > 1 ? ` · platform ${prog.platform_index} of ${prog.platform_count}` : '')
+      title = t('offline.updatingLibrary');
+      detail = t('offline.progressPlatform', { platform: prog.platform_name,
+        loaded: (prog.platform_loaded ?? 0).toLocaleString(), total: prog.platform_total.toLocaleString() })
+        + (prog.platform_count > 1 ? t('offline.platformOf', { index: prog.platform_index, count: prog.platform_count }) : '')
         + `${meanwhile}.`;
     } else if (prog?.total > 0) {
-      title = 'Loading your library…';
-      detail = `${(prog.loaded ?? 0).toLocaleString()} of ${prog.total.toLocaleString()} games${meanwhile}.`;
+      title = t('offline.loadingLibrary');
+      detail = t('offline.progressGames', { loaded: (prog.loaded ?? 0).toLocaleString(), total: prog.total.toLocaleString() }) + `${meanwhile}.`;
     } else {
-      title = prog ? 'Loading your library…' : 'Connecting to RomM…';
-      detail = firstRun
-        ? 'This can take a minute on a large library.'
-        : 'Your downloaded games are ready to play in the meantime.';
+      title = prog ? t('offline.loadingLibrary') : t('offline.connecting');
+      detail = firstRun ? t('offline.firstRun') : t('offline.readyMeanwhile');
     }
   } else if (authRejected) {
     dot = V2.danger;
-    title = 'Sign in to RomM again';
-    detail = 'The server no longer accepts this device’s sign-in (the token may have been revoked). '
-      + 'Pair this device again in Settings to resume syncing.';
+    title = t('offline.signInAgain');
+    detail = t('offline.tokenRevoked');
   } else if (conn === 'offline_cached') {
     dot = V2.warning;
-    title = noNetwork
-      ? `${netTitle} — showing your downloaded games`
-      : "Can't reach your RomM server — showing your downloaded games";
-    detail = noNetwork
-      ? `Only games saved on this device are shown. ${netRemedy} Your full library and saves sync when you’re back online.`
-      : 'The server isn’t responding. Only games saved on this device are shown; everything syncs once it’s reachable.';
+    title = noNetwork ? t('offline.showingDownloaded', { title: netTitle }) : t('offline.serverUnreachableDownloaded');
+    detail = noNetwork ? t('offline.onlySaved', { remedy: netRemedy }) : t('offline.serverNotResponding');
   } else { // 'disconnected' — no cached library to show
     dot = V2.danger;
-    title = noNetwork ? netTitle : "Can't reach your RomM server";
-    detail = noNetwork
-      ? netRemedy
-      : 'Your device is online but the RomM server isn’t responding. Check that it’s running and reachable.';
+    title = noNetwork ? netTitle : t('offline.serverUnreachable');
+    detail = noNetwork ? netRemedy : t('offline.onlineButServer');
   }
 
   return (
@@ -1368,7 +1343,7 @@ export function OfflineBanner({ status }: { status: any }) {
         <div style={{ color: V2.fgMuted, marginTop: '1px' }}>{detail}</div>
         {conn !== 'connecting' && pending > 0 && (
           <div style={{ color: V2.brandHover, marginTop: '4px', fontWeight: 600 }}>
-            {pending === 1 ? '1 game waiting to sync' : `${pending} games waiting to sync`}
+            {t('otherLudo.waiting', { count: pending })}
           </div>
         )}
       </div>
@@ -1404,19 +1379,17 @@ export function SyncBlockedBanner({ status }: { status: any }) {
       }} />
       <div style={{ minWidth: 0 }}>
         <div style={{ fontWeight: 600, color: V2.fg }}>
-          Save sync is running in another Ludo
+          {t('otherLudo.title')}
         </div>
         <div style={{ color: V2.fgMuted, marginTop: '1px' }}>
           {/* Names the fix, not the mechanism. "Close it" is the whole remedy,
               and nothing is lost either way — the other instance is doing the
               syncing, and both read the same library. */}
-          Another copy of Ludo is watching your saves — most likely the desktop
-          app. Close it and reopen this one to sync from here. Browsing and
-          downloading work normally.
+          {t('otherLudo.body')}
         </div>
         {pending > 0 && (
           <div style={{ color: V2.brandHover, marginTop: '4px', fontWeight: 600 }}>
-            {pending === 1 ? '1 game waiting to sync' : `${pending} games waiting to sync`}
+            {t('otherLudo.waiting', { count: pending })}
           </div>
         )}
       </div>
@@ -1445,11 +1418,10 @@ export function InstallsRepairBanner({ status }: { status: any }) {
       }} />
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontWeight: 600, color: V2.fg }}>
-          Install games from RomM's website
+          {t('installs.title')}
         </div>
         <div style={{ color: V2.fgMuted, marginTop: '1px' }}>
-          Pair once more with the QR code to receive installs sent to this
-          device. Ludo syncs your saves first, so nothing is lost.
+          {t('installs.body')}
         </div>
       </div>
       <Focusable noFocusRing
@@ -1463,7 +1435,7 @@ export function InstallsRepairBanner({ status }: { status: any }) {
           border: `1px solid ${focused ? V2.brandHover : V2.brand}`,
           transition: 'background 0.15s, border-color 0.15s',
         }}>
-        Pair again
+        {t('pair.again')}
       </Focusable>
     </div>
   );
@@ -1477,16 +1449,16 @@ export function PairAgainModal({ closeModal }: { closeModal?: () => void }) {
   const [url, setUrl] = useState('');
   useEffect(() => { getConfig().then((c: any) => setUrl(String(c?.url || ''))).catch(() => { }); }, []);
   const { qr, retry } = useQrPairing(url, !!url, () => {
-    toaster.toast({ title: 'Paired', body: 'Installs from RomM now reach this device.' });
+    toaster.toast({ title: t('pair.paired'), body: t('pair.pairedBody') });
     closeModal?.();
   });
   const failed = qr.status === 'error';
   return (
-    <PickerModal title="Pair again" closeModal={closeModal}
-      message="Scan with your phone and approve. This device keeps its saves and history."
+    <PickerModal title={t('pair.again')} closeModal={closeModal}
+      message={t('pair.scan')}
       items={[
-        ...(failed && !qr.unavailable ? [{ key: 'retry', label: 'Get a new code', keepOpen: true, onSelect: retry }] : []),
-        { key: 'close', label: 'Cancel', onSelect: () => { } },
+        ...(failed && !qr.unavailable ? [{ key: 'retry', label: t('pair.newCode'), keepOpen: true, onSelect: retry }] : []),
+        { key: 'close', label: t('common.cancel'), onSelect: () => { } },
       ]}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px', padding: '4px 8px 14px', minHeight: '148px' }}>
         <div style={{
@@ -1508,9 +1480,9 @@ export function PairAgainModal({ closeModal }: { closeModal?: () => void }) {
           )}
           <div style={{ fontSize: '13px', color: failed ? V2.danger : V2.fgMuted }}>
             {failed ? qr.message
-              : qr.status === 'approved' ? 'Approved — finishing up…'
-              : qr.status === 'waiting' ? 'Waiting for approval…'
-              : 'Getting a code…'}
+              : qr.status === 'approved' ? t('pair.approved')
+              : qr.status === 'waiting' ? t('pair.waiting')
+              : t('pair.gettingCode')}
           </div>
         </div>
       </div>
@@ -1624,6 +1596,11 @@ export function LibraryRootPage() {
     if (el) el.scrollTop = y;
   }, [stack]);
   const top = stack.length ? stack[stack.length - 1] : null;
+  // The interface's language. The route itself stays mounted on a change (its
+  // RouteGuard opts out of the remount), so the view stack and the page the
+  // user is on survive; the content below is keyed instead, and redraws in the
+  // new language where it stands.
+  const locale = useLocale();
 
   // An internally pushed view gets no route-change focus pass from Steam (that
   // only happens on real navigation), so pull gamepad focus onto its first
@@ -1676,7 +1653,7 @@ export function LibraryRootPage() {
   }, [top]);
 
   return (
-    <>
+    <Fragment key={locale}>
       {/* Never unmounts while inside the library — that's the whole point.
           NOTE display:none does NOT remove hidden Focusables from gamepad nav
           (verified on-device — they linger as 0×0 "phantom" focus targets);
@@ -1699,7 +1676,7 @@ export function LibraryRootPage() {
           {top === 'playtime' && <PlayTimePage />}
         </div>
       )}
-    </>
+    </Fragment>
   );
 }
 
@@ -1876,7 +1853,7 @@ export function LibraryGroupsPage({ covered = false }: { covered?: boolean }) {
     try {
       const r = await host.launcher.launchRetroDeck();
       if (r.ok) { try { Navigation.CloseSideMenus(); } catch { /* ignore */ } }
-      else toaster.toast({ title: 'RetroDECK', body: r.reason || 'Launch failed' });
+      else toaster.toast({ title: 'RetroDECK', body: r.reason || t('common.launchFailed') });
     } catch (e) { toaster.toast({ title: 'RetroDECK', body: String(e) }); }
   };
   const openUserMenu = () => showModal(
@@ -1941,8 +1918,8 @@ export function LibraryGroupsPage({ covered = false }: { covered?: boolean }) {
   return v2Page(
     <Focusable noFocusRing onButtonDown={onButtonDown}
       onSecondaryButton={onSecondary} onOptionsButton={onOptions} onCancelButton={onExit}
-      actionDescriptionMap={{ [GamepadButton.SELECT]: 'Settings', [GamepadButton.START]: 'Account' }}
-      onOptionsActionDescription={platformY ? 'Platform' : 'Account'}
+      actionDescriptionMap={{ [GamepadButton.SELECT]: t('common.settings'), [GamepadButton.START]: t('common.account') }}
+      onOptionsActionDescription={platformY ? t('common.platform') : t('common.account')}
       onSecondaryActionDescription={chrome.rdEnabled ? 'RetroDECK' : undefined}>
       <V2NavBar active={active} onTab={onTab} activeRef={navPillRef} chrome={chrome} onLaunchRd={launchRd} />
 
@@ -2073,8 +2050,18 @@ export function LibraryGamesPage() {
   const firstTileRef = useAutoFocus(!loading && games.length > 0, group?.key);
 
   const backId = returnFocusRomId();
-  const grid = useVirtualGrid(games.length, `${group?.key}:${loading}`, backId == null ? -1 : games.findIndex((g) => g.rom_id === backId));
-  const gamesRef = useRef(games); gamesRef.current = games;
+  // "Downloaded only": what is on this machine, out of the group's whole
+  // list. One setting for every grid, remembered; the actions menu flips it.
+  // `games` stays the whole group for the actions (Download missing, Remove
+  // downloaded) and their counts; `shown` is what the grid paints. Installed
+  // shows everything it has.
+  const [dlOnly, setDlOnly] = useState(getGridDownloadedOnly);
+  const filtering = dlOnly && !group?.local;
+  const shown = useMemo(() => filtering ? games.filter((g) => g.is_downloaded) : games, [games, filtering]);
+  const toggleDlOnly = () => { const v = !dlOnly; setGridDownloadedOnly(v); setDlOnly(v); };
+
+  const grid = useVirtualGrid(shown.length, `${group?.key}:${loading}:${filtering}`, backId == null ? -1 : shown.findIndex((g) => g.rom_id === backId));
+  const gamesRef = useRef(shown); gamesRef.current = shown;
 
   // Stable identity across renders so memo(GameTile) isn't invalidated every
   // time the page re-renders (e.g. on background-art / progress updates). The
@@ -2145,11 +2132,11 @@ export function LibraryGamesPage() {
   const gridKey = JSON.stringify(grid.segments);
   const gridTiles = useMemo(() => grid.segments.flatMap((segment) => [
     ...(segment.before > 0 ? [<div key={`gap-${segment.start}`} aria-hidden style={{ gridColumn: '1 / -1', height: segment.before }} />] : []),
-    ...games.slice(segment.start, segment.end).map((g, i) => (
+    ...shown.slice(segment.start, segment.end).map((g, i) => (
       <GameTile key={g.rom_id} game={g} onOpen={openGame} onActiveCover={setBgUri}
         focusRef={gameTileRef(g.rom_id, segment.start + i === 0)} index={segment.start + i} onFocusIdx={grid.onFocus} />
     )),
-  ]), [games, gridKey]);
+  ]), [shown, gridKey]);
 
   // L1 / R1 page through sibling groups (same mode) without backing out.
   // (`siblings` is declared above for the prefetch logic.)
@@ -2206,10 +2193,10 @@ export function LibraryGamesPage() {
     try {
       const ok = await toggleCollectionSync(name, next);
       if (ok === false) throw new Error('backend declined');
-      toaster.toast({ title: next ? 'Auto-sync on' : 'Auto-sync off', body: name });
+      toaster.toast({ title: next ? t('sync.on') : t('sync.off'), body: name });
     } catch (e) {
       setSyncOverrides((m) => ({ ...m, [name]: !next })); // revert
-      toaster.toast({ title: 'Sync toggle failed', body: String(e) });
+      toaster.toast({ title: t('sync.toggleFailed'), body: String(e) });
     }
   };
 
@@ -2221,7 +2208,7 @@ export function LibraryGamesPage() {
   const syncMissing = () => {
     if (!group || syncJob) return; // already running for this group
     const missing = games.filter((g) => !g.is_downloaded && !g.no_server_file).map((g) => ({ id: g.rom_id, name: g.name }));
-    if (missing.length === 0) { toaster.toast({ title: 'Nothing to sync', body: 'All games are already downloaded' }); return; }
+    if (missing.length === 0) { toaster.toast({ title: t('sync.nothing'), body: t('sync.allDownloaded') }); return; }
     // Started from this page, but the toast can land long after the user has
     // navigated away — so it still needs a way back to this collection.
     const g = group, sibs = siblings;
@@ -2353,7 +2340,7 @@ export function LibraryGamesPage() {
       libCacheDelete(cacheKey(name));
       _broadcastLibRefresh(); // Home/groups panels re-pull their downloaded counts
     } catch (e) {
-      toaster.toast({ title: 'Remove failed', body: String(e) });
+      toaster.toast({ title: t('tile.removeFailed'), body: String(e) });
     }
   };
 
@@ -2367,8 +2354,10 @@ export function LibraryGamesPage() {
     showModal(
       <CollectionActionsModal
         title={group?.label || 'Library'} isCollection={isCollection} isVirtual={isVirtual} isSynced={isSynced}
+        isLocal={!!group?.local}
         platformSlug={!isCollection ? (group?.slug || '') : ''}
         missing={missing} downloaded={downloaded} syncing={!!syncJob}
+        downloadedOnly={dlOnly} onToggleDownloadedOnly={toggleDlOnly}
         onSyncMissing={syncMissing} onToggleSync={toggleSync} onRemove={doRemove} />,
     );
   };
@@ -2403,7 +2392,7 @@ export function LibraryGamesPage() {
   };
 
   if (!group) {
-    return v2Page(<div style={{ padding: '16px', color: V2.fgMuted }}>No group selected.</div>);
+    return v2Page(<div style={{ padding: '16px', color: V2.fgMuted }}>{t('grid.noGroupSelected')}</div>);
   }
 
   const canPage = siblings.length > 1;
@@ -2433,7 +2422,7 @@ export function LibraryGamesPage() {
   return v2Page(
     <Focusable noFocusRing onButtonDown={onButtonDown} onCancelButton={onBack}
       actionDescriptionMap={{ [GamepadButton.START]: 'Actions' }}
-      onOptionsActionDescription={isCollection && !isVirtual ? (isSynced ? 'Stop syncing' : 'Sync collection') : undefined}>
+      onOptionsActionDescription={isCollection && !isVirtual ? (isSynced ? t('grid.stopSyncing') : t('grid.syncCollection')) : undefined}>
       <div style={{
         position: 'sticky', top: 0, zIndex: 50,
         background: 'rgba(7,7,15,0.78)',
@@ -2547,7 +2536,8 @@ export function LibraryGamesPage() {
               )}
               {!loading && (prog
                 ? `${progPct}%${prog.speed ? `   ·   ${formatSpeed(prog.speed)}` : ''}${formatEta(progEta) ? `   ·   ${formatEta(progEta)} left` : ''}`
-                : `${games.length} ${games.length === 1 ? 'game' : 'games'}`)}
+                : filtering ? t('grid.countDownloaded', { shown: shown.length, total: games.length })
+                : t('grid.games', { count: games.length }))}
               {/* Kebab affordance — signals the count opens an actions menu. */}
               {!loading && !prog && (
                 <FaEllipsisH size={10} style={{ flexShrink: 0, opacity: actHot ? 0.9 : 0.55 }} />
@@ -2577,11 +2567,13 @@ export function LibraryGamesPage() {
 
       {loading ? (
         <GamesGridSkeleton />
-      ) : games.length === 0 ? (
-        <div style={{ padding: '16px', color: V2.fgMuted, fontSize: '13px' }}>No games in this group.</div>
+      ) : shown.length === 0 ? (
+        <div style={{ padding: '16px', color: V2.fgMuted, fontSize: '13px' }}>
+          {filtering && games.length > 0 ? t('grid.noneDownloaded') : t('grid.noGamesInGroup')}
+        </div>
       ) : (
-        <div ref={grid.ref}><Focusable noFocusRing {...NAV_MAINTAIN_X} onButtonDown={(e: any) => grid.navigate(e, games)}
-          key={`${group.key}:${reloadTick}`}
+        <div ref={grid.ref}><Focusable noFocusRing {...NAV_MAINTAIN_X} onButtonDown={(e: any) => grid.navigate(e, shown)}
+          key={`${group.key}:${reloadTick}:${filtering}`}
           className={`romm-games-grid ${slideDir === 1 ? 'lib-slide-r' : 'lib-slide-l'}`}
           style={{
             display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))',

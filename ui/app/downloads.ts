@@ -8,6 +8,7 @@
 // surface subscribes to _dlListeners.
 
 import { createElement, useState, useEffect } from "react";
+import { t } from "./i18n";
 import { ToastCover } from "./kit";
 import { toaster } from "./toast";
 import { cancelDownloadRpc, downloadGame, getDownloads } from "./rpc";
@@ -155,11 +156,11 @@ async function _awaitTerminal(romId: number): Promise<{ ok: boolean; message?: s
     if (p?.state === 'error') return { ok: false, message: p.message, removed: !!p.removed };
     if (p?.state === 'cancelled') {
       // hasCover true: a game without art just fails the fetch and shows no logo.
-      toaster.toast({ title: 'Download cancelled', body: _dlNames.get(romId) || '',
+      toaster.toast({ title: t('dl.cancelled'), body: _dlNames.get(romId) || '',
         logo: createElement(ToastCover, { romId, hasCover: true }) });
       return { ok: false, cancelled: true };
     }
-    if (p?.state === 'idle') return { ok: false, message: 'Download did not start' };
+    if (p?.state === 'idle') return { ok: false, message: t('dl.didNotStart') };
     await _nextSnapshot();
   }
 }
@@ -323,7 +324,7 @@ export async function runCollectionBatch(jobKey: string, items: { id: number; na
   if (_batchJobs.has(jobKey) || items.length === 0) return;
   _batchJobs.set(jobKey, { done: 0, ok: 0, total: items.length, ids: items.map((i) => i.id) });
   _notifyDl();
-  toaster.toast({ title: 'Syncing collection', body: `Downloading ${items.length} game${items.length === 1 ? '' : 's'}`, onClick: onOpen });
+  toaster.toast({ title: t('dl.syncingCollection'), body: t('dl.downloadingGames', { count: items.length }), onClick: onOpen });
   let ok = 0;
   try {
     ok = await downloadBatch(items, 3, (done, okN) => {
@@ -333,7 +334,7 @@ export async function runCollectionBatch(jobKey: string, items: { id: number; na
   } finally {
     _batchJobs.delete(jobKey); _notifyDl();
   }
-  toaster.toast({ title: 'Sync complete', body: `${ok} of ${items.length} downloaded`, onClick: onOpen });
+  toaster.toast({ title: t('dl.syncComplete'), body: t('dl.ofDownloaded', { ok, total: items.length }), onClick: onOpen });
   // Any mounted grid refetches its list so downloaded dots reflect the batch
   // even if the page that started it was unmounted meanwhile.
   _broadcastLibRefresh();

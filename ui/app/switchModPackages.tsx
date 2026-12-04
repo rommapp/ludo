@@ -1,4 +1,5 @@
 import { showModal } from '@ludo/host';
+import { t } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FaDownload, FaTrash, FaWrench } from 'react-icons/fa';
 import { PickerModal, SectionHeading, V2SettingsRow } from './kit';
@@ -36,7 +37,7 @@ export function SwitchModPackagesSection({ romId }: { romId: number }) {
     claimed.current = true;
     setBusy(true);
     try {
-      const status = await runEdenChange(apply, 'Could not change mod package');
+      const status = await runEdenChange(apply, t('mods.couldNotChange'));
       if (status === 'changed') onChanged?.();
       if (status === 'ok') {
         toaster.toast({ title, body: '' });
@@ -44,7 +45,7 @@ export function SwitchModPackagesSection({ romId }: { romId: number }) {
       }
       await load();
     } catch (e) {
-      toaster.toast({ title: 'Could not change mod package', body: String(e) });
+      toaster.toast({ title: t('mods.couldNotChange'), body: String(e) });
     } finally {
       claimed.current = false;
       if (active.current) setBusy(false);
@@ -52,30 +53,30 @@ export function SwitchModPackagesSection({ romId }: { romId: number }) {
   };
 
   const chooseInstall = (entry: ServerPackage) => showModal(<PickerModal title={entry.file_name}
-    message="Use a package that matches your game update. Existing mods from other installations are preserved. Bundled desktop Eden settings are skipped."
+    message={t('mods.installExplains')}
     items={[
-      { key: 'install', label: 'Install', onSelect: () => void change(
-        () => installSwitchModPackage(romId, entry.file_id), 'Mod package installed') },
-      { key: 'cancel', label: 'Cancel', onSelect: () => {} },
+      { key: 'install', label: t('port.install'), onSelect: () => void change(
+        () => installSwitchModPackage(romId, entry.file_id), t('mods.installed')) },
+      { key: 'cancel', label: t('common.cancel'), onSelect: () => {} },
     ]} />);
 
   // Settings files in a mod are made to be edited, so an edit must not leave
   // the package impossible to remove: say so, and offer to remove it anyway.
   const confirmForce = (entry: InstalledPackage) => showModal(<PickerModal
-    title="Files were changed" message="Some files from this package were edited after it was installed. Removing it deletes those edits too. Files that were there before Ludo are kept."
+    title={t('mods.filesChanged')} message={t('mods.filesChangedExplains')}
     items={[
-      { key: 'force', label: 'Remove anyway', danger: true, onSelect: () => void change(
-        () => removeSwitchModPackage(romId, entry.package_id, true), 'Mod package removed') },
-      { key: 'keep', label: 'Keep package', onSelect: () => {} },
+      { key: 'force', label: t('mods.removeAnyway'), danger: true, onSelect: () => void change(
+        () => removeSwitchModPackage(romId, entry.package_id, true), t('mods.removed')) },
+      { key: 'keep', label: t('mods.keepPackage'), onSelect: () => {} },
     ]} />);
 
   const chooseRemove = (entry: InstalledPackage) => showModal(<PickerModal
-    title="Remove mod package?" message="Files installed by Ludo will be removed. Files that were already present are kept."
+    title={t('mods.removeAsk')} message={t('mods.removeExplains')}
     items={[
-      { key: 'remove', label: 'Remove package', danger: true, onSelect: () => void change(
-        () => removeSwitchModPackage(romId, entry.package_id), 'Mod package removed',
+      { key: 'remove', label: t('mods.removePackage'), danger: true, onSelect: () => void change(
+        () => removeSwitchModPackage(romId, entry.package_id), t('mods.removed'),
         () => confirmForce(entry)) },
-      { key: 'keep', label: 'Keep package', onSelect: () => {} },
+      { key: 'keep', label: t('mods.keepPackage'), onSelect: () => {} },
     ]} />);
 
   // Nothing to offer on most games: show nothing rather than a heading and an
@@ -84,19 +85,19 @@ export function SwitchModPackagesSection({ romId }: { romId: number }) {
   if (!state.server.length && !state.installed.length && !state.recovery_required) return null;
   const installed = new Set(state?.installed.map(p => p.package_id) ?? []);
   return <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-    <SectionHeading icon={<FaWrench size={12} />}>Mod packages</SectionHeading>
-    {state?.message ? <V2SettingsRow title="Mod package status" subtitle={state.message} /> : null}
-    {state?.recovery_required ? <V2SettingsRow title="Recover interrupted mod install"
-      subtitle="Restore the previous files before playing. Eden must be closed."
-      onClick={busy ? undefined : () => void change(recoverSwitchModPackages, 'Previous mod installation restored')} /> : null}
-    {busy ? <V2SettingsRow title="Mod package" subtitle={fetchLabel(progress)} /> : null}
+    <SectionHeading icon={<FaWrench size={12} />}>{t('mods.title')}</SectionHeading>
+    {state?.message ? <V2SettingsRow title={t('mods.status')} subtitle={state.message} /> : null}
+    {state?.recovery_required ? <V2SettingsRow title={t('mods.recover')}
+      subtitle={t('mods.recoverHint')}
+      onClick={busy ? undefined : () => void change(recoverSwitchModPackages, t('mods.recovered'))} /> : null}
+    {busy ? <V2SettingsRow title={t('mods.package')} subtitle={fetchLabel(progress)} /> : null}
     {state?.server.map(entry => <V2SettingsRow key={entry.package_id}
       icon={<FaDownload size={14} />} title={entry.file_name}
-      subtitle={installed.has(entry.package_id) ? 'Installed · select to reinstall' : 'On RomM · select to install in Eden'}
+      subtitle={installed.has(entry.package_id) ? t('mods.installedReinstall') : t('mods.onRommInstall')}
       onClick={busy ? undefined : () => chooseInstall(entry)} />)}
     {state?.installed.map(entry => <V2SettingsRow key={`installed:${entry.package_id}`}
       icon={<FaTrash size={14} />} title={entry.name}
-      subtitle="Installed · select to remove"
+      subtitle={t('mods.installedRemove')}
       onClick={busy ? undefined : () => chooseRemove(entry)} />)}
   </div>;
 }

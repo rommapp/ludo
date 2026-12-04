@@ -1,5 +1,6 @@
 import { V2 } from "./theme";
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { cancelQrPairing, pollQrPairing, startQrPairing } from "./rpc";
 import { host } from "@ludo/host";
 // Signing in, and picking a folder — the two things setup and settings share.
@@ -69,12 +70,12 @@ export function useQrPairing(url: string, active: boolean, onPaired: (r: any) =>
     (async () => {
       let started: any;
       try { started = await startQrPairing(url.trim()); }
-      catch { started = { success: false, message: 'Could not reach the server.' }; }
+      catch { started = { success: false, message: t('pairing.couldNotReach') }; }
       if (!alive) return;
       if (!started?.success) {
         setQr({
           matrix: null, userCode: '', verifyUrl: '', status: 'error',
-          message: started?.message || 'Could not start QR pairing.',
+          message: started?.message || t('pairing.couldNotStart'),
           unavailable: !!started?.unavailable,
         });
         return;
@@ -93,7 +94,7 @@ export function useQrPairing(url: string, active: boolean, onPaired: (r: any) =>
         catch { r = { status: 'pending' }; }  // a dropped poll is not a failure
         if (!alive) return;
         if (r?.status === 'approved') {
-          setQr((s) => ({ ...s, status: 'approved', message: r?.message || 'Paired' }));
+          setQr((s) => ({ ...s, status: 'approved', message: r?.message || t('pair.paired') }));
           paidRef.current(r);
           return;
         }
@@ -104,8 +105,8 @@ export function useQrPairing(url: string, active: boolean, onPaired: (r: any) =>
         setQr((s) => ({
           ...s, status: 'error',
           message: r?.status === 'expired'
-            ? 'This code expired. Get a new one to try again.'
-            : (r?.message || 'Pairing failed.'),
+            ? t('pairing.codeExpired')
+            : (r?.message || t('wizard.pairingFailed')),
         }));
       };
       timer = setTimeout(tick, 3000);

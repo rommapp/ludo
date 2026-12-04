@@ -16,6 +16,7 @@ import { watchTopic } from "./push";
 // left alone until it's answered.
 import { Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { useEffect, useRef } from "react";
+import { t } from "./i18n";
 import { FaCloud, FaDesktop } from "react-icons/fa";
 import { V2 } from "./theme";
 import { V2_FOCUS_STYLE } from "./focus";
@@ -60,7 +61,7 @@ function Side({ icon, label, side, newer, by }: { icon: any; label: string; side
         {newer && <span style={{
           marginLeft: 'auto', fontSize: '10px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase',
           color: V2.brand, background: 'rgba(139,116,232,0.14)', borderRadius: V2.radiusChip, padding: '2px 6px',
-        }}>Newer</span>}
+        }}>{t('conflict.newer')}</span>}
       </div>
       <div style={{ fontSize: '12.5px', color: V2.fg2 }}>{when(side.updated_at)}{newer && by ? ` · ${by}` : ''}</div>
     </div>
@@ -127,7 +128,7 @@ export function SaveConflictPrompt({ conflict, onAnswer, closeModal }: {
         }}>
           <div>
             <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.07em', textTransform: 'uppercase', color: V2.brand }}>
-              Save conflict
+              {t('conflict.title')}
             </div>
             <div style={{ fontSize: '20px', fontWeight: 800, marginTop: '4px' }}>{conflict.game}</div>
             <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>
@@ -136,16 +137,16 @@ export function SaveConflictPrompt({ conflict, onAnswer, closeModal }: {
           </div>
 
           <div style={{ display: 'flex', gap: '10px' }}>
-            <Side icon={<FaDesktop size={13} />} label="This device" side={conflict.local} newer={!serverNewer} by={by} />
+            <Side icon={<FaDesktop size={13} />} label={t('settings.thisDevice')} side={conflict.local} newer={!serverNewer} by={by} />
             <Side icon={<FaCloud size={13} />} label={other} side={conflict.server} newer={serverNewer} by={by} />
           </div>
 
 
           <Focusable flow-children="horizontal" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-            <GameActionButton icon={<FaDesktop size={13} />} label="Keep mine"
+            <GameActionButton icon={<FaDesktop size={13} />} label={t('conflict.keepMine')}
               variant="surface" focusRef={serverNewer ? undefined : primaryRef}
               onClick={() => answer('local')} />
-            <GameActionButton icon={<FaCloud size={13} />} label={`Use ${other}'s`}
+            <GameActionButton icon={<FaCloud size={13} />} label={t('conflict.useOthers', { other })}
               variant="surface" focusRef={serverNewer ? primaryRef : undefined}
               onClick={() => answer('server')} />
           </Focusable>

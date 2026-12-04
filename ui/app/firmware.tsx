@@ -2,6 +2,7 @@ import { getSwitchFirmwareProgress, installSwitchFirmware, switchPrereqForRom } 
 import { Focusable, ModalRoot, showModal, GamepadButton } from "@ludo/host";
 import { toaster } from "./toast";
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { _forceGamepadFocus } from "./shell";
 import { V2_FOCUS_STYLE } from "./focus";
 import { V2 } from "./theme";
@@ -38,8 +39,8 @@ export async function installSwitchFirmwareWatched(
 // Human-readable transfer line: "142 / 325 MB · 8.4 MB/s". Speed is omitted
 // until the backend has a sample worth showing rather than printing 0 MB/s.
 export function fmtFirmwareProgress(p: { phase: string; have: number; total: number; bps: number }): string {
-  if (p.phase === 'installing') return 'Unpacking…';
-  if (!p.total) return 'Starting…';
+  if (p.phase === 'installing') return t('firmware.unpacking');
+  if (!p.total) return t('firmware.starting');
   const mb = (n: number) => (n / 1048576).toFixed(0);
   const speed = p.bps > 0 ? `  ·  ${(p.bps / 1048576).toFixed(1)} MB/s` : '';
   return `${mb(p.have)} / ${mb(p.total)} MB${speed}`;
@@ -50,19 +51,19 @@ export function fmtFirmwareProgress(p: { phase: string; have: number; total: num
 // installed is "the firmware", and separately "the keys".
 export function switchInstallSummary(r: any): string {
   const status = r?.status;
-  if (status === 'no-emulator') return 'Eden isn’t installed on this device';
-  if (status === 'no-firmware') return 'No Switch firmware on the server';
+  if (status === 'no-emulator') return t('firmware.noEden');
+  if (status === 'no-firmware') return t('firmware.noneOnServer');
   // Firmware landed but nothing can decrypt it: the fix is an upload, not a
   // retry, so say which.
-  if (status === 'no-keys') return 'Firmware installed, but prod.keys is missing — upload it to the Switch platform on RomM';
+  if (status === 'no-keys') return t('firmware.noKeys');
   if (status === 'installed') {
     const parts: string[] = [];
-    if (r.installed) parts.push('Firmware');
-    if (r.keys) parts.push('keys');
-    return parts.length ? `${parts.join(' and ')} installed` : 'Installed';
+    if (r.installed) parts.push(t('launch.firmware'));
+    if (r.keys) parts.push(t('firmware.keys'));
+    return parts.length ? t('firmware.partsInstalled', { parts: parts.join(` ${t('firmware.and')} `) }) : t('port.installed');
   }
-  if (status === 'up-to-date') return 'Firmware and keys are already installed';
-  return r?.message || 'Install failed';
+  if (status === 'up-to-date') return t('firmware.alreadyInstalled');
+  return r?.message || t('port.installFailed');
 }
 
 // Getting a Switch game is the moment the firmware actually matters, so the
@@ -85,7 +86,7 @@ export async function maybePromptSwitchFirmware(romId: number): Promise<void> {
     // and move on rather than opening a modal whose only button is Cancel.
     if (!info.available) {
       toaster.toast({
-        title: 'Switch firmware',
+        title: t('firmware.switchFirmware'),
         body: 'prod.keys is missing — Switch games won’t boot until it’s uploaded to RomM',
       });
       return;
@@ -107,7 +108,7 @@ export async function maybePromptSwitchFirmware(romId: number): Promise<void> {
     const r = await new Promise<any>((resolve) => {
       showModal(<SwitchFirmwareProgress onDone={resolve} />);
     });
-    toaster.toast({ title: 'Switch firmware', body: switchInstallSummary(r) });
+    toaster.toast({ title: t('firmware.switchFirmware'), body: switchInstallSummary(r) });
   } catch { /* never let this stop a download */ }
 }
 
@@ -192,19 +193,19 @@ export function SwitchFirmwareConfirm({ fileName, size, reason, keysOk,
               fontSize: '11px', fontWeight: 700, letterSpacing: '0.07em',
               textTransform: 'uppercase', color: V2.brand,
             }}>
-              Switch firmware
+              {t('firmware.switchFirmware')}
             </div>
             {/* The version belongs in the question, since it is the thing being
                 decided. Falls back to the generic title only when no filename
                 anywhere carried a version to name. */}
             <div style={{ fontSize: '20px', fontWeight: 800, marginTop: '4px' }}>
-              {version ? `Install firmware ${version}?` : 'Install Switch firmware?'}
+              {version ? t('firmware.installVersionAsk', { version }) : t('firmware.installAsk')}
             </div>
             {/* The filename appears only when the title could not name a version
                 — then it is the one identifier there is. Alongside "Install
                 firmware 20.5.0?" it just restates that, in a worse format. */}
             <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>
-              {!version && fileName ? `${fileName} · ` : ''}{size} · into Eden’s system directory
+              {!version && fileName ? `${fileName} · ` : ''}{size} · {t('firmware.intoEdenSystem')}
             </div>
           </div>
 
@@ -223,17 +224,16 @@ export function SwitchFirmwareConfirm({ fileName, size, reason, keysOk,
             borderRadius: V2.radiusMd, padding: '10px 12px',
           }}>
             {reason === 'missing'
-              ? <>Eden has <span style={{ color: V2.fg, fontWeight: 600 }}>no firmware</span> installed.</>
+              ? <>{t('firmware.edenHasNone')}</>
               : installedVersion
-                ? <>Replaces <span style={{ color: V2.fg, fontWeight: 600 }}>{installedVersion}</span>, installed now.</>
+                ? <>{t('firmware.replacesPrefix')}<span style={{ color: V2.fg, fontWeight: 600 }}>{installedVersion}</span>{t('firmware.replacesSuffix')}</>
                 // A firmware set is installed but nothing named a version for it
                 // — an older marker, or an archive named without one. Say that it
                 // gets replaced and stop, rather than reach for the file count to
                 // have a number to print.
-                : 'Replaces the firmware installed now.'}
+                : t('firmware.replacesCurrent')}
             <div style={{ marginTop: '6px', color: V2.fgMuted }}>
-              Your game download continues either way — skipping only leaves the
-              firmware alone.
+              {t('firmware.downloadContinues')}
             </div>
           </div>
 
@@ -251,9 +251,7 @@ export function SwitchFirmwareConfirm({ fileName, size, reason, keysOk,
             }}>
               <FaExclamationTriangle size={13} style={{ color: V2.warning, flexShrink: 0, marginTop: '2px' }} />
               <div style={{ fontSize: '12.5px', color: V2.fg2, lineHeight: 1.55 }}>
-                No prod.keys found here or on RomM. Eden can’t decrypt firmware
-                without it, so games still won’t boot until you upload prod.keys
-                to the Switch platform.
+                {t('firmware.noKeysFound')}
               </div>
             </div>
           )}
@@ -275,9 +273,9 @@ export function SwitchFirmwareConfirm({ fileName, size, reason, keysOk,
                 but "Cancel" promised to call the whole thing off and then didn't,
                 which read as the button being broken. The label now says what the
                 button does, and the line above says what happens to the game. */}
-            <GameActionButton variant="surface" label="Skip" icon={null}
+            <GameActionButton variant="surface" label={t('firmware.skip')} icon={null}
               onClick={() => answer(false)} />
-            <GameActionButton variant="emphasized" label="Install" focusRef={installRef}
+            <GameActionButton variant="emphasized" label={t('port.install')} focusRef={installRef}
               icon={<FaMicrochip size={13} />} onClick={() => answer(true)} />
           </Focusable>
         </Focusable>
@@ -297,7 +295,7 @@ export function SwitchFirmwareConfirm({ fileName, size, reason, keysOk,
 export function SwitchFirmwareProgress({ onDone, closeModal }: {
   onDone: (r: any) => void; closeModal?: () => void;
 }) {
-  const [line, setLine] = useState('Starting…');
+  const [line, setLine] = useState(t('firmware.starting'));
   const [phase, setPhase] = useState('');
   const [pct, setPct] = useState<number | null>(null);
   const done = useRef(false);
@@ -364,10 +362,10 @@ export function SwitchFirmwareProgress({ onDone, closeModal }: {
               fontSize: '11px', fontWeight: 700, letterSpacing: '0.07em',
               textTransform: 'uppercase', color: V2.brand,
             }}>
-              Switch firmware
+              {t('firmware.switchFirmware')}
             </div>
             <div style={{ fontSize: '20px', fontWeight: 800, marginTop: '4px' }}>
-              {phase === 'installing' ? 'Unpacking into Eden…' : 'Downloading firmware…'}
+              {phase === 'installing' ? t('firmware.unpackingIntoEden') : t('firmware.downloading')}
             </div>
             <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
               {line}
@@ -392,13 +390,12 @@ export function SwitchFirmwareProgress({ onDone, closeModal }: {
           </div>
 
           <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.5 }}>
-            You can close this — the install keeps running and tells you when
-            it’s done.
+            {t('firmware.canClose')}
           </div>
 
           <Focusable noFocusRing flow-children="horizontal"
             style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap', justifyContent: 'flex-end', alignItems: 'center' }}>
-            <GameActionButton variant="surface" label="Close" icon={null}
+            <GameActionButton variant="surface" label={t('launch.close')} icon={null}
               onClick={() => closeModal?.()} />
           </Focusable>
         </Focusable>

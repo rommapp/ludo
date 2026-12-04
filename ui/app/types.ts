@@ -5,6 +5,8 @@
 // what RomM returns: the backend trims the rest before it crosses the wire.
 
 export interface LibGroup {
+  /** Ludo's own collection (Installed): computed on this machine, never on the server. */
+  local?: boolean;
   key: string; label: string; count: number; downloaded: number | null;
   kind?: 'favorite' | 'smart' | 'virtual' | 'collection'; covers?: string[];
   slug?: string | null; fs_slug?: string | null;

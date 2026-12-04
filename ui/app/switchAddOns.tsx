@@ -1,5 +1,6 @@
 import { Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
 import { FaDownload, FaLayerGroup, FaPuzzlePiece } from "react-icons/fa";
 import { V2, fmtBytes } from "./theme";
 import { V2_FOCUS_STYLE } from "./focus";
@@ -25,12 +26,12 @@ export function addOnLabel(fileName: string): string {
 function askCloseEden(): Promise<boolean> {
   return new Promise((resolve) => {
     showModal(
-      <PickerModal title="Eden is open"
-        message="Eden saves its settings when it quits, so it has to close before this can change. A game running in it loses anything not saved."
+      <PickerModal title={t('eden.isOpen')}
+        message={t('eden.isOpenExplains')}
         onDismiss={() => resolve(false)}
         items={[
-          { key: 'close', label: 'Close Eden and apply', danger: true, onSelect: () => resolve(true) },
-          { key: 'keep', label: 'Keep Eden open', onSelect: () => resolve(false) },
+          { key: 'close', label: t('eden.closeAndApply'), danger: true, onSelect: () => resolve(true) },
+          { key: 'keep', label: t('eden.keepOpen'), onSelect: () => resolve(false) },
         ]} />
     );
   });
@@ -38,21 +39,21 @@ function askCloseEden(): Promise<boolean> {
 
 // Runs a change to Eden's settings, closing Eden first if the user agrees, and
 // says why when it did not happen. Returns the final status.
-export async function runEdenChange(apply: () => Promise<any>, failureTitle = 'Could not change Eden settings'): Promise<string> {
+export async function runEdenChange(apply: () => Promise<any>, failureTitle = t('eden.couldNotChange')): Promise<string> {
   let result = await apply();
   let status = String(result?.status ?? 'failed');
   if (status === 'running') {
     if (!(await askCloseEden())) return status;
     const r = await closeEden();
     if (!r?.closed) {
-      toaster.toast({ title: 'Eden is still open', body: 'Close it from its own menu, then try again.' });
+      toaster.toast({ title: t('eden.stillOpen'), body: t('eden.stillOpenBody') });
       return status;
     }
     result = await apply();
     status = String(result?.status ?? 'failed');
   }
   if (status === 'no-config') {
-    toaster.toast({ title: 'Open Eden once first', body: 'Eden has not created its settings yet.' });
+    toaster.toast({ title: t('eden.openOnceFirst'), body: t('eden.openOnceFirstBody') });
   } else if (status !== 'ok' && status !== 'running' && status !== 'changed') {
     toaster.toast({ title: failureTitle, body: String(result?.message || status) });
   }
@@ -79,8 +80,8 @@ export function useFetchProgress(romId: number, active: boolean): any | null {
 }
 
 export function fetchLabel(p: any | null): string {
-  if (!p) return 'Downloading…';
-  return p.state === 'installing' ? 'Installing…' : `Downloading… ${p.percent ?? 0}%`;
+  if (!p) return t('game.downloading');
+  return p.state === 'installing' ? t('port.installing') : `${t('game.downloading')} ${p.percent ?? 0}%`;
 }
 
 // The update picker: every update Eden can load, newest first, then the ones
@@ -92,7 +93,7 @@ export function openUpdatePicker({ updates, server, choice, onPick, onFetch }: {
   onFetch: (entry: any) => void;
 }) {
   showModal(
-    <PickerModal title="Update Eden applies" items={[
+    <PickerModal title={t('eden.updateApplies')} items={[
       ...updates.map((u: any, i: number) => {
         const value = u.mode === 'extcontent' ? u.version : 'nand';
         return {
@@ -108,7 +109,7 @@ export function openUpdatePicker({ updates, server, choice, onPick, onFetch }: {
         label: `${addOnLabel(e.file_name)} · download${e.size ? ` ${fmtBytes(e.size)}` : ''}`,
         onSelect: () => onFetch(e),
       })),
-      { key: 'none', label: 'Original version (no update)', active: choice === null, onSelect: () => onPick(null) },
+      { key: 'none', label: t('eden.originalVersion'), active: choice === null, onSelect: () => onPick(null) },
     ]} />
   );
 }
@@ -175,8 +176,8 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
   const toggle = (d: any) => {
     const id = String(d.title_id);
     if (!d.toggleable) {
-      toaster.toast({ title: 'Installed in Eden’s NAND',
-                      body: 'This DLC can only be turned on and off with All DLC.' });
+      toaster.toast({ title: t('addons.inNand'),
+                      body: t('eden.nandDlcToggle') });
       return;
     }
     const next = new Set(onRef.current);
@@ -185,14 +186,14 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
   };
 
   const rows = [
-    { key: 'all', icon: <FaLayerGroup size={14} />, title: 'All DLC',
+    { key: 'all', icon: <FaLayerGroup size={14} />, title: t('eden.allDlc'),
       subtitle: `${dlc.filter((d) => on.has(String(d.title_id))).length} of ${dlc.length} active in Eden`,
       onClick: () => apply(all ? new Set() : new Set(ids)),
       right: <V2Switch checked={all} /> },
     ...dlc.map((d) => ({
       key: String(d.title_id), icon: <FaPuzzlePiece size={14} />,
       title: addOnLabel(d.file_name || d.title_id),
-      subtitle: [d.title_id, d.toggleable ? '' : 'NAND · follows All DLC'].filter(Boolean).join(' · '),
+      subtitle: [d.title_id, d.toggleable ? '' : t('eden.nandFollowsAll')].filter(Boolean).join(' · '),
       onClick: () => toggle(d),
       right: <V2Switch checked={on.has(String(d.title_id))} />,
     })),
@@ -200,7 +201,7 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
       key: `server:${e.rom_id}:${e.file_id ?? ''}:${e.file_name}`, icon: <FaPuzzlePiece size={14} />,
       title: addOnLabel(e.file_name),
       subtitle: fetching === e.file_name ? fetchLabel(progress)
-        : ['On RomM', e.size ? fmtBytes(e.size) : '', 'press to download'].filter(Boolean).join(' · '),
+        : [t('eden.onRomm'), e.size ? fmtBytes(e.size) : '', t('eden.pressToDownload')].filter(Boolean).join(' · '),
       onClick: () => fetchOne(e),
       right: <FaDownload size={12} style={{ color: V2.fgMuted }} />,
     })),
@@ -240,7 +241,7 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
           <div style={{
             fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em',
             color: V2.fgMuted, padding: '2px 4px 0',
-          }}>DLC Eden loads</div>
+          }}>{t('eden.dlcLoads')}</div>
           <div style={{
             display: 'flex', flexDirection: 'column',
             borderRadius: V2.radiusCard, background: V2.surface,
@@ -251,7 +252,7 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
             ))}
           </div>
           <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.4, padding: '0 4px' }}>
-            Eden has one switch for all of a game’s DLC. To turn a single one off, Ludo renames its file so Eden skips it.
+            {t('eden.dlcExplains')}
           </div>
         </Focusable>
       </Focusable>

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { createPortal } from "react-dom";
 import { Focusable, GamepadButton, ModalRoot } from "@ludo/host";
 import { FaTrophy } from "react-icons/fa";
@@ -30,8 +31,8 @@ export function clearReturnToRecap() { _returnToRecap = null; }
 const TOP_COLORS = ['#8b74e8', '#38bdf8', '#f59e0b'];
 const OTHERS = 'rgba(255,255,255,0.3)';
 const AWARD = {
-  mastered: { label: 'Mastered', color: '#fbbf24' },
-  completed: { label: 'Completed', color: '#cbd5e1' },
+  mastered: { label: t('recap.mastered'), color: '#fbbf24' },
+  completed: { label: t('recap.completed'), color: '#cbd5e1' },
 } as Record<string, { label: string; color: string }>;
 
 const card: React.CSSProperties = {
@@ -74,7 +75,7 @@ function MonthGrid({ month, days, busiest }: { month: string; days: number[]; bu
   days.forEach((ms, i) => {
     const level = ms ? 0.25 + 0.75 * Math.min(1, ms / max) : 0;
     cells.push(
-      <div key={i} title={ms ? fmtPlayTime(ms) : 'Nothing played'} style={{
+      <div key={i} title={ms ? fmtPlayTime(ms) : t('play.nothingPlayed')} style={{
         height: '32px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: '10.5px', fontWeight: 700, color: level > 0.6 ? V2.fg : ms ? V2.fg2 : V2.fgFaint,
         background: ms ? `rgba(139,116,232,${level})` : 'rgba(255,255,255,0.04)',
@@ -87,7 +88,7 @@ function MonthGrid({ month, days, busiest }: { month: string; days: number[]; bu
 
 function TopGameRow({ g, color, month, first, last, onOpenGame }: { g: any; color: string; month: string; first: boolean; last: boolean; onOpenGame?: (romId: number, name: string) => void }) {
   const [focused, setFocused] = useState(false);
-  const name = g.name || 'Unknown game';
+  const name = g.name || t('play.unknownGame');
   const open = () => {
     if (onOpenGame) { onOpenGame(g.rom_id, name); return; }
     _returnToRecap = month; openGameById(g.rom_id, name, '/romm-sync-playtime');
@@ -113,7 +114,7 @@ function TopGameRow({ g, color, month, first, last, onOpenGame }: { g: any; colo
           {g.new && <span style={{
             fontSize: '10px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase',
             padding: '2px 6px', borderRadius: V2.radiusChip, background: 'rgba(74,222,128,0.16)', color: V2.success,
-          }}>New</span>}
+          }}>{t('recap.new')}</span>}
         </div>
         <div style={{ fontSize: '12px', color: V2.fgMuted, marginTop: '2px' }}>
           {[g.platform, `${g.sessions} ${g.sessions === 1 ? 'session' : 'sessions'}`].filter(Boolean).join(' · ')}
@@ -161,7 +162,7 @@ function Achievements({ r }: { r: any }) {
             <img src={u.badge_url} alt="" style={{ width: '64px', height: '64px', borderRadius: '8px' }}
               onError={(e) => { (e.target as HTMLImageElement).style.visibility = 'hidden'; }} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: '15px', fontWeight: 800 }}>{u.title || 'Achievement'}</div>
+              <div style={{ fontSize: '15px', fontWeight: 800 }}>{u.title || t('recap.achievement')}</div>
               {u.description && <div style={{ fontSize: '12.5px', color: V2.fg2, marginTop: '3px', lineHeight: 1.4 }}>{u.description}</div>}
               <div style={{ fontSize: '12px', color: V2.fgMuted, marginTop: '5px' }}>
                 {[u.game, when(u.at)].filter(Boolean).join(' · ')}
@@ -185,7 +186,7 @@ function Achievements({ r }: { r: any }) {
               }}>
                 <FaTrophy size={11} style={{ color: k.color }} />
                 <span style={{ fontWeight: 800, color: k.color }}>{k.label}</span>
-                <span style={{ color: V2.fg2 }}>{a.game || 'A game'}</span>
+                <span style={{ color: V2.fg2 }}>{a.game || t('recap.aGame')}</span>
               </span>
             );
           })}
@@ -347,7 +348,7 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
       {empty ? (
         <div style={{ ...card, padding: '28px', marginTop: '14px' }}>
           <div style={{ fontSize: '16px', fontWeight: 700 }}>Nothing played in {monthName(shown, false)}</div>
-          <div style={{ fontSize: '13px', color: V2.fgMuted, marginTop: '6px' }}>Play time and achievements from that month show up here.</div>
+          <div style={{ fontSize: '13px', color: V2.fgMuted, marginTop: '6px' }}>{t('recap.empty')}</div>
         </div>
       ) : (
         <>
@@ -368,16 +369,16 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
                     <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>played in {monthName(shown, false)}</div>
                     {top && (
                       <div style={{ fontSize: '13px', marginTop: '12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        <span style={{ color: V2.fgMuted }}>Most played </span>
-                        <span style={{ fontWeight: 700 }}>{top.name || 'Unknown game'}</span>
+                        <span style={{ color: V2.fgMuted }}>{t('recap.mostPlayed')} </span>
+                        <span style={{ fontWeight: 700 }}>{top.name || t('play.unknownGame')}</span>
                       </div>
                     )}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '32px', marginTop: '22px' }}>
-                  <Stat label="Sessions" value={String(r.sessions)} />
-                  <Stat label="Days played" value={`${r.days_played} of ${r.days.length}`} />
-                  <Stat label="Longest session" value={fmtPlayTime(r.longest_ms)} />
+                  <Stat label={t('play.sessionsLabel')} value={String(r.sessions)} />
+                  <Stat label={t('play.daysPlayed')} value={t('play.ofDays', { played: r.days_played, total: r.days.length })} />
+                  <Stat label={t('play.longestSession')} value={fmtPlayTime(r.longest_ms)} />
                 </div>
               </div>
               <div>
@@ -394,7 +395,7 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
 
           {r.top_games.length > 0 && (
             <>
-              <Heading title="Top games" trailing={r.other_games ? `+ ${r.other_games} other ${r.other_games === 1 ? 'game' : 'games'} · ${fmtPlayTime(r.other_ms)}` : undefined} />
+              <Heading title={t('play.topGames')} trailing={r.other_games ? `${t('recap.otherGames', { count: r.other_games })} · ${fmtPlayTime(r.other_ms)}` : undefined} />
               <div style={card}>
                 <div style={{ display: 'flex', height: '10px', borderRadius: '5px', overflow: 'hidden', gap: '2px', margin: '14px 16px 6px' }}>
                   {bandParts.map((p: any) => <div key={p.key} style={{ flex: Math.max(p.share, 0.004), background: p.color }} />)}
@@ -411,7 +412,7 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
 
           {(r.unlocks.length > 0 || r.awards.length > 0) && (
             <>
-              <Heading title="Achievements" trailing={trailing} />
+              <Heading title={t('achievements.title')} trailing={trailing} />
               <Achievements r={r} />
             </>
           )}
@@ -469,11 +470,11 @@ export function RecapModal({ month: first, closeModal }: { month: string; closeM
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div style={{ width: '88px', flexShrink: 0, fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: V2.fgMuted }}>
-              Your month
+              {t('recap.yourMonth')}
             </div>
             <div ref={setSlot} style={{ flex: 1, minWidth: 0, height: '46px', display: 'flex' }} />
             <div style={{ width: '88px', flexShrink: 0, display: 'flex', justifyContent: 'flex-end' }}>
-              <V2Button variant="primary" onClick={close}>Done</V2Button>
+              <V2Button variant="primary" onClick={close}>{t('recap.done')}</V2Button>
             </div>
           </div>
           <MonthlyRecap month={month} onMonth={setMonth} navSlot={slot}

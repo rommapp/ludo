@@ -3,6 +3,7 @@ import { toaster } from "../toast";
 import { V2, DEVICE_COLORS, fmtBytes, fmtPlayTime, fmtReleaseDate, formatEta, formatSpeed } from "../theme";
 import { FaBan, FaWrench, FaChevronDown, FaChevronRight, FaBookmark, FaBoxOpen, FaCheckCircle, FaClock, FaClone, FaCloudUploadAlt, FaCopy, FaDownload, FaFolder, FaLayerGroup, FaPlay, FaPuzzlePiece, FaRedo, FaSync, FaTimes, FaTrash, FaUndo, FaUnlink, FaExclamationTriangle, FaExternalLinkAlt, FaLink, FaMicrochip, FaUsers, FaBook, FaImages, FaSteam, FaCheck, FaEllipsisH} from "react-icons/fa";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { V2Focus, V2_FOCUS_STYLE, v2Page } from "../focus";
 import { peekDetail, storeDetail } from "../detailcache";
 import { deleteGame, downloadGame, getGameDetail, refreshGameMetadata, getLocalDiscs, getRaEarned, getSaveHistory, getSaveScreenshot, restoreSaveVersion, getLocalSiblings, getRegionOrder, getDefaultVersion, setDefaultVersion, getSwitchAddOns, setSwitchAddOnEnabled, setSwitchDlc, setSwitchUpdate, fetchSwitchAddOn, getGamePlayTime } from "../rpc";
@@ -107,12 +108,11 @@ function AgeRatingBadge({ item }: { item: { category: string; rating: string; ic
 // category, size and own hashes. Everything is visible at once — nothing
 // collapses — and the file's path and modified date are deliberately absent,
 // because RomM shows neither.
-const FILE_CATEGORY_LABEL: Record<string, string> = {
-  game: 'Game', dlc: 'DLC', update: 'Update', mod: 'Mod', patch: 'Patch',
-  demo: 'Demo', manual: 'Manual', hack: 'Hack', prototype: 'Prototype',
-  translation: 'Translation', walkthrough: 'Walkthrough', screenshot: 'Screenshot',
-  soundtrack: 'Soundtrack',
-};
+const FILE_CATEGORIES = ['game', 'dlc', 'update', 'mod', 'patch', 'demo', 'manual', 'hack',
+  'prototype', 'translation', 'walkthrough', 'screenshot', 'soundtrack'];
+const FILE_CATEGORY_LABEL: Record<string, string> = new Proxy({}, {
+  get: (_, k) => FILE_CATEGORIES.includes(String(k)) ? t(`fileCategory.${String(k)}`) : undefined,
+});
 
 function HashChipRow({ crc, md5, sha1 }: { crc?: string | null; md5?: string | null; sha1?: string | null }) {
   if (!crc && !md5 && !sha1) return null;
@@ -173,7 +173,7 @@ function ScreenshotThumb({ paths, index, title }: { paths: string[]; index: numb
 // install by construction.
 function switchAddOnWhere(record: any): string {
   return record?.mode === 'extcontent'
-    ? 'In the updates folder' : 'Installed in Eden’s NAND';
+    ? t('addons.inUpdatesFolder') : t('addons.inNand');
 }
 
 // ── Switch updates and DLC ──────────────────────────────────────────────────
@@ -234,7 +234,7 @@ function V2TabNav({ tabs, active, onTab }:
 function PlayerCountBadge({ value }: { value: string }) {
   const nums = (value.match(/\d+/g) || []).map(Number);
   const n = nums.length ? Math.max(...nums) : null;
-  const label = n === 1 ? 'Single player' : (n && n > 1) ? `${value} players` : value;
+  const label = n === 1 ? t('game.singlePlayer') : (n && n > 1) ? t('game.players', { value }) : value;
   return (
     <div style={{
       display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '5px 12px 5px 10px',
@@ -265,10 +265,10 @@ function HLTBStrip({ hltb }: { hltb: any }) {
     return `${Math.round(hours * 2) / 2}h`;
   };
   const candidates: [string, number | undefined, number | undefined][] = [
-    ['Main Story', hltb?.main_story, hltb?.main_story_count],
-    ['Main + Extra', hltb?.main_plus_extra, hltb?.main_plus_extra_count],
-    ['Completionist', hltb?.completionist, hltb?.completionist_count],
-    ['All Styles', hltb?.all_styles, hltb?.all_styles_count],
+    [t('hltb.mainStory'), hltb?.main_story, hltb?.main_story_count],
+    [t('hltb.mainExtra'), hltb?.main_plus_extra, hltb?.main_plus_extra_count],
+    [t('hltb.completionist'), hltb?.completionist, hltb?.completionist_count],
+    [t('hltb.allStyles'), hltb?.all_styles, hltb?.all_styles_count],
   ];
   const entries = candidates
     .map(([label, v, c]) => ({ label, value: fmtHours(v), count: c }))
@@ -381,7 +381,7 @@ function ProviderCard({ p, id }: { p: typeof PROVIDERS[number]; id: any }) {
         {href && <FaExternalLinkAlt size={11} color={V2.fgMuted} />}
       </div>
       <div style={{ fontSize: '11.5px', color: V2.fg2, fontVariantNumeric: 'tabular-nums' }}>
-        {linked ? String(id) : <span style={{ fontStyle: 'italic', color: V2.fgFaint }}>Not linked</span>}
+        {linked ? String(id) : <span style={{ fontStyle: 'italic', color: V2.fgFaint }}>{t('game.notLinked')}</span>}
       </div>
     </Focusable>
   );
@@ -448,7 +448,7 @@ function FileRow({ f }: { f: any }) {
         {/* RomM flags files its scanner can no longer find on disk. */}
         {f?.missing && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: V2.fgMuted }}>
-            <FaExclamationTriangle size={11} />Missing on server
+            <FaExclamationTriangle size={11} />{t('files.missingOnServer')}
           </span>
         )}
       </div>
@@ -483,7 +483,7 @@ function CollapsibleRows({ icon, title, rows }: { icon: any; title: string; rows
   if (!rows.length) return null;
   const header = {
     key: 'header', icon, title,
-    subtitle: open ? 'Hide' : `Show ${rows.length}`,
+    subtitle: open ? t('game.hide') : t('game.showCount', { count: rows.length }),
     onClick: () => setOpen((o) => !o),
     right: <FaChevronDown size={11} style={{ color: V2.fgMuted, transition: 'transform 0.18s ease',
                                              transform: open ? 'rotate(180deg)' : 'none' }} />,
@@ -516,14 +516,14 @@ function SwitchAddOnsSection({ romId }: { romId: number }) {
   // what it belongs to and whether it is live in Eden — listing "its" add-ons
   // would just list itself.
   if (state.kind !== 'base') {
-    const label = state.kind === 'update' ? 'Update' : 'DLC';
+    const label = state.kind === 'update' ? t('addons.update') : t('addons.dlc');
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <SectionHeading icon={<FaPuzzlePiece size={12} />}>Switch add-on</SectionHeading>
+        <SectionHeading icon={<FaPuzzlePiece size={12} />}>{t('addons.switchAddOn')}</SectionHeading>
         <V2SettingsRow icon={<FaPuzzlePiece size={14} />}
-          title={`${label} for ${state.base_id}`}
+          title={t('addons.forBase', { label, base: state.base_id })}
           subtitle={[state.title_id, switchVersionLabel(state.version),
-                     state.installed ? 'Active in Eden' : 'Not active in Eden']
+                     state.installed ? t('addons.activeInEden') : t('addons.notActiveInEden')]
                     .filter(Boolean).join(' · ')}
           right={state.installed
             ? <FaCheckCircle size={12} style={{ color: V2.success }} />
@@ -556,7 +556,7 @@ function SwitchAddOnsSection({ romId }: { romId: number }) {
       // the state to re-read.
       const ok = await downloadOne(a.rom_id, a.name || a.file_name);
       toaster.toast({
-        title: ok ? 'Add-on installed' : 'Add-on download failed',
+        title: ok ? t('addons.installed') : t('addons.downloadFailed'),
         body: a.name || a.file_name,
       });
       await load();
@@ -577,7 +577,7 @@ function SwitchAddOnsSection({ romId }: { romId: number }) {
     try {
       const r = await fetchSwitchAddOn(romId, e.rom_id, e.file_id ?? null, e.file_name);
       if (r?.status !== 'ok') {
-        toaster.toast({ title: 'Could not download the add-on',
+        toaster.toast({ title: t('addons.couldNotDownload'),
                         body: `${addOnLabel(e.file_name)}${r?.message ? ` · ${r.message}` : ''}` });
       }
       return r;
@@ -622,25 +622,25 @@ function SwitchAddOnsSection({ romId }: { romId: number }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-      <SectionHeading icon={<FaPuzzlePiece size={12} />}>Updates &amp; DLC</SectionHeading>
+      <SectionHeading icon={<FaPuzzlePiece size={12} />}>{t('addons.updatesAndDlc')}</SectionHeading>
       <CardGroup rows={[
         ...(updates.length || serverUpdates.length ? [{
-          key: 'update', icon: <FaMicrochip size={14} />, title: 'Update',
+          key: 'update', icon: <FaMicrochip size={14} />, title: t('addons.update'),
           subtitle: fetching && serverUpdates.some((u: any) => u.file_name === fetching)
             ? `${addOnLabel(fetching)} · ${fetchLabel(fetchProgress)}`
             : chosen
-            ? `${addOnLabel(chosen.file_name)} · applied by Eden`
-            : 'Original version · no update applied',
+            ? t('addons.appliedByEden', { name: addOnLabel(chosen.file_name) })
+            : t('addons.originalVersion'),
           onClick: () => { if (toggling === null && fetching === null) pickUpdate(); },
           right: <FaChevronRight size={11} style={{ color: V2.fgMuted }} />,
         }] : []),
         ...(dlc.length || serverDlc.length ? [{
-          key: 'dlc', icon: <FaPuzzlePiece size={14} />, title: 'DLC',
+          key: 'dlc', icon: <FaPuzzlePiece size={14} />, title: t('addons.dlc'),
           subtitle: [
-            !dlc.length ? 'None downloaded'
-              : activeDlc === dlc.length ? `${dlc.length} DLC active in Eden`
-              : `${activeDlc} of ${dlc.length} DLC active in Eden`,
-            serverDlc.length ? `${serverDlc.length} more on RomM` : '',
+            !dlc.length ? t('addons.noneDownloaded')
+              : activeDlc === dlc.length ? t('addons.dlcActive', { count: dlc.length })
+              : t('addons.dlcActiveOf', { active: activeDlc, count: dlc.length }),
+            serverDlc.length ? t('addons.moreOnRomm', { count: serverDlc.length }) : '',
           ].filter(Boolean).join(' · '),
           onClick: () => { if (toggling === null && fetching === null) pickDlc(); },
           right: <FaChevronRight size={11} style={{ color: V2.fgMuted }} />,
@@ -649,15 +649,15 @@ function SwitchAddOnsSection({ romId }: { romId: number }) {
         // turn on and off one at a time in Eden's own config.
         ...mods.map((m: any) => ({
           key: `mod:${m.name}`, icon: <FaWrench size={14} />, title: m.name,
-          subtitle: m.enabled ? 'Mod · active in Eden' : 'Mod · turned off in Eden',
+          subtitle: m.enabled ? t('addons.modActive') : t('addons.modOff'),
           onClick: () => { if (toggling === null) toggleMod(m); },
           right: <V2Switch checked={!!m.enabled} />,
         })),
       ]} />
-      <CollapsibleRows icon={<FaCheckCircle size={14} />} title="Installed" rows={[
+      <CollapsibleRows icon={<FaCheckCircle size={14} />} title={t('addons.installedHeading')} rows={[
         ...(update ? [{
           key: 'update', icon: <FaMicrochip size={14} />,
-          title: `Update ${switchVersionLabel(update.version)}`.trim(),
+          title: `${t('addons.update')} ${switchVersionLabel(update.version)}`.trim(),
           subtitle: [update.file_name, switchAddOnWhere(update)].filter(Boolean).join(' · '),
           focusable: true,
           right: <FaCheckCircle size={12} style={{ color: V2.success }} />,
@@ -665,20 +665,20 @@ function SwitchAddOnsSection({ romId }: { romId: number }) {
         ...dlc.map((d: any) => ({
           key: d.title_id, icon: <FaPuzzlePiece size={14} />, focusable: true,
           title: d.file_name || d.title_id,
-          subtitle: [d.title_id, switchAddOnWhere(d), d.enabled === false ? 'Turned off' : '']
+          subtitle: [d.title_id, switchAddOnWhere(d), d.enabled === false ? t('addons.turnedOff') : '']
             .filter(Boolean).join(' · '),
           right: <FaCheckCircle size={12} style={{ color: V2.success }} />,
         })),
       ]} />
-      <CollapsibleRows icon={<FaDownload size={14} />} title="On the server" rows={available.map((a: any) => ({
+      <CollapsibleRows icon={<FaDownload size={14} />} title={t('addons.onServer')} rows={available.map((a: any) => ({
         key: a.rom_id, icon: <FaPuzzlePiece size={14} />,
         // The filename first, not the name: RomM reports an add-on's name as
         // the base game's, so a list keyed on it is several identical rows.
         // The filename is what carries the title ID and the DLC's label.
         title: a.file_name || a.name,
-        subtitle: busy === a.rom_id ? 'Downloading…'
-          : a.is_downloaded ? 'Downloaded · not active in Eden'
-          : 'On the server',
+        subtitle: busy === a.rom_id ? t('game.downloading')
+          : a.is_downloaded ? t('addons.downloadedNotActive')
+          : t('addons.onServer'),
         onClick: () => { if (busy === null) fetchAddOn(a); },
         right: <FaDownload size={12} style={{ color: V2.fgMuted }} />,
       }))} />
@@ -694,9 +694,12 @@ function walkthroughsOf(detail: any): any[] {
     String(f?.category || '').toLowerCase() === 'walkthrough' && !f.missing);
 }
 
-const DOC_KIND: Record<string, string> = {
-  txt: 'Text', md: 'Markdown', markdown: 'Markdown', html: 'Web page', htm: 'Web page', pdf: 'PDF',
+const DOC_KIND_KEY: Record<string, string> = {
+  txt: 'text', md: 'markdown', markdown: 'markdown', html: 'webPage', htm: 'webPage', pdf: 'pdf',
 };
+const DOC_KIND: Record<string, string> = new Proxy({}, {
+  get: (_, k) => DOC_KIND_KEY[String(k)] ? t(`docKind.${DOC_KIND_KEY[String(k)]}`) : undefined,
+});
 
 // One walkthrough, as a row in the Media tab — opens the reader on activate.
 function WalkthroughRow({ romId, file }: { romId: number; file: any }) {
@@ -739,7 +742,7 @@ function MediaTab({ romId, detail }: { romId: number; detail: any }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       {guides.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '6px 6px 0' }}>
-          <SectionHeading icon={<FaBook size={12} />}>Walkthroughs</SectionHeading>
+          <SectionHeading icon={<FaBook size={12} />}>{t('media.walkthroughs')}</SectionHeading>
           <Focusable noFocusRing style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {guides.map((f) => <WalkthroughRow key={f.id} romId={romId} file={f} />)}
           </Focusable>
@@ -747,7 +750,7 @@ function MediaTab({ romId, detail }: { romId: number; detail: any }) {
       )}
       {shots.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          {guides.length > 0 && <div style={{ padding: '0 6px' }}><SectionHeading icon={<FaImages size={12} />}>Screenshots</SectionHeading></div>}
+          {guides.length > 0 && <div style={{ padding: '0 6px' }}><SectionHeading icon={<FaImages size={12} />}>{t('media.screenshots')}</SectionHeading></div>}
           <ScreenshotGrid paths={shots} title={detail?.name} />
         </div>
       )}
@@ -787,7 +790,7 @@ function RelatedSection({ icon, title, items }: { icon: any; title: string; item
 }
 
 function fmtHistTs(iso: string | null): string {
-  if (!iso) return "Unknown time";
+  if (!iso) return t('saves.unknownTime');
   try {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return iso;
@@ -797,12 +800,12 @@ function fmtHistTs(iso: string | null): string {
 
 function slotLabel(e: HistoryEntry): string {
   const fn = (e.file_name || '').toLowerCase();
-  if (fn.endsWith('.state.auto')) return 'Auto';
+  if (fn.endsWith('.state.auto')) return t('saves.auto');
   const m = fn.match(/\.state(\d+)$/);
-  if (m) return `Slot ${m[1]}`;
-  if (fn.endsWith('.state')) return 'Quicksave';
+  if (m) return t('saves.slot', { n: m[1] });
+  if (fn.endsWith('.state')) return t('saves.quicksave');
   if (e.slot != null && e.slot !== '') return String(e.slot);
-  return e.save_type === 'states' ? 'State' : 'Save';
+  return e.save_type === 'states' ? t('saves.state') : t('saves.save');
 }
 
 // A percentage padded to three cells with U+2007 FIGURE SPACE, which in any
@@ -878,7 +881,7 @@ export function MetadataTab({ detail, onRefresh }: { detail: any; onRefresh?: ()
   const hashRows: [string, string | null][] = [
     ['CRC', hashes.crc], ['MD5', hashes.md5], ['SHA1', hashes.sha1], ['RA', hashes.ra],
   ];
-  const copy = (v: string) => { try { navigator.clipboard?.writeText(v); toaster.toast({ title: 'Copied', body: v }); } catch { /* ignore */ } };
+  const copy = (v: string) => { try { navigator.clipboard?.writeText(v); toaster.toast({ title: t('files.copied'), body: v }); } catch { /* ignore */ } };
   const [hashFocus, setHashFocus] = useState<string | null>(null);
   const heading = (txt: string) => (
     <div style={{ fontSize: '13px', fontWeight: 600, color: V2.fg }}>{txt}</div>
@@ -887,9 +890,9 @@ export function MetadataTab({ detail, onRefresh }: { detail: any; onRefresh?: ()
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
       {/* File info */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {heading('File info')}
+        {heading(t('files.fileInfo'))}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px 24px' }}>
-          {[['Filename', detail?.fs_name || '—'], ['Size', detail?.fs_size_bytes ? fmtBytes(detail.fs_size_bytes) : '—']].map(([l, v]) => (
+          {[[t('files.filename'), detail?.fs_name || '—'], [t('files.size'), detail?.fs_size_bytes ? fmtBytes(detail.fs_size_bytes) : '—']].map(([l, v]) => (
             <div key={l as string} style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
               <div style={{ fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: V2.fgFaint }}>{l}</div>
               <div style={{ fontSize: '13px', color: V2.fg2, wordBreak: 'break-all' }}>{v}</div>
@@ -899,7 +902,7 @@ export function MetadataTab({ detail, onRefresh }: { detail: any; onRefresh?: ()
       </div>
       {/* Hashes */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {heading('Hashes')}
+        {heading(t('files.hashes'))}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
           {hashRows.map(([label, val]) => (
             <Focusable key={label} noFocusRing
@@ -922,7 +925,7 @@ export function MetadataTab({ detail, onRefresh }: { detail: any; onRefresh?: ()
       </div>
       {/* Verification */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {heading('Verification')}
+        {heading(t('files.verification'))}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
           {(detail?.verifications || []).map((v: any) => (
             <span key={v.label} style={{
@@ -938,11 +941,11 @@ export function MetadataTab({ detail, onRefresh }: { detail: any; onRefresh?: ()
       {/* Provider links */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-          {heading('Metadata sources')}
+          {heading(t('files.metadataSources'))}
           {onRefresh && (
             <V2Button onClick={refresh} disabled={refreshing}>
               <FaSync size={11} />
-              {refreshing ? 'Refreshing…' : 'Refresh metadata'}
+              {refreshing ? t('files.refreshing') : t('files.refreshMetadata')}
             </V2Button>
           )}
         </div>
@@ -996,10 +999,10 @@ export function FilesTab({ detail }: { detail: any }) {
       {/* Per-file list, under the same "N files" label RomM puts above it. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         <div style={{ fontSize: '11.5px', color: V2.fgMuted, padding: '0 2px' }}>
-          {count} file{count === 1 ? '' : 's'}
+          {t('files.count', { count })}
         </div>
         {count === 0 ? (
-          <div style={{ color: V2.fgMuted, fontSize: '12px' }}>No file information.</div>
+          <div style={{ color: V2.fgMuted, fontSize: '12px' }}>{t('files.noInfo')}</div>
         ) : ordered.map((f: any, i: number) => <FileRow key={f?.id ?? i} f={f} />)}
       </div>
     </div>
@@ -1019,7 +1022,7 @@ export function AchievementsTab({ achievements }: { achievements: Achievement[] 
   if (!achievements.length) {
     return (
       <div style={{ padding: '30px 0', color: V2.fgMuted, fontSize: '13px', fontStyle: 'italic', textAlign: 'center' }}>
-        No achievement data for this game.
+        {t('achievements.noData')}
       </div>
     );
   }
@@ -1036,7 +1039,7 @@ export function AchievementsTab({ achievements }: { achievements: Achievement[] 
     return true;
   };
 
-  const typeLabel = (t: string) => t === 'win_condition' ? 'Win Condition' : t.charAt(0).toUpperCase() + t.slice(1);
+  const typeLabel = (kind: string) => kind === 'win_condition' ? t('achievements.winCondition') : kind.charAt(0).toUpperCase() + kind.slice(1);
   const toggleStatus = (s: StatusFilter) => setStatusFilter((cur) => cur === s ? 'all' : s);
 
   const stat = (val: any, lbl: string, missable = false) => (
@@ -1100,11 +1103,11 @@ export function AchievementsTab({ achievements }: { achievements: Achievement[] 
               {earnedCount} / {achievements.length}
               <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: V2.fgMuted }} />
               {pct}%
-            </span>, 'Achievements')}
+            </span>, t('achievements.title'))}
           <div style={{ width: '1px', background: V2.border }} />
-          {stat(totalPoints, 'Total Points')}
-          {progressionCount > 0 && <><div style={{ width: '1px', background: V2.border }} />{stat(progressionCount, 'Progression')}</>}
-          {missableCount > 0 && <><div style={{ width: '1px', background: V2.border }} />{stat(missableCount, 'Missable', true)}</>}
+          {stat(totalPoints, t('achievements.totalPoints'))}
+          {progressionCount > 0 && <><div style={{ width: '1px', background: V2.border }} />{stat(progressionCount, t('achievements.progression'))}</>}
+          {missableCount > 0 && <><div style={{ width: '1px', background: V2.border }} />{stat(missableCount, t('achievements.missable'), true)}</>}
         </div>
         <div style={{ height: '4px', background: 'rgba(255,255,255,0.06)' }}>
           <div style={{
@@ -1195,15 +1198,15 @@ export function RestoreModal({ romId, entry, shotUri, onDone, closeModal }: {
     try {
       const res = await restoreSaveVersion(romId, entry.id, entry.save_type, asCopy);
       if (res?.success) {
-        toaster.toast({ title: 'Restored', body: res.tgt_name ? `→ ${res.tgt_name}` : 'Version restored' });
+        toaster.toast({ title: t('restore.restored'), body: res.tgt_name ? `→ ${res.tgt_name}` : t('restore.versionRestored') });
         onDone();
         closeModal?.();
       } else {
-        toaster.toast({ title: 'Restore failed', body: res?.message || 'Unknown error' });
+        toaster.toast({ title: t('restore.failed'), body: res?.message || t('common.unknownError') });
         setBusy(null);
       }
     } catch (e) {
-      toaster.toast({ title: 'Restore failed', body: String(e) });
+      toaster.toast({ title: t('restore.failed'), body: String(e) });
       setBusy(null);
     }
   };
@@ -1260,31 +1263,31 @@ export function RestoreModal({ romId, entry, shotUri, onDone, closeModal }: {
             {loadingShot ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', color: V2.fgMuted }}>
                 <FaSync size={16} style={{ animation: 'spin 1s linear infinite' }} />
-                <span style={{ fontSize: '12px' }}>Loading preview…</span>
+                <span style={{ fontSize: '12px' }}>{t('restore.loadingPreview')}</span>
               </div>
             ) : shot ? (
               <img src={shot} style={{ maxWidth: '100%', maxHeight: '210px', width: 'auto', display: 'block', borderRadius: V2.radiusLg }} />
             ) : (
-              <span style={{ fontSize: '12px', color: V2.fgMuted }}>No preview available</span>
+              <span style={{ fontSize: '12px', color: V2.fgMuted }}>{t('restore.noPreview')}</span>
             )}
           </div>
 
           <div style={{ fontSize: '12.5px', color: V2.fg2, lineHeight: 1.55, background: V2.surface, border: `1px solid ${V2.border}`, borderRadius: V2.radiusMd, padding: '10px 12px' }}>
-            <span style={{ color: V2.fg, fontWeight: 600 }}>Restore (overwrite)</span> replaces the current file with this version. The current file is backed up first.
-            {isState && <><br /><span style={{ color: V2.fg, fontWeight: 600 }}>Restore as copy</span> writes this version into a new free slot, leaving your current slots untouched.</>}
+            <span style={{ color: V2.fg, fontWeight: 600 }}>{t('restore.overwrite')}</span> {t('restore.overwriteExplains')}
+            {isState && <><br /><span style={{ color: V2.fg, fontWeight: 600 }}>{t('restore.asCopy')}</span> {t('restore.asCopyExplains')}</>}
           </div>
 
           <Focusable noFocusRing flow-children="horizontal" style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap', justifyContent: 'flex-end', alignItems: 'center' }}>
-            <V2Button variant="text" disabled={!!busy} onClick={() => closeModal?.()}>Cancel</V2Button>
+            <V2Button variant="text" disabled={!!busy} onClick={() => closeModal?.()}>{t('common.cancel')}</V2Button>
             {isState && (
               <V2Button variant="tonal" disabled={!!busy} onClick={() => run(true)}>
                 {busy === 'copy' ? <FaSync size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <FaCopy size={12} />}
-                <span>Restore as copy</span>
+                <span>{t('restore.asCopy')}</span>
               </V2Button>
             )}
             <V2Button variant="danger" disabled={!!busy} onClick={() => run(false)}>
               {busy === 'restore' ? <FaSync size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <FaUndo size={12} />}
-              <span>Restore (overwrite)</span>
+              <span>{t('restore.overwrite')}</span>
             </V2Button>
           </Focusable>
         </Focusable>
@@ -1457,17 +1460,17 @@ export function SaveDataTab({ romId }: { romId: number }) {
   );
 
   const currentChip = (
-    <span style={{ fontSize: '9.5px', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', padding: '1px 7px', borderRadius: V2.radiusPill, background: 'rgba(74,222,128,0.18)', color: V2.success }}>Current</span>
+    <span style={{ fontSize: '9.5px', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', padding: '1px 7px', borderRadius: V2.radiusPill, background: 'rgba(74,222,128,0.18)', color: V2.success }}>{t('saves.current')}</span>
   );
 
   if (loading) {
-    return <div data-tab-loading style={{ color: V2.fgMuted, fontSize: '12px', padding: '12px 0' }}>Loading save data…</div>;
+    return <div data-tab-loading style={{ color: V2.fgMuted, fontSize: '12px', padding: '12px 0' }}>{t('saves.loading')}</div>;
   }
 
   const total = saves.length + states.length;
   if (total === 0) {
     return <div style={{ color: V2.fgMuted, fontSize: '13px', padding: '24px 0', textAlign: 'center', fontStyle: 'italic' }}>
-      No server saves or states for this game yet.
+      {t('saves.noneOnServer')}
     </div>;
   }
 
@@ -1482,13 +1485,13 @@ export function SaveDataTab({ romId }: { romId: number }) {
       `}</style>
 
       <Focusable noFocusRing flow-children="horizontal" style={{ display: 'flex', gap: '8px' }}>
-        {pill('saves', 'Saves', saves.length)}
-        {pill('states', 'States', states.length)}
+        {pill('saves', t('saves.saves'), saves.length)}
+        {pill('states', t('saves.states'), states.length)}
       </Focusable>
 
       {sub === 'saves' ? (
         saves.length === 0 ? (
-          <div style={{ color: V2.fgMuted, fontSize: '12px', padding: '12px 0' }}>No saves for this game.</div>
+          <div style={{ color: V2.fgMuted, fontSize: '12px', padding: '12px 0' }}>{t('saves.noSaves')}</div>
         ) : (
           <Focusable noFocusRing style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {groupBySlot(saves).map((g) => (
@@ -1529,7 +1532,7 @@ export function SaveDataTab({ romId }: { romId: number }) {
         )
       ) : (
         states.length === 0 ? (
-          <div style={{ color: V2.fgMuted, fontSize: '12px', padding: '12px 0' }}>No states for this game.</div>
+          <div style={{ color: V2.fgMuted, fontSize: '12px', padding: '12px 0' }}>{t('saves.noStates')}</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {(() => {
@@ -1570,12 +1573,12 @@ export function SaveDataTab({ romId }: { romId: number }) {
                           {loadingShot ? (
                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', color: V2.fgMuted }}>
                               <FaSync size={14} style={{ animation: 'spin 1s linear infinite' }} />
-                              <span style={{ fontSize: '10px' }}>Downloading…</span>
+                              <span style={{ fontSize: '10px' }}>{t('game.downloading')}</span>
                             </div>
                           ) : shot ? (
                             <img src={shot} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                           ) : (
-                            <span style={{ fontSize: '10px', color: V2.fgMuted }}>No screenshot</span>
+                            <span style={{ fontSize: '10px', color: V2.fgMuted }}>{t('saves.noScreenshot')}</span>
                           )}
                           {isCur && <div style={{ position: 'absolute', top: '6px', left: '6px' }}>{currentChip}</div>}
                         </div>
@@ -1670,7 +1673,7 @@ export function GameDetailPage() {
     const rid = game.rom_id;
     const res = await refreshGameMetadata(rid);
     if (!res?.success) {
-      toaster.toast({ title: 'Refresh failed', body: res?.message || 'Could not reach RomM' });
+      toaster.toast({ title: t('game.refreshFailed'), body: res?.message || t('game.couldNotReachRomm') });
       return;
     }
     for (const lg of [false, true]) {
@@ -1680,7 +1683,7 @@ export function GameDetailPage() {
     if (res.has_cover) game.has_cover = true;
     await load(true);
     setCoverGen((n) => n + 1);
-    toaster.toast({ title: 'Metadata refreshed', body: game.name || '' });
+    toaster.toast({ title: t('game.metadataRefreshed'), body: game.name || '' });
   };
 
   // quiet: refetch in place. Showing the loader unmounts the tab body, which
@@ -1782,14 +1785,14 @@ export function GameDetailPage() {
     try {
       const start = await downloadGame(target);
       if (!start?.success) {
-        toaster.toast({ title: 'Download failed', body: start?.message || 'Unknown error' });
+        toaster.toast({ title: t('tile.downloadFailed'), body: start?.message || t('common.unknownError') });
         return false;
       }
       const res = await awaitDownload(target);
       if (res.ok) {
         ok = true;
         if (!res.warning) toaster.toast({
-          title: 'Downloaded', body: detail?.name || game.name,
+          title: t('tile.downloaded'), body: detail?.name || game.name,
           logo: <ToastCover romId={game.rom_id} hasCover={game.has_cover} />,
           // Started from this page, but the toast outlives it — a click has to
           // bring the user back rather than do nothing.
@@ -1804,10 +1807,10 @@ export function GameDetailPage() {
         _dlSucceeded.add(game.rom_id);
         libCacheSetDownloaded(game.rom_id, true);
       } else if (!res.cancelled) {
-        toaster.toast({ title: 'Download failed', body: res.message || 'Unknown error' });
+        toaster.toast({ title: t('tile.downloadFailed'), body: res.message || t('common.unknownError') });
       }
     } catch (e) {
-      toaster.toast({ title: 'Download failed', body: String(e) });
+      toaster.toast({ title: t('tile.downloadFailed'), body: String(e) });
     } finally {
       _setDlActive(target, false);
       setDlRomId(null);
@@ -1897,12 +1900,12 @@ export function GameDetailPage() {
     const id = selVersion, on = !isDefault;
     const r = await setDefaultVersion(id, on).catch((e: any) => ({ success: false, message: String(e) }));
     if (!r?.success) {
-      toaster.toast({ title: 'Could not change the default version', body: r?.message || 'RomM did not answer' });
+      toaster.toast({ title: t('game.defaultNotChanged'), body: r?.message || t('game.rommNoAnswer') });
       return;
     }
     setDefaultVersionId(on ? id : 0);
     const v = versions.find((x) => x.rom_id === id);
-    toaster.toast({ title: on ? 'Default version set' : 'Default version removed', body: v?.name || '' });
+    toaster.toast({ title: on ? t('game.defaultSet') : t('game.defaultRemoved'), body: v?.name || '' });
   };
   const versionControls = isMultiRegion && versions.length > 1 ? (
     <>
@@ -1911,7 +1914,7 @@ export function GameDetailPage() {
       {/* Acts on the version shown, so it steps aside while the list is open. */}
       <span style={{ display: 'inline-flex', opacity: versionsOpen ? 0 : 1, pointerEvents: versionsOpen ? 'none' : undefined, transition: 'opacity 0.15s' }}>
         <GameActionButton variant="surface" onClick={() => { void toggleDefault(); }}
-          okHint={isDefault ? 'Unset default version' : 'Set as default version'}
+          okHint={isDefault ? t('game.unsetDefault') : t('game.setDefault')}
           icon={<span key={String(isDefault)} style={{ display: 'inline-flex', animation: defaultSwapped.current ? 'ctaSwap 0.28s ease-out' : undefined }}>
             <Mdi d={isDefault ? MDI.bookmark : MDI.bookmarkOutline} size={18} color={isDefault ? V2.brandHover : undefined} /></span>} />
       </span>
@@ -1960,12 +1963,12 @@ export function GameDetailPage() {
       romId: game.rom_id, name: detail?.name || game.name, platform: game.platform,
       hasCover: game.has_cover || !!detail?.has_cover, downloaded: isDownloaded,
       primary: isDownloaded
-        ? { label: resumable ? 'Resume' : 'Play', disabled: noEmulator, run: () => doLaunch() }
-        : { label: detail?.no_server_file ? 'No file' : 'Download', disabled: !!detail?.no_server_file || downloading, run: () => { void doDownload(); } },
+        ? { label: resumable ? t('tile.resume') : t('tile.play'), disabled: noEmulator, run: () => doLaunch() }
+        : { label: detail?.no_server_file ? t('tile.noFile') : t('tile.download'), disabled: !!detail?.no_server_file || downloading, run: () => { void doDownload(); } },
       onRegions: isMultiRegion ? () => { void openRegions(); } : undefined,
       onDiscs: isMultiDisc && !noEmulator ? openDiscMenu : undefined,
       onDelete: () => { void doDelete(); },
-      deleteLabel: orphan ? 'Delete for good' : undefined,
+      deleteLabel: orphan ? t('game.deleteForGood') : undefined,
     });
   };
 
@@ -1978,10 +1981,10 @@ export function GameDetailPage() {
         setIsDownloaded(false);
         libCacheSetDownloaded(game.rom_id, false);
       } else {
-        toaster.toast({ title: 'Delete failed', body: res?.message || 'Unknown error' });
+        toaster.toast({ title: t('tile.deleteFailed'), body: res?.message || t('common.unknownError') });
       }
     } catch (e) {
-      toaster.toast({ title: 'Delete failed', body: String(e) });
+      toaster.toast({ title: t('tile.deleteFailed'), body: String(e) });
     } finally {
       setBusy(null);
       setConfirmDelete(false);
@@ -1989,7 +1992,7 @@ export function GameDetailPage() {
   };
 
   if (!game) {
-    return v2Page(<div style={{ padding: '16px', color: V2.fgMuted }}>No game selected.</div>);
+    return v2Page(<div style={{ padding: '16px', color: V2.fgMuted }}>{t('game.noneSelected')}</div>);
   }
 
   const name = detail?.name || game.name;
@@ -2011,18 +2014,18 @@ export function GameDetailPage() {
 
   // Overview "InfoGrid" sections — icon + label + chip items (RomM InfoGrid).
   const infoGrid: { label: string; items: string[]; icon?: any }[] = [];
-  if (detail?.genres?.length) infoGrid.push({ label: 'Genres', items: detail.genres });
+  if (detail?.genres?.length) infoGrid.push({ label: t('game.genres'), items: detail.genres });
   // RomM 5.3.0 tells publisher and developer apart; before it, and for a
   // library not yet rescanned, only the combined list is filled. Show whichever
   // the server can answer rather than two empty rows next to a populated one.
   if (detail?.publishers?.length || detail?.developers?.length) {
-    if (detail?.developers?.length) infoGrid.push({ label: 'Developers', items: detail.developers });
-    if (detail?.publishers?.length) infoGrid.push({ label: 'Publishers', items: detail.publishers });
+    if (detail?.developers?.length) infoGrid.push({ label: t('game.developers'), items: detail.developers });
+    if (detail?.publishers?.length) infoGrid.push({ label: t('game.publishers'), items: detail.publishers });
   } else if (detail?.companies?.length) {
-    infoGrid.push({ label: 'Companies', items: detail.companies });
+    infoGrid.push({ label: t('game.companies'), items: detail.companies });
   }
-  if (detail?.franchises?.length) infoGrid.push({ label: 'Franchises', items: detail.franchises });
-  if (detail?.collections?.length) infoGrid.push({ label: 'Collections', items: detail.collections });
+  if (detail?.franchises?.length) infoGrid.push({ label: t('game.franchises'), items: detail.franchises });
+  if (detail?.collections?.length) infoGrid.push({ label: t('home.collections'), items: detail.collections });
 
   const related = detail?.related || {};
   const hasRelated = ['expansions', 'dlcs', 'remakes', 'remasters']
@@ -2031,12 +2034,12 @@ export function GameDetailPage() {
   const userCollections: string[] = detail?.user_collections || [];
 
   // Tab strip — Files only when the server reported files (RomM hides empty tabs).
-  const tabList: { id: string; label: string }[] = [{ id: 'overview', label: 'Overview' }];
-  if (detail?.files?.length) tabList.push({ id: 'files', label: 'Files' });
-  if (detail?.screenshots?.length || walkthroughsOf(detail).length) tabList.push({ id: 'media', label: 'Media' });
-  tabList.push({ id: 'save-data', label: 'Save Data' });
-  if (detail?.achievements?.length) tabList.push({ id: 'achievements', label: 'Achievements' });
-  tabList.push({ id: 'metadata', label: 'Metadata' });
+  const tabList: { id: string; label: string }[] = [{ id: 'overview', label: t('tabs.overview') }];
+  if (detail?.files?.length) tabList.push({ id: 'files', label: t('tabs.files') });
+  if (detail?.screenshots?.length || walkthroughsOf(detail).length) tabList.push({ id: 'media', label: t('tabs.media') });
+  tabList.push({ id: 'save-data', label: t('tabs.saveData') });
+  if (detail?.achievements?.length) tabList.push({ id: 'achievements', label: t('achievements.title') });
+  tabList.push({ id: 'metadata', label: t('tabs.metadata') });
 
   // L1 / R1 page through the detail tabs (RomM pages detail tabs with bumpers).
   // After a switch, land gamepad focus on the new tab's FIRST interactive
@@ -2150,7 +2153,7 @@ export function GameDetailPage() {
 
   return v2Page(
     <Focusable noFocusRing onButtonDown={onButtonDown} onCancelButton={onBack}
-      onOptionsButton={openMenu} onOptionsActionDescription="Options" style={{ padding: '20px 16px' }}>
+      onOptionsButton={openMenu} onOptionsActionDescription={t('tile.options')} style={{ padding: '20px 16px' }}>
       <Focusable noFocusRing flow-children="horizontal" style={{ display: 'flex', gap: '22px', alignItems: 'flex-start' }}>
         {/* Cover */}
         <div style={{ flex: '0 0 220px', maxWidth: '220px' }}>
@@ -2229,8 +2232,7 @@ export function GameDetailPage() {
               color: V2.warning, fontSize: '12px', lineHeight: 1.4, maxWidth: '560px',
             }}>
               <FaUnlink size={12} style={{ marginTop: '2px', flexShrink: 0 }} />
-              <span>This game was removed from RomM. Your downloaded copy still plays, but
-                it can't be downloaded again — keep a backup if you want to be sure of it.</span>
+              <span>{t('game.orphanExplains')}</span>
             </div>
           )}
 
@@ -2242,7 +2244,7 @@ export function GameDetailPage() {
           <Focusable noFocusRing flow-children="horizontal" {...NAV_ENTER_FIRST} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
             <MorphSlot mode={ctaDownload ? (metaDetail?.no_server_file ? 'nofile' : 'download') : confirmDelete ? 'delete' : 'play'}>
             {ctaDownload && metaDetail?.no_server_file ? (
-              <GameActionButton variant="emphasized" focusRef={ctaRef} disabled label="No file" icon={<FaBan size={15} />}
+              <GameActionButton variant="emphasized" focusRef={ctaRef} disabled label={t('tile.noFile')} icon={<FaBan size={15} />}
                 onClick={() => {}} />
             ) : ctaDownload ? (
               <GameActionButton variant="emphasized" focusRef={ctaRef} disabled={!!busy || downloading}
@@ -2250,21 +2252,21 @@ export function GameDetailPage() {
                   const target = isMultiRegion && selVersion !== game.rom_id ? selVersion : undefined;
                   void doDownload(target).then((ok) => { if (ok && isMultiRegion) void loadVersions(false); });
                 }}
-                okHint={downloading ? undefined : 'Download'}
+                okHint={downloading ? undefined : t('tile.download')}
                 progress={downloading ? (dlProg?.exact ?? dlPct ?? 0) : undefined}
                 label={downloading
-                  ? (extracting ? `${dlProg?.message || 'Extracting…'}${dlPct != null ? ` ${padPct(dlPct)}%` : ''}`
-                     : `${dlProg?.message || 'Downloading…'}${dlPct != null ? ` ${padPct(smoothPct)}%` : ''}`)
-                  : 'Download'}
+                  ? (extracting ? `${dlProg?.message || t('game.extracting')}${dlPct != null ? ` ${padPct(dlPct)}%` : ''}`
+                     : `${dlProg?.message || t('game.downloading')}${dlPct != null ? ` ${padPct(smoothPct)}%` : ''}`)
+                  : t('tile.download')}
                 icon={downloading
                   ? <FaSync size={15} style={{ animation: 'spin 1s linear infinite' }} />
                   : <FaDownload size={15} />} />
             ) : !confirmDelete ? (
                 <GameActionButton variant="emphasized" focusRef={ctaRef} disabled={!!busy || noEmulator}
                   onClick={() => doLaunch()}
-                  okHint={noEmulator ? undefined : resumable ? 'Resume' : 'Play'}
+                  okHint={noEmulator ? undefined : resumable ? t('tile.resume') : t('tile.play')}
                   onFocused={() => setCtaFocused(true)} onBlurred={() => setCtaFocused(false)}
-                  label={busy === 'launch' ? 'Launching…' : resumable ? 'Resume' : 'Play'}
+                  label={busy === 'launch' ? t('game.launching') : resumable ? t('tile.resume') : t('tile.play')}
                   icon={busy === 'launch'
                     ? <FaSync size={15} style={{ animation: 'spin 1s linear infinite' }} />
                     : <FaPlay size={14} style={{ marginLeft: '2px' }} />} />
@@ -2275,7 +2277,7 @@ export function GameDetailPage() {
               <GameActionButton accent={cancelArm.armed ? undefined : 'danger'}
                 variant={cancelArm.armed ? 'danger' : 'surface'}
                 onClick={cancelArm.press} onBlurred={cancelArm.disarm}
-                okHint={cancelArm.armed ? 'Confirm cancel' : 'Cancel download'}
+                okHint={cancelArm.armed ? t('game.confirmCancel') : t('game.cancelDownload')}
                 icon={<FaTimes size={14} />} />
             )}
             {/* One place for both Play and Download, so switching version
@@ -2286,8 +2288,8 @@ export function GameDetailPage() {
                 {noEmulator && ctaFocused && (
                   <span style={{ fontSize: '12px', color: V2.warning, maxWidth: '260px', lineHeight: 1.35 }}>
                     {gameStandalone
-                      ? `${gameStandalone.name} is not installed — ${game?.platform || 'this platform'} needs it to play.`
-                      : 'No emulator installed — install RetroArch from Home to play.'}
+                      ? t('game.standaloneMissing', { emulator: gameStandalone.name, platform: game?.platform || t('tile.thisPlatform') })
+                      : t('game.noEmulatorInstalled')}
                   </span>
                 )}
                 {/* Icon only until hovered or focused, then labelled: "Add to
@@ -2296,10 +2298,10 @@ export function GameDetailPage() {
                   <GameActionButton variant="surface" disabled={steamShortcut.busy}
                     collapse expand={steamShortcut.busy}
                     onClick={steamShortcut.toggle}
-                    okHint={steamShortcut.installed ? 'Remove from Steam' : 'Add to Steam'}
+                    okHint={steamShortcut.installed ? t('menu.removeFromSteam') : t('menu.addToSteam')}
                     label={steamShortcut.busy
-                      ? (steamShortcut.installed ? 'Removing…' : 'Adding…')
-                      : steamShortcut.installed ? 'In Steam' : 'Add to Steam'}
+                      ? (steamShortcut.installed ? t('game.removing') : t('game.adding'))
+                      : steamShortcut.installed ? t('game.inSteam') : t('menu.addToSteam')}
                     icon={steamShortcut.busy
                       ? <FaSync size={15} style={{ animation: 'spin 1s linear infinite' }} />
                       : <span style={{ position: 'relative', display: 'inline-flex', marginRight: steamShortcut.installed ? '3px' : 0 }}>
@@ -2313,9 +2315,9 @@ export function GameDetailPage() {
                           )}
                         </span>} />
                 )}
-                <GameActionButton variant="surface" accent="danger" onClick={() => setConfirmDelete(true)} okHint="Delete"
+                <GameActionButton variant="surface" accent="danger" onClick={() => setConfirmDelete(true)} okHint={t('menu.delete')}
                   focusRef={deleteRef} icon={<FaTrash size={15} />} />
-                <GameActionButton variant="surface" onClick={openMenu} okHint="Options"
+                <GameActionButton variant="surface" onClick={openMenu} okHint={t('tile.options')}
                   icon={<FaEllipsisH size={15} />} />
                 {/* Sits beside Play rather than replacing it: a save going up
                     doesn't stop you launching again, and swapping the CTA out
@@ -2326,25 +2328,25 @@ export function GameDetailPage() {
                     fontSize: '12px', fontWeight: 600, color: V2.fgMuted,
                   }}>
                     <FaCloudUploadAlt size={13} style={{ color: V2.brandHover }} />
-                    Uploading save…
+                    {t('game.uploadingSave')}
                   </span>
                 )}
               </span>
             ) : (
               <>
-                <GameActionButton variant="danger" disabled={!!busy} onClick={doDelete} okHint="Confirm delete"
-                  label={busy === 'delete' ? 'Deleting…' : orphan ? 'Delete for good' : 'Confirm delete'}
+                <GameActionButton variant="danger" disabled={!!busy} onClick={doDelete} okHint={t('menu.confirmDelete')}
+                  label={busy === 'delete' ? t('tile.deleting') : orphan ? t('game.deleteForGood') : t('menu.confirmDelete')}
                   icon={busy === 'delete'
                     ? <FaSync size={15} style={{ animation: 'spin 1s linear infinite' }} />
                     : <FaTrash size={15} />} />
-                <GameActionButton variant="surface" onClick={cancelDelete} okHint="Cancel"
+                <GameActionButton variant="surface" onClick={cancelDelete} okHint={t('common.cancel')}
                   icon={<FaTimes size={16} />} />
                 {/* Deleting a normal game is undoable — it is still on RomM. For
                     an orphan this local copy is the last one, so the confirm
                     step has to say that rather than reading as routine. */}
                 {orphan && (
                   <span style={{ fontSize: '12px', color: V2.warning, maxWidth: '260px', lineHeight: 1.35 }}>
-                    This game is no longer on RomM — deleting it here cannot be undone.
+                    {t('game.orphanDeleteWarning')}
                   </span>
                 )}
               </>
@@ -2375,7 +2377,7 @@ export function GameDetailPage() {
           </div>
           <div ref={tabContentRef} tabIndex={-1} data-focus-hold style={{ paddingTop: '14px', outline: 'none' }}>
             {loading ? (
-              <div data-tab-loading style={{ color: V2.fgMuted, fontSize: '12px' }}>Loading details…</div>
+              <div data-tab-loading style={{ color: V2.fgMuted, fontSize: '12px' }}>{t('game.loadingDetails')}</div>
             ) : tab === 'overview' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '30px' }}>
                 {/* 1. Summary */}
@@ -2389,12 +2391,12 @@ export function GameDetailPage() {
                   const lp = detail?.last_played ? new Date(detail.last_played) : null;
                   const lpStr = lp && !isNaN(lp.getTime()) ? lp.toLocaleString() : null;
                   const rows: { label: string; field: any }[] = [];
-                  if (lpStr) rows.push({ label: 'Last played', field: <span style={{ fontSize: '13px', color: V2.fg2 }}>{lpStr}</span> });
+                  if (lpStr) rows.push({ label: t('tile.lastPlayed'), field: <span style={{ fontSize: '13px', color: V2.fg2 }}>{lpStr}</span> });
                   // Play time across every device (engine play_sessions). The
                   // device split only appears once a second device has played.
                   if (playTime?.played) {
                     rows.push({
-                      label: 'Time played',
+                      label: t('game.timePlayed'),
                       field: (
                         <>
                           <span style={{ fontSize: '15px', fontWeight: 700, color: V2.fg }}>{fmtPlayTime(playTime.total_ms)}</span>
@@ -2420,7 +2422,7 @@ export function GameDetailPage() {
                         share: rest.reduce((a: number, d: any) => a + d.share, 0),
                       });
                       rows.push({
-                        label: 'On devices',
+                        label: t('game.onDevices'),
                         field: (
                           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                             <div style={{ width: '200px', height: '6px', borderRadius: '3px', overflow: 'hidden', display: 'flex', background: V2.surface }}>
@@ -2442,10 +2444,10 @@ export function GameDetailPage() {
                       });
                     }
                   }
-                  if (detail?.player_count) rows.push({ label: 'Players', field: <PlayerCountBadge value={String(detail.player_count)} /> });
-                  if (ageRatings.length) rows.push({ label: 'Age rating', field: <AgeRatingBadges items={ageRatings} /> });
+                  if (detail?.player_count) rows.push({ label: t('game.playersLabel'), field: <PlayerCountBadge value={String(detail.player_count)} /> });
+                  if (ageRatings.length) rows.push({ label: t('game.ageRating'), field: <AgeRatingBadges items={ageRatings} /> });
                   if (userCollections.length) rows.push({
-                    label: 'Collections',
+                    label: t('home.collections'),
                     field: (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                         {userCollections.map((c, i) => (
@@ -2477,7 +2479,7 @@ export function GameDetailPage() {
                 {/* 4. HLTB */}
                 {detail?.hltb && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <SectionHeading icon={<FaClock size={12} />}>How long to beat</SectionHeading>
+                    <SectionHeading icon={<FaClock size={12} />}>{t('hltb.title')}</SectionHeading>
                     <HLTBStrip hltb={detail.hltb} />
                   </div>
                 )}
@@ -2485,15 +2487,15 @@ export function GameDetailPage() {
                 {/* 5. Related games — one labelled section per category. */}
                 {hasRelated && (
                   <>
-                    <RelatedSection icon={<FaPuzzlePiece size={12} />} title="Expansions" items={related.expansions} />
-                    <RelatedSection icon={<FaBoxOpen size={12} />} title="DLC" items={related.dlcs} />
-                    <RelatedSection icon={<FaRedo size={12} />} title="Remakes" items={related.remakes} />
-                    <RelatedSection icon={<FaClone size={12} />} title="Remasters" items={related.remasters} />
+                    <RelatedSection icon={<FaPuzzlePiece size={12} />} title={t('related.expansions')} items={related.expansions} />
+                    <RelatedSection icon={<FaBoxOpen size={12} />} title={t('addons.dlc')} items={related.dlcs} />
+                    <RelatedSection icon={<FaRedo size={12} />} title={t('related.remakes')} items={related.remakes} />
+                    <RelatedSection icon={<FaClone size={12} />} title={t('related.remasters')} items={related.remasters} />
                   </>
                 )}
 
                 {!detail?.summary && infoGrid.length === 0 && !hasRelated && !detail?.hltb && !ageRatings.length && (
-                  <div style={{ color: V2.fgMuted, fontSize: '12px' }}>No metadata available.</div>
+                  <div style={{ color: V2.fgMuted, fontSize: '12px' }}>{t('game.noMetadata')}</div>
                 )}
               </div>
             ) : tab === 'files' ? (
@@ -2503,11 +2505,11 @@ export function GameDetailPage() {
                     with in-game swapping. */}
                 {isMultiDisc && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <SectionHeading icon={<FaLayerGroup size={12} />}>Discs</SectionHeading>
+                    <SectionHeading icon={<FaLayerGroup size={12} />}>{t('discs.title')}</SectionHeading>
                     {discs.some((d) => d.is_m3u) && (
                       <V2SettingsRow icon={<FaLayerGroup size={14} />}
-                        title="All discs" subtitle="In-game disc swapping"
-                        onClick={() => doLaunch(null, 'All discs')}
+                        title={t('discs.all')} subtitle={t('discs.inGameSwap')}
+                        onClick={() => doLaunch(null, t('discs.all'))}
                         right={<FaPlay size={12} style={{ color: V2.fgMuted }} />} />
                     )}
                     {pickableDiscs.map((d) => (
@@ -2524,7 +2526,7 @@ export function GameDetailPage() {
                 <SwitchAddOnsSection romId={game.rom_id} />
                 {game.platform_slug === 'switch' ? <SwitchModPackagesSection key={game.rom_id} romId={game.rom_id} /> : null}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {isMultiDisc && <SectionHeading icon={<FaBoxOpen size={12} />}>Files</SectionHeading>}
+                  {isMultiDisc && <SectionHeading icon={<FaBoxOpen size={12} />}>{t('tabs.files')}</SectionHeading>}
                   <FilesTab detail={detail} />
                 </div>
               </div>

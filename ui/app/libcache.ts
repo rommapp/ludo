@@ -75,6 +75,17 @@ export const _LS_LIB_PREFIX = 'romm:libcache:v1:';
 
 export const _LS_HOME_KEY = 'romm:homecache:v1';
 
+// The grids' "downloaded only" filter: one setting for every platform and
+// collection grid, remembered on this device. Browsing a 300-game platform
+// for the dozen that are here is the same wish on the next platform over.
+const _LS_DL_ONLY = 'romm:grid:downloadedOnly';
+export function getGridDownloadedOnly(): boolean {
+  try { return localStorage.getItem(_LS_DL_ONLY) === '1'; } catch { return false; }
+}
+export function setGridDownloadedOnly(v: boolean) {
+  try { if (v) localStorage.setItem(_LS_DL_ONLY, '1'); else localStorage.removeItem(_LS_DL_ONLY); } catch { }
+}
+
 export const _LS_TTL_MS = 1000 * 60 * 60 * 24; // 24h; lists rarely churn, dots refresh on fetch
 
 export function _persistLibGroup(key: string, list: LibGame[]) {

@@ -6,6 +6,7 @@
 // thing either of them needs to know about the UI.
 
 import { Navigation, routerHook, host } from "@ludo/host";
+import { t } from "./i18n";
 import { watchTopic } from "./push";
 import { toaster, loadNotificationPrefs } from "./toast";
 import {
@@ -110,8 +111,8 @@ export function startApp(): { stop: () => void } {
   routerHook.addRoute("/romm-sync-regions", () => <RouteGuard><RegionsPage /></RouteGuard>, { exact: true });
   routerHook.addRoute("/romm-sync-playtime", () => <RouteGuard><PlayTimePage /></RouteGuard>, { exact: true });
   routerHook.addRoute("/romm-sync-downloads", () => <RouteGuard><DownloadsPage /></RouteGuard>, { exact: true });
-  routerHook.addRoute("/romm-sync-library", () => <RouteGuard><LibraryRootPage /></RouteGuard>, { exact: true });
-  routerHook.addRoute("/romm-sync-library/:key", () => <RouteGuard><LibraryGamesPage /></RouteGuard>, { exact: true });
+  routerHook.addRoute("/romm-sync-library", () => <RouteGuard remountOnLocale={false}><LibraryRootPage /></RouteGuard>, { exact: true });
+  routerHook.addRoute("/romm-sync-library/:key", () => <RouteGuard remountOnLocale={false}><LibraryGamesPage /></RouteGuard>, { exact: true });
   routerHook.addRoute("/romm-sync-game/:romId", () => <RouteGuard><GameDetailPage /></RouteGuard>, { exact: true });
 
   // Register the launch intercept IMMEDIATELY — independent of tile
@@ -217,7 +218,7 @@ export function startApp(): { stop: () => void } {
       const info = await checkForUpdate(ch);
       if (info?.success && info.available) {
         toaster.toast({
-          title: `Update available: v${info.latest}`,
+          title: t('updates.availableToast', { version: info.latest }),
           body: '',
           duration: 6000,
         });

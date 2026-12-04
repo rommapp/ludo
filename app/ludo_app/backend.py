@@ -44,6 +44,11 @@ from .release_token import release_token
 # keeps ~/.config/ludo; it shares nothing with the GTK app.
 from romm_sync_engine import paths as _paths  # noqa: E402
 from romm_sync_engine import events as _events  # noqa: E402
+# The one collection Ludo keeps for itself: what is downloaded on this
+# machine. Keyed apart from RomM's names and base64 ids, so the sync and
+# delete paths that go to the server never see it as one of theirs.
+INSTALLED_KEY = 'ludo:installed'
+INSTALLED_LABEL = 'Installed'
 from romm_sync_engine import profiles as _profiles  # noqa: E402
 from romm_sync_engine import structured_log as _slog  # noqa: E402
 from romm_sync_engine.platform_extensions import extensions_for  # noqa: E402
@@ -4267,6 +4272,12 @@ class LudoBackend:
         """
         try:
             import shutil
+            if mode == 'collection' and collection_name == INSTALLED_KEY:
+                # Everything on the machine at once is not a collection's
+                # worth of files; a game goes from its page, a platform's
+                # worth from the platform.
+                logging.info("Installed is not a collection whose games are removed together")
+                return False
             logging.info(f"Starting ROM deletion for {mode}: {collection_name}")
 
             download_dir = Path(self._settings.get('Download', 'rom_directory',
@@ -7734,6 +7745,32 @@ class LudoBackend:
         label = str(g.get('platform') or g.get('platform_name') or '').lower()
         return any(h in label for h in _NINTENDO_NAME_HINTS)
 
+    def _installed_games(self) -> list:
+        """What can be played on this machine: a game whose file is here.
+        The Installed collection's rows."""
+        return [g for g in self._visible_games() if g.get('is_downloaded')]
+
+    def _installed_group(self) -> dict:
+        """The Installed collection as the Collections tab lists one: Ludo's
+        own, computed here from the library, never on the server. Listed
+        among the virtual collections, which the UI neither syncs nor
+        downloads: everything in it is already here. The mosaic shows the
+        latest downloads, as Home's Recently Downloaded row does."""
+        games = self._installed_games()
+
+        def _when(g):
+            try:
+                lp = g.get('local_path')
+                return Path(lp).stat().st_mtime if lp else 0.0
+            except Exception:
+                return 0.0
+        latest = sorted(games, key=_when, reverse=True)
+        covers = [g['cover_path'] for g in latest if g.get('cover_path')][:4]
+        return {'key': INSTALLED_KEY, 'label': INSTALLED_LABEL,
+                'count': len(games), 'downloaded': len(games),
+                'kind': 'virtual', 'covers': covers, 'virtual': True,
+                'local': True, 'synced': False}
+
     def _visible_games(self, games=None) -> list:
         """The library entries the UI is allowed to paint.
 
@@ -9112,8 +9149,11 @@ class LudoBackend:
                 # can't be browsed without the server. Show none rather than
                 # tiles that error on open — the platform view (downloaded-only)
                 # is the offline browse path.
+                # Installed is the one collection that needs no server, so it
+                # stays when the others cannot be listed.
                 if self._is_offline():
-                    return {'success': True, 'mode': mode, 'groups': [],
+                    return {'success': True, 'mode': mode,
+                            'groups': [self._installed_group()],
                             'library_ready': ready}
                 actively = (self._settings.get('Collections', 'actively_syncing', '')
                             if self._settings else '')
@@ -9188,6 +9228,9 @@ class LudoBackend:
                                         'virtual': True,
                                         'synced': vid in synced_set})
                     vgroups.sort(key=lambda x: (x['label'] or '').lower())
+                # Ludo's own, first in the section, whatever the toggle says
+                # about RomM's: it is about this machine, not the server.
+                groups.append(self._installed_group())
                 groups.extend(vgroups)
                 return {'success': True, 'mode': mode, 'groups': groups,
                         'library_ready': ready}
@@ -9264,6 +9307,10 @@ class LudoBackend:
     async def get_library_games(self, mode: str, key: str):
         """Return the games for a group (platform name or collection name)."""
         try:
+            if mode == 'collection' and key == INSTALLED_KEY:
+                games = [self._serialize_game(g) for g in self._installed_games()]
+                games.sort(key=lambda x: (x.get('name') or '').lower())
+                return {'success': True, 'games': games}
             if mode == 'collection':
                 # Regular and smart collections are name-keyed; smart ids
                 # collide with regular ones, so the fetch must go through the

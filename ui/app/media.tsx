@@ -11,6 +11,7 @@
 // whatever is still waiting from before it.
 
 import { useState, useEffect } from "react";
+import { t } from "./i18n";
 import { V2 } from "./theme";
 import { _lsAvail } from "./storage";
 import { getImage, getGameCover } from "./rpc";
@@ -320,7 +321,7 @@ export function GameCover({ romId, hasCover, large = false, radius = V2.radiusAr
       {uri ? (
         <img src={uri} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       ) : (
-        <span style={{ color: V2.fgMuted, fontSize: '11px' }}>{done ? 'No cover' : '…'}</span>
+        <span style={{ color: V2.fgMuted, fontSize: '11px' }}>{done ? t('media.noCover') : '…'}</span>
       )}
     </div>
   );
