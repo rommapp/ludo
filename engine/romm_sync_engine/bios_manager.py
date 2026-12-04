@@ -268,7 +268,13 @@ class BiosManager:
     def scan_installed_bios(self):
         """Scan for installed BIOS files"""
         self.installed_bios = {}
-        
+
+        # The plugin can start before RetroArch is installed; its system
+        # directory only appears with RetroArch's first run. Looked up again
+        # here, not only before a download, so a scan that follows the install
+        # sees the BIOS instead of none until the plugin restarts.
+        if not self.system_dir:
+            self.system_dir = self.find_system_directory()
         if not self.system_dir:
             return
         
