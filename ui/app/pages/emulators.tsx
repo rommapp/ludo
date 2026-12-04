@@ -1,4 +1,5 @@
 import { cloneElement, useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { EmulatorBuild, listEmulatorBuilds, setEmulatorBuild } from "../rpc";
 import { Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { FaCheck, FaChevronLeft, FaChevronRight, FaGamepad, FaSync } from "react-icons/fa";
@@ -50,7 +51,7 @@ export function EmulatorsPage() {
           setBuilds((all) => ({ ...all, [key]: { ...set, selected: path } }));
           try {
             await setEmulatorBuild(key, path);
-            toaster.toast({ title: set.name, body: path ? 'Build selected' : 'Back to auto-detect' });
+            toaster.toast({ title: set.name, body: path ? t('emulators.buildSelected') : t('folders.backToAuto') });
           } catch { loadBuilds(); }
         }} />
     );
@@ -61,7 +62,7 @@ export function EmulatorsPage() {
     // RetroArch family first: it runs most of the library.
     rows.push(
       <V2CardRow key="retroarch" icon={<FaGamepad size={15} />} danger={!status.installed}
-        title={!status.installed ? 'No emulator found'
+        title={!status.installed ? t('folders.noEmulator')
           : status.kind === 'retrodeck' ? 'RetroDECK'
             : status.kind === 'flatpak' ? 'RetroArch (Flatpak)'
               : status.kind === 'snap' ? 'RetroArch (Snap)'
@@ -75,7 +76,7 @@ export function EmulatorsPage() {
                 : 'no cores installed'}
             </span>
           </span>
-        ) : 'Install RetroArch or RetroDECK to play these games.'}
+        ) : t('emulators.installToPlay')}
         onClick={() => libNavigate('/romm-sync-cores')}
         right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />} />
     );
@@ -92,7 +93,7 @@ export function EmulatorsPage() {
                 {'  ·  '}{chosen ? 'chosen by you' : 'detected automatically'}
               </span>
             </span>
-          ) : 'Not installed'}
+          ) : t('emulators.notInstalled')}
           onClick={e.installed && set ? () => pickBuild(e.key) : undefined}
           right={e.installed ? <FaChevronRight size={12} style={{ color: V2.fgFaint }} /> : undefined} />
       );
@@ -105,9 +106,9 @@ export function EmulatorsPage() {
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Emulators</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('folders.emulators')}</div>
       </div>
-      <V2SettingsSection title="Installed">
+      <V2SettingsSection title={t('addons.installedHeading')}>
         {/* Hairlines inside one card, first/last told they sit in its rounded
             ends — the shape Settings ▸ Emulator & folders uses. */}
         <div style={{
@@ -180,7 +181,7 @@ export function EmulatorBuildModal({ builds, selected, name, onPick, closeModal 
           {/* Automatic names the build it resolves to, rather than describing
               the rule and leaving the user to work out which one that is. */}
           <UserMenuRow icon={selected ? <FaSync size={14} /> : <FaCheck size={14} />}
-            label={auto ? `Automatic — ${auto.label}` : 'Automatic'}
+            label={auto ? `${t('emulators.automatic')} — ${auto.label}` : t('emulators.automatic')}
             onSelect={() => act('')} />
           {builds.map((b) => (
             <UserMenuRow key={b.path}

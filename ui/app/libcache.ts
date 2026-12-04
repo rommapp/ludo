@@ -74,6 +74,42 @@ export function clearBrowseCaches() {
 export const _LS_LIB_PREFIX = 'romm:libcache:v1:';
 
 export const _LS_HOME_KEY = 'romm:homecache:v1';
+// The grids' "downloaded only" filter: one setting for every platform and
+// collection grid, remembered on this device. Browsing a 300-game platform
+// for the dozen that are here is the same wish on the next platform over.
+const _LS_DL_ONLY = 'romm:grid:downloadedOnly';
+export function getGridDownloadedOnly(): boolean {
+  try { return localStorage.getItem(_LS_DL_ONLY) === '1'; } catch { return false; }
+}
+export function setGridDownloadedOnly(v: boolean) {
+  try { if (v) localStorage.setItem(_LS_DL_ONLY, '1'); else localStorage.removeItem(_LS_DL_ONLY); } catch { }
+}
+
+// The language this device prefers a game in (Settings ▸ Region order), as the
+// backend last said it; '' for none. Mirrored here because every tile asks for
+// it, and kept across reloads so the first paint already has it.
+const _LS_PREF_LANG = 'romm:prefLang';
+let _prefLang: string | null = null;
+export function getPrefLang(): string {
+  if (_prefLang === null) { try { _prefLang = localStorage.getItem(_LS_PREF_LANG) || ''; } catch { _prefLang = ''; } }
+  return _prefLang;
+}
+export function setPrefLang(code: string) {
+  _prefLang = code || '';
+  try { if (code) localStorage.setItem(_LS_PREF_LANG, code); else localStorage.removeItem(_LS_PREF_LANG); } catch { }
+}
+
+// The grids' language filter, in the preferred language: off; the games with
+// a version in it plus those that say nothing about languages (lenient); or
+// only the former (strict). One setting for every grid, like downloadedOnly.
+export type GridLangFilter = 'off' | 'lenient' | 'strict';
+const _LS_LANG_FILTER = 'romm:grid:languageFilter';
+export function getGridLanguageFilter(): GridLangFilter {
+  try { const v = localStorage.getItem(_LS_LANG_FILTER); return v === 'lenient' || v === 'strict' ? v : 'off'; } catch { return 'off'; }
+}
+export function setGridLanguageFilter(v: GridLangFilter) {
+  try { if (v === 'off') localStorage.removeItem(_LS_LANG_FILTER); else localStorage.setItem(_LS_LANG_FILTER, v); } catch { }
+}
 
 export const _LS_TTL_MS = 1000 * 60 * 60 * 24; // 24h; lists rarely churn, dots refresh on fetch
 

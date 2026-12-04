@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Focusable } from "@ludo/host";
-import { FaChevronLeft, FaGlobe, FaGripLines } from "react-icons/fa";
+import { Focusable, showModal } from "@ludo/host";
+import { FaChevronLeft, FaGlobe, FaGripLines, FaLanguage } from "react-icons/fa";
 import { v2Page } from "../focus";
-import { GameActionButton, ScrollFade, V2CardRow, V2SettingsSection, V2Switch } from "../kit";
+import { GameActionButton, PickerModal, ScrollFade, V2CardRow, V2SettingsSection, V2Switch } from "../kit";
 import { libBack } from "../nav";
 import { _broadcastLibRefresh } from "../events";
-import { getRegionOrder, rebuildLibrary, setRegionOrder } from "../rpc";
+import { setPrefLang } from "../libcache";
+import { t, tLanguage } from "../i18n";
+import { getRegionOrder, rebuildLibrary, setPreferredLanguage, setRegionOrder } from "../rpc";
 import { _forceGamepadFocus } from "../shell";
 import { V2 } from "../theme";
 import { toaster } from "../toast";
@@ -37,31 +39,48 @@ export function RegionsPage() {
   const [follow, setFollow] = useState(true);
   const [order, setOrder] = useState<string[]>([]);
   const [held, setHeld] = useState<string | null>(null);
+  // The language a version has to speak to come first, '' for none. Walked
+  // with the row: none, then each language the backend knows.
+  const [lang, setLang] = useState('');
   const beforeLift = useRef<string[]>([]);
   const dragEndedAt = useRef(0);
   const rows = useRef<Record<string, HTMLElement | null>>({});
-  const latest = useRef({ follow, order, loaded });
-  latest.current = { follow, order, loaded };
+  const latest = useRef({ follow, order, loaded, lang });
+  latest.current = { follow, order, loaded, lang };
 
   useEffect(() => {
     getRegionOrder().then((r: any) => {
       if (!r?.success) return;
-      setLoaded(r); setFollow(r.follow); setOrder(r.order);
+      setLoaded(r); setFollow(r.follow); setOrder(r.order); setLang(String(r.language || ''));
     }).catch(() => { });
     // Saved on the way out rather than per move: a new order means re-reading
     // the library, and rearranging four regions shouldn't start that four times.
     return () => {
-      const { follow: f, order: o, loaded: l } = latest.current;
-      if (!l || (f === l.follow && (f || o.join() === l.order.join()))) return;
-      setRegionOrder(f ? [] : o)
+      const { follow: f, order: o, loaded: l, lang: g } = latest.current;
+      if (!l) return;
+      const orderChanged = !(f === l.follow && (f || o.join() === l.order.join()));
+      const langChanged = g !== String(l.language || '');
+      if (!orderChanged && !langChanged) return;
+      Promise.all([orderChanged ? setRegionOrder(f ? [] : o) : null,
+                   langChanged ? setPreferredLanguage(g).then(() => setPrefLang(g)) : null])
         .then(() => rebuildLibrary())
         .then(() => {
-          toaster.toast({ title: 'Region order saved', body: 'Updating your library from RomM.' });
+          toaster.toast({ title: t('regions.saved'), body: t('regions.savedBody') });
           _broadcastLibRefresh();
         })
-        .catch((e: any) => toaster.toast({ title: 'Region order not saved', body: String(e?.message ?? e) }));
+        .catch((e: any) => toaster.toast({ title: t('regions.notSaved'), body: String(e?.message ?? e) }));
     };
   }, []);
+  const languages: { code: string; name: string }[] = loaded?.languages || [];
+  const langName = lang ? tLanguage(lang) : '';
+  // A picker, not a cycle: three or twenty values are read in one look, and the
+  // page stays where it is.
+  const pickLang = () => showModal(
+    <PickerModal title={t('regions.preferredLanguage')} items={[
+      { key: '', label: t('common.none'), active: lang === '', onSelect: () => setLang('') },
+      ...languages.map((l) => ({ key: l.code, label: tLanguage(l.code), active: lang === l.code, onSelect: () => setLang(l.code) })),
+    ]} />,
+  );
 
   // While a region is lifted the pad's normal focus walk is the move: landing on
   // a neighbour swaps with it, and focus goes straight back to the lifted row.
@@ -84,27 +103,35 @@ export function RegionsPage() {
   return v2Page(
     <Focusable noFocusRing
       onCancelButton={() => { if (held) cancel(); else libBack("/romm-sync-settings"); }}
-      onCancelActionDescription={held ? 'Cancel' : 'Back'}
+      onCancelActionDescription={held ? t('common.cancel') : t('common.back')}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Region order</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('regions.title')}</div>
       </div>
       <div style={{ fontSize: '13px', color: V2.fgMuted, margin: '0 4px 16px' }}>
-        Decides which version a game opens with when it has several. A version you marked as main still comes first.
+        {t('regions.intro')}
       </div>
       <div style={{ borderRadius: V2.radiusCard, background: V2.surface, border: `1px solid ${V2.border}`, overflow: 'hidden', marginBottom: '20px' }}>
-        <V2CardRow first last
+        <V2CardRow first
+          icon={<FaLanguage size={16} />}
+          title={t('regions.preferredLanguage')}
+          subtitle={langName
+            ? t('regions.preferredLanguageHint', { language: langName })
+            : t('regions.noLanguage')}
+          onClick={() => { setHeld(null); pickLang(); }}
+          right={<span style={{ fontSize: '13px', color: V2.fgMuted }}>{langName || t('common.none')}</span>} />
+        <V2CardRow divider last
           icon={<FaGlobe size={16} />}
-          title="Use the order from RomM"
+          title={t('regions.useRomm')}
           subtitle={follow
-            ? `${(loaded?.server || []).join(', ') || 'No order set'}. Set on the server, shared by everyone on it.`
-            : 'Off: this device uses the order below.'}
+            ? t('regions.useRommOn', { order: (loaded?.server || []).join(', ') || t('regions.noOrder') })
+            : t('regions.useRommOff')}
           onClick={() => { setHeld(null); setFollow(!follow); }}
           right={<V2Switch checked={follow} />} />
       </div>
-      <V2SettingsSection title={follow ? 'Order in use' : 'Your order'}>
-        <ScrollFade maxHeight="calc(100vh - 330px)" refresh={order.join()}
+      <V2SettingsSection title={follow ? t('regions.orderInUse') : t('regions.yourOrder')}>
+        <ScrollFade maxHeight="calc(100vh - 400px)" refresh={order.join()}
           style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '2px' }}>
           {(follow ? (loaded?.server || []) as string[] : order).map((name, i) => (
             <RegionRow key={name} name={name} rank={i + 1} editable={!follow} held={held === name}
@@ -149,7 +176,7 @@ function RegionRow({ name, rank, editable, held, setRef, onActivate, onFocused, 
       <div style={{ width: '32px', height: '32px', borderRadius: V2.radiusMd, display: 'flex', alignItems: 'center', justifyContent: 'center', background: V2.bgElevated, color: V2.brandHover, fontSize: '13px', fontWeight: 700 }}>{rank}</div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: '14px', fontWeight: 600 }}>{flag(name)} {name}</div>
-        {held && <div style={{ fontSize: '12px', color: V2.fgMuted }}>Moving: up and down to place, A to drop</div>}
+        {held && <div style={{ fontSize: '12px', color: V2.fgMuted }}>{t('regions.moving')}</div>}
       </div>
       {editable && (
         <div style={{ color: V2.fgFaint, cursor: 'grab', touchAction: 'none', padding: '6px' }}
@@ -176,7 +203,7 @@ function RegionRow({ name, rank, editable, held, setRef, onActivate, onFocused, 
   if (!editable) return body;
   return (
     <Focusable noFocusRing onActivate={onActivate}
-      onOKActionDescription={held ? 'Drop' : 'Move'}
+      onOKActionDescription={held ? t('common.drop') : t('common.move')}
       onFocus={() => { setLit(true); onFocused(); }} onBlur={() => setLit(false)}>
       {body}
     </Focusable>

@@ -2,6 +2,7 @@ import { V2, fmtBytes } from "../theme";
 import { Focusable } from "@ludo/host";
 import { GameActionButton, PlatformIcon, V2SearchField, V2Segment, V2StatsSectionBox } from "../kit";
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { getPluginStats } from "../rpc";
 import { _forceGamepadFocus } from "../shell";
 import { FaBookmark, FaBoxOpen, FaCheckCircle, FaChevronLeft, FaDownload, FaGamepad, FaHome, FaInfoCircle, FaLayerGroup } from "react-icons/fa";
@@ -103,12 +104,12 @@ export function StatsPage() {
 
   const s = stats || {};
   const cards = [
-    { icon: <FaGamepad size={22} />, value: (s.platforms ?? 0).toLocaleString(), label: 'Platforms' },
-    { icon: <FaLayerGroup size={22} />, value: (s.games_total ?? 0).toLocaleString(), label: 'Library games' },
-    { icon: <FaDownload size={22} />, value: (s.games_downloaded ?? 0).toLocaleString(), label: 'Downloaded' },
-    { icon: <FaHome size={22} />, value: fmtBytes(s.size_on_disk) || '0 B', label: 'Size on disk' },
-    { icon: <FaBookmark size={22} />, value: (s.collections_total ?? 0).toLocaleString(), label: 'Collections' },
-    { icon: <FaCheckCircle size={22} />, value: (s.collections_synced ?? 0).toLocaleString(), label: 'Synced' },
+    { icon: <FaGamepad size={22} />, value: (s.platforms ?? 0).toLocaleString(), label: t('home.platforms') },
+    { icon: <FaLayerGroup size={22} />, value: (s.games_total ?? 0).toLocaleString(), label: t('stats.libraryGames') },
+    { icon: <FaDownload size={22} />, value: (s.games_downloaded ?? 0).toLocaleString(), label: t('tile.downloaded') },
+    { icon: <FaHome size={22} />, value: fmtBytes(s.size_on_disk) || '0 B', label: t('stats.sizeOnDisk') },
+    { icon: <FaBookmark size={22} />, value: (s.collections_total ?? 0).toLocaleString(), label: t('home.collections') },
+    { icon: <FaCheckCircle size={22} />, value: (s.collections_synced ?? 0).toLocaleString(), label: t('stats.synced') },
   ];
 
   const plats: PlatStat[] = (s.platforms_breakdown || []);
@@ -122,7 +123,7 @@ export function StatsPage() {
           : b.fs_size_bytes - a.fs_size_bytes);
 
   const sortItems: { id: 'name' | 'size' | 'count'; label: string }[] = [
-    { id: 'name', label: 'Name' }, { id: 'size', label: 'Size' }, { id: 'count', label: 'Games' },
+    { id: 'name', label: t('stats.name') }, { id: 'size', label: t('files.size') }, { id: 'count', label: t('stats.games') },
   ];
 
   return v2Page(
@@ -132,13 +133,13 @@ export function StatsPage() {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Stats</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('stats.title')}</div>
       </div>
 
       {/* Section stack */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
         {/* Summary */}
-        <V2StatsSectionBox title="Summary" icon={<FaInfoCircle size={14} />}>
+        <V2StatsSectionBox title={t('stats.summary')} icon={<FaInfoCircle size={14} />}>
           <div style={{
             display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '12px', padding: '16px',
           }}>
@@ -164,7 +165,7 @@ export function StatsPage() {
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
                 padding: '24px', color: V2.fgMuted, fontSize: '13px',
               }}>
-                <FaBoxOpen size={22} /><span>{q ? 'No matching platforms' : 'No platforms'}</span>
+                <FaBoxOpen size={22} /><span>{q ? t('stats.noMatchingPlatforms') : t('stats.noPlatforms')}</span>
               </div>
             ) : filtered.map((p) => (
               <PlatformStatRow key={p.slug} p={p} total={total} />

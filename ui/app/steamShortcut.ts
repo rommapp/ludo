@@ -8,6 +8,7 @@
  * (`launcher.available`, the Deck plugin) the launcher adds it directly.
  */
 import { useEffect, useState } from "react";
+import { t } from "./i18n";
 import { host } from "@ludo/host";
 import { toaster } from "./toast";
 import { getGameSteamShortcut, setGameSteamShortcut } from "./rpc";
@@ -52,36 +53,36 @@ export function useGameSteamShortcut(romId: number | undefined, name: string, en
         if (viaVdf()) {
           const spec = want ? host.app.launchSpec() : null;
           if (want && !spec?.exe) {
-            toaster.toast({ title: 'Could not add to Steam', body: 'Could not determine how to relaunch Ludo.' });
+            toaster.toast({ title: t('steam.couldNotAdd'), body: t('steam.noRelaunch') });
             return;
           }
           const r = await setGameSteamShortcut(romId, want, spec?.exe || '', spec?.startDir || '', spec?.args || '');
           if (!r?.success) {
-            toaster.toast({ title: want ? 'Could not add to Steam' : 'Could not remove from Steam', body: r?.message || 'Error' });
+            toaster.toast({ title: want ? t('steam.couldNotAdd') : t('steam.couldNotRemove'), body: r?.message || t('common.error') });
             return;
           }
           setInstalled(want);
           // Steam reads shortcuts.vdf at startup and rewrites it from memory on
           // exit, so a running Steam neither shows the change nor keeps it.
           toaster.toast({
-            title: want ? `Added ${name} to Steam` : `Removed ${name} from Steam`,
-            body: r.steam_running ? 'Restart Steam to see the change.'
-              : want ? 'It is in your Steam library.' : 'It is gone from your Steam library.',
+            title: want ? t('steam.added', { name }) : t('steam.removed', { name }),
+            body: r.steam_running ? t('steam.restartToSee')
+              : want ? t('steam.inLibrary') : t('steam.goneFromLibrary'),
           });
         } else {
           const r = await host.launcher.setGameShortcut(romId, want);
           setInstalled(r.installed);
           if (!r.ok) {
-            toaster.toast({ title: want ? 'Could not add to Steam' : 'Could not remove from Steam', body: r.message || 'Error' });
+            toaster.toast({ title: want ? t('steam.couldNotAdd') : t('steam.couldNotRemove'), body: r.message || t('common.error') });
             return;
           }
           toaster.toast({
-            title: want ? `Added ${name} to Steam` : `Removed ${name} from Steam`,
-            body: want ? 'It is in your Steam library.' : 'It is gone from your Steam library.',
+            title: want ? t('steam.added', { name }) : t('steam.removed', { name }),
+            body: want ? t('steam.inLibrary') : t('steam.goneFromLibrary'),
           });
         }
       } catch (e) {
-        toaster.toast({ title: 'Steam shortcut failed', body: String(e) });
+        toaster.toast({ title: t('steam.shortcutFailed'), body: String(e) });
       } finally {
         setBusy(false);
       }

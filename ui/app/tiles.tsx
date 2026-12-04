@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { t, tLanguage } from "./i18n";
 import { LibGame, LibGroup } from "./types";
 import { _dlSucceeded, _setDlActive, awaitDownload, claimDownloadStart, releaseDownloadStart, runCollectionBatch, useDownloadProgress, useIsDownloading } from "./downloads";
 import { V2, fmtPlayTime, roundBtn} from "./theme";
@@ -7,7 +8,8 @@ import { deleteCollectionRoms, deleteGame, downloadGame, getLibraryGames, getLoc
 import { host, Focusable, GamepadButton, Menu, MenuItem, showContextMenu, showModal, ModalRoot } from "@ludo/host";
 import { toaster } from "./toast";
 import { maybePromptSwitchFirmware } from "./firmware";
-import { _libGamesCache, libCacheSetDownloaded, _focusedPlatform, _setFocusedPlatform, libCacheDelete, libCacheDrop, openGameById} from "./libcache";
+import { _libGamesCache, libCacheSetDownloaded, _focusedPlatform, _setFocusedPlatform, libCacheDelete, libCacheDrop, openGameById, getPrefLang} from "./libcache";
+import { gameLanguage } from "./versionOrder";
 import { V2Focus, V2_FOCUS_STYLE} from "./focus";
 import { CoverPip, GameCover, ScreenshotArt, awaitCover, peekCover, qGetImageBg } from "./media";
 import { cancelDetailPrefetch, scheduleDetailPrefetch } from "./detailcache";
@@ -187,16 +189,16 @@ function PlatformActionsModal({ label, slug, count, downloaded, resyncing, onSyn
             </div>
           </div>
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />
-          <UserMenuRow icon={<FaGamepad size={15} />} label="Open platform"
+          <UserMenuRow icon={<FaGamepad size={15} />} label={t('tile.openPlatform')}
             onSelect={() => { closeModal?.(); onOpen(); }} />
           <UserMenuRow
             icon={<FaSync size={15} style={resyncing ? { animation: 'spin 1s linear infinite' } : undefined} />}
-            label={resyncing ? 'Syncing…' : 'Sync this platform'} disabled={resyncing}
+            label={resyncing ? t('tile.syncing') : t('tile.syncPlatform')} disabled={resyncing}
             onSelect={() => { if (resyncing) return; closeModal?.(); onSync(); }} />
           {/* BIOS is a property of the platform, so it belongs here for the same
               reason CollectionActionsModal only offers it on platforms. */}
           {slug && (
-            <UserMenuRow icon={<FaMicrochip size={15} />} label="Firmware / BIOS"
+            <UserMenuRow icon={<FaMicrochip size={15} />} label={t('grid.firmwareBios')}
               onSelect={() => { closeModal?.(); showModal(<BiosDetailModal slug={slug} platformName={label} />); }} />
           )}
         </Focusable>
@@ -263,9 +265,9 @@ export function versionTags(file?: string): string {
 
 // versionTags split for display: the region's flags and name, the language
 // flags of a group like "(En,Fr,De)", and whatever else ("Rev 1", "Disc 1").
-export function versionParts(file?: string): { flags: string[]; region: string; langs: string[]; rest: string[] } {
+export function versionParts(file?: string): { flags: string[]; region: string; langs: string[]; langCodes: string[]; rest: string[] } {
   const groups = [...(file || '').matchAll(/\(([^)]+)\)/g)].map((m) => m[1].trim()).filter(Boolean);
-  const out = { flags: [] as string[], region: '', langs: [] as string[], rest: [] as string[] };
+  const out = { flags: [] as string[], region: '', langs: [] as string[], langCodes: [] as string[], rest: [] as string[] };
   for (const g of groups) {
     const items = g.split(',').map((x) => x.trim()).filter(Boolean);
     const names = items.map(regionName);
@@ -274,6 +276,7 @@ export function versionParts(file?: string): { flags: string[]; region: string; 
       out.flags = items.map(regionToEmoji);
     } else if (!out.langs.length && items.every((x) => x.length === 2 && x.toLowerCase() in LANGUAGE_EMOJI)) {
       out.langs = items.map(languageToEmoji);
+      out.langCodes = items.map((x) => x.toLowerCase());
     } else out.rest.push(g);
   }
   return out;
@@ -347,7 +350,7 @@ export function openRegionPicker(
   const onDisk = (id: number) => (id === romId ? !!mainDownloaded : downloadedIds.has(id));
 
   showModal(
-    <PickerModal title="Select region" items={all.map((entry) => ({
+    <PickerModal title={t('tile.selectRegion')} items={all.map((entry) => ({
       key: entry.rom_id,
       label: <>
         {nameOf(entry)}
@@ -361,10 +364,10 @@ export function openRegionPicker(
       // Only a version on disk can have been the last one played: the tile's
       // default before any launch is the game itself, wherever its file is.
       trailing: entry.rom_id === lastUsedId && onDisk(entry.rom_id) && !noFile(entry.rom_id)
-        ? <span style={{ marginLeft: 'auto', paddingLeft: '12px', fontSize: '11px', fontWeight: 600, color: V2.brand, whiteSpace: 'nowrap' }}>Last played</span>
+        ? <span style={{ marginLeft: 'auto', paddingLeft: '12px', fontSize: '11px', fontWeight: 600, color: V2.brand, whiteSpace: 'nowrap' }}>{t('tile.lastPlayed')}</span>
         : undefined,
       // A on a row downloads that version or starts it: say which.
-      okHint: noFile(entry.rom_id) ? undefined : onDisk(entry.rom_id) ? 'Play' : 'Download',
+      okHint: noFile(entry.rom_id) ? undefined : onDisk(entry.rom_id) ? t('tile.play') : t('tile.download'),
       onSelect: () => onSelected?.(entry.rom_id),
     }))} />
   );
@@ -464,6 +467,9 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
   const discsTried = useRef(false);
   const pickableDiscs = discs.filter((d) => !d.is_m3u);
   const isMultiDisc = !!game.is_multi_disc && dl;
+  // A version of this game speaks the device's preferred language.
+  const prefLang = getPrefLang();
+  const inPrefLang = !!prefLang && gameLanguage(prefLang, game) === 'yes';
   // A downloaded multi-FILE ROM whose members are regional variants (no disc
   // playlist). Detected once the on-disk entries are fetched (on focus).
   const discsAreRegion = discs.length > 0 && discs.every((d) => d.is_region);
@@ -560,7 +566,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
   const doDownload = async () => {
     if (busy) return;
     if (downloadBlocked) {
-      toaster.toast({ title: 'Offline', body: 'Connect to RomM to download this game.' });
+      toaster.toast({ title: t('tile.offline'), body: t('tile.offlineGame') });
       return;
     }
     // Before the busy/active flags: they repaint the tile as downloading, and
@@ -573,12 +579,12 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
     releaseDownloadStart(game.rom_id);
     try {
       const start = await downloadGame(game.rom_id);
-      if (!start?.success) { toaster.toast({ title: 'Download failed', body: start?.message || 'Error' }); return; }
+      if (!start?.success) { toaster.toast({ title: t('tile.downloadFailed'), body: start?.message || t('common.error') }); return; }
       const res = await awaitDownload(game.rom_id);
       if (res.ok) {
         setDl(true); libCacheSetDownloaded(game.rom_id, true);
         if (!res.warning) toaster.toast({
-          title: 'Downloaded', body: game.name,
+          title: t('tile.downloaded'), body: game.name,
           logo: <ToastCover romId={game.rom_id} hasCover={game.has_cover} />,
           // Clicking the toast opens the game it names. Origin is the library
           // root because the toast can outlive whatever page started the
@@ -590,11 +596,11 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
       else if (res.removed) {
         // Not a failure. The game was deleted on RomM and we have just found
         // out the only way counts allow — by touching it.
-        toaster.toast({ title: 'No longer on RomM', body: `${game.name} has been removed from your server.` });
+        toaster.toast({ title: t('tile.goneFromRomm'), body: t('tile.removedFromServer', { name: game.name }) });
         libCacheDrop(game.rom_id);
       }
-      else if (!res.cancelled) toaster.toast({ title: 'Download failed', body: res.message || 'Error' });
-    } catch (e) { toaster.toast({ title: 'Download failed', body: String(e) }); }
+      else if (!res.cancelled) toaster.toast({ title: t('tile.downloadFailed'), body: res.message || t('common.error') });
+    } catch (e) { toaster.toast({ title: t('tile.downloadFailed'), body: String(e) }); }
     finally { _setDlActive(game.rom_id, false); setBusy(null); }
   };
   const doLaunch = async () => {
@@ -603,9 +609,9 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
     if (cannotLaunch(_emuStatus, game.platform, game.platform_slug)) {
       const alt = standaloneFor(_emuStatus, game.platform, game.platform_slug);
       toaster.toast({
-        title: 'No emulator',
-        body: alt ? `${alt.name} is not installed — ${game.platform || 'this platform'} needs it.`
-                  : 'Install RetroArch from Home to play this.',
+        title: t('tile.noEmulator'),
+        body: alt ? t('tile.emulatorMissing', { emulator: alt.name, platform: game.platform || t('tile.thisPlatform') })
+                  : t('tile.installFromHome'),
       });
       return;
     }
@@ -624,9 +630,9 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
       // No success toast — the screen transitions to the launch immediately, so
       // the toast just races the thing it announces. Surface failures only.
       if (!r?.success && !offerCoreInstall(r, () => void doLaunch())) {
-        toaster.toast({ title: 'Launch failed', body: r?.message || 'Error' });
+        toaster.toast({ title: t('common.launchFailed'), body: r?.message || t('common.error') });
       }
-    } catch (e) { toaster.toast({ title: 'Launch failed', body: String(e) }); }
+    } catch (e) { toaster.toast({ title: t('common.launchFailed'), body: String(e) }); }
     finally { setBusy(null); }
   };
   const handleRegionSelected = async (selectedRomId: number, onDisk?: Set<number>) => {
@@ -634,9 +640,9 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
     // the state update ensureSiblings made just before.
     const isAlreadyDownloaded = (onDisk || downloadedRegionIds).has(selectedRomId);
     if (!isAlreadyDownloaded) {
-      if (busy) { toaster.toast({ title: 'Busy', body: 'Please wait for the current operation' }); return; }
+      if (busy) { toaster.toast({ title: t('tile.busy'), body: t('tile.busyBody') }); return; }
       if (offline) {
-        toaster.toast({ title: 'Offline', body: 'Connect to RomM to download this version.' });
+        toaster.toast({ title: t('tile.offline'), body: t('tile.offlineVersion') });
         return;
       }
       // Before the busy/active flags — see doDownload above.
@@ -648,7 +654,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
       releaseDownloadStart(selectedRomId);
       try {
         const start = await downloadGame(selectedRomId);
-        if (!start?.success) { toaster.toast({ title: 'Download failed', body: start?.message || 'Error' }); return; }
+        if (!start?.success) { toaster.toast({ title: t('tile.downloadFailed'), body: start?.message || t('common.error') }); return; }
         const res = await awaitDownload(selectedRomId);
         if (res.ok) {
           setDownloadedRegionIds(prev => new Set([...prev, selectedRomId]));
@@ -658,17 +664,17 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
           // The main rom's art even when a regional sibling was the download —
           // it's the same game, and only `game` carries a known has_cover.
           if (!res.warning) toaster.toast({
-            title: 'Downloaded', body: game.name,
+            title: t('tile.downloaded'), body: game.name,
             logo: <ToastCover romId={game.rom_id} hasCover={game.has_cover} />,
             // The main rom again, not selectedRomId: the detail page is the
             // game's, and regional siblings don't have one of their own.
             onClick: () => openGameById(game.rom_id, game.name, "/romm-sync-library"),
           });
         } else {
-          if (!res.cancelled) toaster.toast({ title: 'Download failed', body: res.message || 'Error' });
+          if (!res.cancelled) toaster.toast({ title: t('tile.downloadFailed'), body: res.message || t('common.error') });
           return;
         }
-      } catch (e) { toaster.toast({ title: 'Download failed', body: String(e) }); return; }
+      } catch (e) { toaster.toast({ title: t('tile.downloadFailed'), body: String(e) }); return; }
       finally { _setDlActive(selectedRomId, false); setBusy(null); }
     }
     // After download (or if already downloaded): check if this region is multi-disc
@@ -694,29 +700,29 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
         setDl(false); libCacheSetDownloaded(game.rom_id, false);
         // The backend takes the other versions with it.
         setDownloadedRegionIds(new Set());
-        toaster.toast({ title: 'Deleted', body: game.name });
+        toaster.toast({ title: t('tile.deleted'), body: game.name });
       }
-      else toaster.toast({ title: 'Delete failed', body: r?.message || 'Error' });
-    } catch (e) { toaster.toast({ title: 'Delete failed', body: String(e) }); }
+      else toaster.toast({ title: t('tile.deleteFailed'), body: r?.message || t('common.error') });
+    } catch (e) { toaster.toast({ title: t('tile.deleteFailed'), body: String(e) }); }
     finally { setConfirmDelete(false); setBusy(null); }
   };
   // Two-step confirm on the cover (matching the details page): the first delete
   // press arms it (button turns into a check), the second within 3s commits.
   const requestDelete = () => {
     if (busy) {
-      if (busy === 'delete') toaster.toast({ title: 'Deleting…', body: game.name });
+      if (busy === 'delete') toaster.toast({ title: t('tile.deleting'), body: game.name });
       return;
     }
     // An orphan's local copy is the only one left, and a two-press gesture on a
     // cover tile is too easy to fire by accident for something unrecoverable.
     // Send it to the details page, which has room to say why.
     if (game.is_orphan) {
-      toaster.toast({ title: 'No longer on RomM', body: 'Open the game to delete your only copy.' });
+      toaster.toast({ title: t('tile.goneFromRomm'), body: t('tile.openToDeleteOnlyCopy') });
       onOpen(game);
       return;
     }
     if (confirmDelete) { doDelete(); return; }
-    toaster.toast({ title: 'Delete?', body: `Press again to delete ${game.name}.` });
+    toaster.toast({ title: t('tile.deleteAsk'), body: t('tile.pressAgainDelete', { name: game.name }) });
     setConfirmDelete(true);
     if (confirmTimer.current) clearTimeout(confirmTimer.current);
     confirmTimer.current = setTimeout(() => setConfirmDelete(false), 3000);
@@ -727,7 +733,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
     romId: game.rom_id, name: game.name, platform: game.platform, hasCover: game.has_cover,
     downloaded: dl,
     primary: {
-      label: dl ? (resume ? 'Resume' : 'Play') : game.no_server_file ? 'No file' : 'Download',
+      label: dl ? (resume ? t('tile.resume') : t('tile.play')) : game.no_server_file ? t('tile.noFile') : t('tile.download'),
       disabled: !dl && (!!game.no_server_file || downloadBlocked),
       run: primary,
     },
@@ -741,7 +747,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
   });
   const primary = () => {
     if (dl) doLaunch();
-    else if (game.no_server_file) toaster.toast({ title: 'No file', body: 'RomM has no file for this entry.' });
+    else if (game.no_server_file) toaster.toast({ title: t('tile.noFile'), body: t('tile.noFileBody') });
     else doDownload();
   };
 
@@ -820,10 +826,10 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
       onButtonDown={onBtnDown}
       onButtonUp={onBtnUp}
       onSecondaryButton={() => onOpen(game)}
-      onSecondaryActionDescription="Details"
+      onSecondaryActionDescription={t('tile.details')}
       onOptionsButton={openMenu}
-      onOptionsActionDescription="Options"
-      onOKActionDescription={dl ? (resume ? 'Resume' : 'Launch') : game.no_server_file ? 'No file' : 'Download'}
+      onOptionsActionDescription={t('tile.options')}
+      onOKActionDescription={dl ? (resume ? t('tile.resume') : t('tile.launch')) : game.no_server_file ? t('tile.noFile') : t('tile.download')}
       onFocus={() => { setFocused(true); activate(); ensureDiscs(); ensureSiblings(); scheduleDetailPrefetch(game.rom_id); if (index !== undefined) onFocusIdx?.(index); _tileFocusScrub(selfRef.current, game.name); }}
       onBlur={() => { setFocused(false); cancelDetailPrefetch(); }}
       onMouseEnter={() => { setFocused(true); activate(); ensureDiscs(); ensureSiblings(); }}
@@ -1003,7 +1009,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
             CoverPip box art, so the chips step to the left of it — 46px pip +
             its 6px inset + a 6px gap — instead of covering the cover. */}
         {/* Not on Most played covers: the play time pill is the point there. */}
-        {playMs == null && ((game.regions?.length || 0) > 0 || (game.languages?.length || 0) > 0) && (
+        {playMs == null && ((game.regions?.length || 0) > 0 || (game.languages?.length || 0) > 0 || inPrefLang) && (
           <div style={{
             position: 'absolute', bottom: '7px', zIndex: 2,
             right: wide && game.has_cover ? '58px' : '7px',
@@ -1014,11 +1020,24 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
             // corner is where the action overlay puts Delete and Versions.
             pointerEvents: focused ? 'none' : 'auto',
           }}>
+            {/* The preferred language's code, when any version of the game
+                speaks it: the one chip that answers the question a reader
+                has, whichever version is the tile. */}
+            {inPrefLang && (
+              <div title={t('tile.versionIn', { language: tLanguage(prefLang) })}
+                style={{
+                  display: 'inline-flex', alignItems: 'center',
+                  padding: '2px 5px', borderRadius: V2.radiusPill,
+                  fontSize: '10px', fontWeight: 700, lineHeight: 1.2, letterSpacing: '0.04em',
+                  ...coverPill(iconDark), color: V2.brandHover,
+                  transition: 'background 0.2s ease, border-color 0.2s ease',
+                }}>{prefLang.toUpperCase()}</div>
+            )}
             {([['regions', game.regions, regionToEmoji],
                ['languages', game.languages, languageToEmoji]] as const)
               .filter(([, vals]) => (vals?.length || 0) > 0)
               .map(([kind, vals, toEmoji]) => (
-                <div key={kind} title={`${kind === 'regions' ? 'Regions' : 'Languages'}: ${vals!.join(', ')}`}
+                <div key={kind} title={`${kind === 'regions' ? t('tile.regions') : t('tile.languages')}: ${vals!.join(', ')}`}
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: '2px',
                     padding: '2px 5px', borderRadius: V2.radiusPill,
@@ -1113,7 +1132,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
                 e.stopPropagation(); subPress.current = false;
                 void showRegionPicker();
               }}
-              title="Versions" className="romm-gt-btn" style={roundBtn(30, 'glass')}>
+              title={t('tile.versions')} className="romm-gt-btn" style={roundBtn(30, 'glass')}>
               <FaGlobe size={13} />
             </div>
           )}
@@ -1215,10 +1234,10 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
     try {
       const ok = await toggleCollectionSync(group.key, next);
       if (ok === false) throw new Error('backend declined');
-      toaster.toast({ title: next ? 'Auto-sync on' : 'Auto-sync off', body: group.label });
+      toaster.toast({ title: next ? t('sync.on') : t('sync.off'), body: group.label });
     } catch (e) {
       setSynced(!next); // revert
-      toaster.toast({ title: 'Sync toggle failed', body: String(e) });
+      toaster.toast({ title: t('sync.toggleFailed'), body: String(e) });
     }
   };
   // Collection actions menu (same as the in-collection header menu): one-shot
@@ -1237,7 +1256,7 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
       for (const g of list) if (g.is_downloaded) libCacheSetDownloaded(g.rom_id, false);
       libCacheDelete(`collection:${group.key}`);
       _broadcastLibRefresh();
-    } catch (e) { toaster.toast({ title: 'Remove failed', body: String(e) }); }
+    } catch (e) { toaster.toast({ title: t('tile.removeFailed'), body: String(e) }); }
   };
   const openMenu = () => {
     const armed = removeArmed.current;
@@ -1246,13 +1265,13 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
         <MenuItem onSelected={async () => {
           const res = await getLibraryGames('collection', group.key).catch(() => null);
           const missing = res?.success ? (res.games || []).filter((g: LibGame) => !g.is_downloaded && !g.no_server_file).map((g: LibGame) => ({ id: g.rom_id, name: g.name })) : [];
-          if (!missing.length) { toaster.toast({ title: 'Nothing to sync', body: 'All games are already downloaded' }); return; }
+          if (!missing.length) { toaster.toast({ title: t('sync.nothing'), body: t('sync.allDownloaded') }); return; }
           // Shared module-level batch: same job key as the collection page, so
           // opening the collection mid-batch shows the running header progress.
           // Toast click reuses the tile's own open handler, so it lands on the
           // collection with the same sibling list the tile would have given it.
           runCollectionBatch(`collection:${group.key}`, missing, () => onOpen(group));
-        }}>{isVirtual ? 'Download missing' : 'Sync missing'}</MenuItem>
+        }}>{isVirtual ? t('grid.downloadMissing') : t('tile.syncMissing')}</MenuItem>
         {!isVirtual && (
           <MenuItem tone="destructive" onSelected={() => {
             if (!armed) {
@@ -1260,7 +1279,7 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
               setTimeout(() => { removeArmed.current = false; }, 4000);
               requestAnimationFrame(openMenu);
             } else { removeArmed.current = false; doTileRemove(); }
-          }}>{armed ? 'Confirm remove' : 'Remove downloaded'}</MenuItem>
+          }}>{armed ? t('grid.confirmRemove') : t('grid.removeDownloaded')}</MenuItem>
         )}
       </Menu>,
     );
@@ -1308,7 +1327,7 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
       onClick={() => onOpen(group)}
       onActivate={onActivate}
       onButtonDown={onBtnDown}
-      onOKActionDescription="Open"
+      onOKActionDescription={t('tile.open')}
       onOptionsButton={toggleSync}
       onOptionsActionDescription={synced ? 'Sync off' : 'Sync'}
       onFocus={() => { setFocused(true); _tileFocusScrub(selfRef.current, group.label); }} onBlur={() => setFocused(false)}
@@ -1376,7 +1395,7 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
               fontSize: '9px', fontWeight: 700, letterSpacing: '0.02em',
               boxShadow: '0 1px 3px rgba(0,0,0,0.5)', pointerEvents: 'auto',
             }}>
-            <FaEllipsisH size={9} /><span>HOLD</span>
+            <FaEllipsisH size={9} /><span>{t('tile.hold')}</span>
           </div>
         )}
       </div>
@@ -1419,16 +1438,16 @@ export const PlatformTile = memo(function PlatformTile({ group, onOpen, focusRef
       // display key — resync_platform resolves either against /api/platforms.
       const res = await resyncPlatform(String(group.slug || group.key));
       if (res?.success) {
-        toaster.toast({ title: `${group.label} synced`, body: res.message || 'No changes' });
+        toaster.toast({ title: t('tile.groupSynced', { name: group.label }), body: res.message || t('tile.noChanges') });
         libCacheDelete(`platform:${group.key}`);
         _broadcastLibRefresh();
       } else if (res?.busy) {
-        toaster.toast({ title: 'Already refreshing', body: 'A library fetch is in progress.' });
+        toaster.toast({ title: t('lib.alreadyRefreshing'), body: t('lib.fetchInProgress') });
       } else {
-        toaster.toast({ title: 'Sync failed', body: res?.message ?? 'Unknown error' });
+        toaster.toast({ title: t('tile.syncFailed'), body: res?.message ?? t('common.unknownError') });
       }
     } catch (e) {
-      toaster.toast({ title: 'Sync failed', body: String(e) });
+      toaster.toast({ title: t('tile.syncFailed'), body: String(e) });
     } finally {
       setResyncing(false);
     }
@@ -1473,7 +1492,7 @@ export const PlatformTile = memo(function PlatformTile({ group, onOpen, focusRef
       ref={setRefs}
       onActivate={onActivate} onClick={() => onOpen(group)}
       onButtonDown={onBtnDown}
-      onOKActionDescription="Open"
+      onOKActionDescription={t('tile.open')}
       onContextMenu={(e: any) => { e.preventDefault(); e.stopPropagation(); openMenu(); }}
       onFocus={() => { setFocused(true); claimFocus(); _tileFocusScrub(selfRef.current, group.label); }}
       onBlur={() => { setFocused(false); releaseFocus(); }}
@@ -1887,7 +1906,7 @@ export function openDiscPicker(romId: number, gameName: string, discs: LocalDisc
     // Default to the remembered region, else the first one.
     const activeName = (last && discs.some((d) => d.name === last)) ? last : discs[0]?.name;
     showModal(
-      <PickerModal title="Select region" items={discs.map((d) => ({
+      <PickerModal title={t('tile.selectRegion')} items={discs.map((d) => ({
         key: d.name, label: regionDisplayLabel(d.name), active: d.name === activeName,
         onSelect: () => runLaunch(romId, gameName, d.name, regionDisplayLabel(d.name), setBusy, onLaunched),
       }))} />
@@ -1900,12 +1919,12 @@ export function openDiscPicker(romId: number, gameName: string, discs: LocalDisc
   // nothing is remembered yet (the implicit first-launch default).
   const m3uActive = !!m3u && (last === m3u.name || !last);
   showModal(
-    <PickerModal title="Select disc" items={[
+    <PickerModal title={t('kit.selectDisc')} items={[
       {
         key: '__all__', label: m3u ? 'Play (all discs, in-game swap)' : 'Play (disc 1)',
         active: m3uActive,
         onSelect: () => runLaunch(romId, gameName, m3u ? m3u.name : null,
-          m3u ? 'All discs' : undefined, setBusy, onLaunched),
+          m3u ? t('discs.all') : undefined, setBusy, onLaunched),
       },
       ...pickable.map((d) => ({
         key: d.name, label: discDisplayLabel(d.name), active: last === d.name,

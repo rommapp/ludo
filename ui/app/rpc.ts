@@ -37,6 +37,7 @@ export const drainNotifications = callable<[], { events: Array<{ kind: string, t
 export const refreshFromRomm = callable<[boolean], any>("refresh_from_romm");
 export const getRegionOrder = callable<[], any>("get_region_order");
 export const setRegionOrder = callable<[string[]], any>("set_region_order");
+export const setPreferredLanguage = callable<[string], any>("set_preferred_language");
 export const rebuildLibrary = callable<[], any>("rebuild_library");
 // Re-reads one platform and reconciles that slice. Takes a slug (what the
 // platform groups are keyed by) or a numeric id.

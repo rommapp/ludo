@@ -44,6 +44,14 @@ from .release_token import release_token
 # keeps ~/.config/ludo; it shares nothing with the GTK app.
 from romm_sync_engine import paths as _paths  # noqa: E402
 from romm_sync_engine import events as _events  # noqa: E402
+# The one collection Ludo keeps for itself: what is downloaded on this
+# machine. Keyed apart from RomM's names and base64 ids, so the sync and
+# delete paths that go to the server never see it as one of theirs.
+INSTALLED_KEY = 'ludo:installed'
+INSTALLED_LABEL = 'Installed'
+# The language a device prefers a game in until its user picks one in
+# Settings ▸ Region order ▸ Preferred language: none, the region order alone.
+DEFAULT_LANGUAGE = ''
 from romm_sync_engine import profiles as _profiles  # noqa: E402
 from romm_sync_engine import structured_log as _slog  # noqa: E402
 from romm_sync_engine.platform_extensions import extensions_for  # noqa: E402
@@ -81,7 +89,8 @@ except ImportError as e:
 try:
     from romm_sync_engine.sync_core import (
         SettingsManager, RomMClient, RetroArchInterface, DEVICE_CAPABILITIES,
-        AutoSyncManager, CollectionSyncManager, filename_region_rank, ALL_REGION_NAMES,
+        AutoSyncManager, CollectionSyncManager, filename_version_key, ALL_REGION_NAMES,
+        LANGUAGE_NAMES, version_languages, version_regions,
         BiosTrackingManager, ROM_TRIM_FIELDS, LIBRARY_PAGE_SIZE,
         SteamShortcutManager, CoverArtManager,
         build_sync_status, is_path_validly_downloaded, detect_retrodeck,
@@ -173,7 +182,10 @@ snapshot_file = CONFIG_DIR / 'library_snapshot.json'
 # its count forever, so nothing would ever heal it. Hence a bump rather than a
 # migration: the grouping cannot be redone from the persisted rows, because the
 # siblings it would need were folded away when the snapshot was written.
-SNAPSHOT_SCHEMA = 4  # 4: rows and versions carry has_file_on_disk
+# 5: rows carry `all_languages`/`all_regions` across their versions, for the
+# language chip and filter; a schema-4 snapshot has them on no row, and they
+# would trickle in with the incremental refresh like the flags of schema 2.
+SNAPSHOT_SCHEMA = 5
 
 
 def _seed_snapshot(server_url):
@@ -1141,6 +1153,7 @@ class LudoBackend:
         # fetch_switch_add_on is downloading for that game.
         self._switch_fetch_state = {}
         RomMClient.region_order_source = self._saved_region_order
+        RomMClient.language_source = self._saved_language
         logging.info(f"Ludo backend {self._host.version} on host "
                      f"{self._host.name!r} (updates from {self._host.asset_suffix})")
 
@@ -3851,7 +3864,10 @@ class LudoBackend:
             saved = self._saved_region_order()
             start = saved or server
             return {'success': True, 'follow': not saved, 'server': server,
-                    'order': start + [n for n in ALL_REGION_NAMES if n not in start]}
+                    'order': start + [n for n in ALL_REGION_NAMES if n not in start],
+                    'language': self._saved_language(),
+                    'languages': [{'code': c, 'name': names[0]}
+                                  for c, names in LANGUAGE_NAMES.items()]}
         except Exception as e:
             logging.error(f"get_region_order error: {e}", exc_info=True)
             return {'success': False, 'message': str(e)}
@@ -3864,6 +3880,34 @@ class LudoBackend:
             return {'success': True, 'follow': not names}
         except Exception as e:
             logging.error(f"set_region_order error: {e}", exc_info=True)
+            return {'success': False, 'message': str(e)}
+
+    def _saved_language(self):
+        """The language this device prefers a game in, as a LANGUAGE_NAMES code;
+        '' means none. Unset reads as DEFAULT_LANGUAGE; a user who picks "None"
+        is remembered as '', not as unset, so a non-empty default can be
+        overridden."""
+        try:
+            raw = self._settings.get('Library', 'language', None)
+        except Exception:
+            return DEFAULT_LANGUAGE
+        if raw is None:
+            return DEFAULT_LANGUAGE
+        code = str(raw).strip().lower()
+        return code if code in LANGUAGE_NAMES else ''
+
+    async def set_preferred_language(self, code=''):
+        """Settings ▸ Region order ▸ Preferred language. The library is grouped
+        with the tile chosen by this, so the caller rebuilds it afterwards, as
+        it does for the region order."""
+        try:
+            code = str(code or '').strip().lower()
+            if code and code not in LANGUAGE_NAMES:
+                return {'success': False, 'message': f'Unknown language {code!r}'}
+            self._settings.set('Library', 'language', code)
+            return {'success': True, 'language': code}
+        except Exception as e:
+            logging.error(f"set_preferred_language error: {e}", exc_info=True)
             return {'success': False, 'message': str(e)}
 
     async def get_screenshot_mode(self):
@@ -4267,6 +4311,12 @@ class LudoBackend:
         """
         try:
             import shutil
+            if mode == 'collection' and collection_name == INSTALLED_KEY:
+                # Everything on the machine at once is not a collection's
+                # worth of files; a game goes from its page, a platform's
+                # worth from the platform.
+                logging.info("Installed is not a collection whose games are removed together")
+                return False
             logging.info(f"Starting ROM deletion for {mode}: {collection_name}")
 
             download_dir = Path(self._settings.get('Download', 'rom_directory',
@@ -7734,6 +7784,32 @@ class LudoBackend:
         label = str(g.get('platform') or g.get('platform_name') or '').lower()
         return any(h in label for h in _NINTENDO_NAME_HINTS)
 
+    def _installed_games(self) -> list:
+        """What can be played on this machine: a game whose file is here.
+        The Installed collection's rows."""
+        return [g for g in self._visible_games() if g.get('is_downloaded')]
+
+    def _installed_group(self) -> dict:
+        """The Installed collection as the Collections tab lists one: Ludo's
+        own, computed here from the library, never on the server. Listed
+        among the virtual collections, which the UI neither syncs nor
+        downloads: everything in it is already here. The mosaic shows the
+        latest downloads, as Home's Recently Downloaded row does."""
+        games = self._installed_games()
+
+        def _when(g):
+            try:
+                lp = g.get('local_path')
+                return Path(lp).stat().st_mtime if lp else 0.0
+            except Exception:
+                return 0.0
+        latest = sorted(games, key=_when, reverse=True)
+        covers = [g['cover_path'] for g in latest if g.get('cover_path')][:4]
+        return {'key': INSTALLED_KEY, 'label': INSTALLED_LABEL,
+                'count': len(games), 'downloaded': len(games),
+                'kind': 'virtual', 'covers': covers, 'virtual': True,
+                'local': True, 'synced': False}
+
     def _visible_games(self, games=None) -> list:
         """The library entries the UI is allowed to paint.
 
@@ -8208,6 +8284,22 @@ class LudoBackend:
             v = [x for x in (rom.get(k) or []) if x]
             if v:
                 flags[k] = v
+        # What every version of the game speaks and where it was released,
+        # when the other versions add to this one's: the language chip and
+        # the grids' language filter ask about the game, not about the
+        # version that happens to be its tile. Normalised (codes, names in
+        # lower case) so the UI compares them without knowing which form RomM
+        # sent. Left out when this version alone says it all.
+        versions = ([rom] + list(rom.get('_sibling_files') or [])
+                    + list(rom.get('_region_save_siblings') or [])
+                    + list(rom.get('sibling_roms') or [])
+                    + [{'fs_name': f.get('file_name')} for f in (rom.get('files') or [])
+                       if isinstance(f, dict) and f.get('file_name')])
+        for k, union in (('all_languages', version_languages),
+                         ('all_regions', version_regions)):
+            every = union(versions)
+            if every and every != union([rom]):
+                flags[k] = every
         # Only kept when true, like the flags above.
         if _no_server_file(rom):
             flags['no_server_file'] = True
@@ -8831,8 +8923,10 @@ class LudoBackend:
                     # First is what a plain Play boots and what the picker
                     # defaults to, so the server's preferred region goes first.
                     ranks = getattr(self._romm_client, 'region_ranks', dict)()
-                    if isinstance(ranks, dict) and ranks:
-                        games = sorted(games, key=lambda f: filename_region_rank(f.name, ranks))
+                    lang = self._saved_language()
+                    if (isinstance(ranks, dict) and ranks) or lang:
+                        games = sorted(games, key=lambda f: filename_version_key(
+                            f.name, ranks if isinstance(ranks, dict) else {}, lang))
                     return [{'name': f.name, 'path': str(f),
                              'is_m3u': False, 'is_region': True} for f in games]
                 if len(games) == 1:
@@ -9112,8 +9206,11 @@ class LudoBackend:
                 # can't be browsed without the server. Show none rather than
                 # tiles that error on open — the platform view (downloaded-only)
                 # is the offline browse path.
+                # Installed is the one collection that needs no server, so it
+                # stays when the others cannot be listed.
                 if self._is_offline():
-                    return {'success': True, 'mode': mode, 'groups': [],
+                    return {'success': True, 'mode': mode,
+                            'groups': [self._installed_group()],
                             'library_ready': ready}
                 actively = (self._settings.get('Collections', 'actively_syncing', '')
                             if self._settings else '')
@@ -9188,6 +9285,9 @@ class LudoBackend:
                                         'virtual': True,
                                         'synced': vid in synced_set})
                     vgroups.sort(key=lambda x: (x['label'] or '').lower())
+                # Ludo's own, first in the section, whatever the toggle says
+                # about RomM's: it is about this machine, not the server.
+                groups.append(self._installed_group())
                 groups.extend(vgroups)
                 return {'success': True, 'mode': mode, 'groups': groups,
                         'library_ready': ready}
@@ -9264,6 +9364,10 @@ class LudoBackend:
     async def get_library_games(self, mode: str, key: str):
         """Return the games for a group (platform name or collection name)."""
         try:
+            if mode == 'collection' and key == INSTALLED_KEY:
+                games = [self._serialize_game(g) for g in self._installed_games()]
+                games.sort(key=lambda x: (x.get('name') or '').lower())
+                return {'success': True, 'games': games}
             if mode == 'collection':
                 # Regular and smart collections are name-keyed; smart ids
                 # collide with regular ones, so the fetch must go through the

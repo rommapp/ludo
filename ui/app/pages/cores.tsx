@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { _forceGamepadFocus } from "../shell";
 import { downloadCore, getCoreMappings, getDownloadableCores, setCoreOverride } from "../rpc";
 import { GameActionButton, PlatformIcon, UserMenuRow, V2SearchField, V2SettingsRow, V2SettingsSection, MODAL_SCRIM_INSET} from "../kit";
@@ -113,7 +114,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           {match('auto') && (
             <UserMenuRow
               icon={!current ? <FaCheck size={13} /> : <FaUndo size={13} />}
-              label={`Auto${row?.retrodeck_default ? `  ·  ${row.retrodeck_default}` : (row?.resolved_core ? `  ·  ${row.resolved_core}` : '')}`}
+              label={`${t('cores.auto')}${row?.retrodeck_default ? `  ·  ${row.retrodeck_default}` : (row?.resolved_core ? `  ·  ${row.resolved_core}` : '')}`}
               onSelect={() => pick('')} />
           )}
           {rdOrdered.length > 0 && <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />}
@@ -125,7 +126,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
               <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
               <div style={{ padding: '8px 10px', fontSize: '11.5px', color: V2.fgMuted, lineHeight: 1.45 }}>
                 {suggested.length > 0
-                  ? 'No installed core runs this platform — download one below.'
+                  ? t('cores.noneDownloadBelow')
                   /* Nothing to offer: either Ludo can't install cores here at all
                      (RetroDECK, unsupported arch, read-only cores dir) or the
                      buildbot has none for this platform. Both end the same way —
@@ -135,10 +136,10 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
                      flatpak, so its Online Updater can't write there either —
                      pointing at it would just be a second dead end. */
                   : noDownloadKind === 'retrodeck'
-                    ? 'No installed core runs this platform. RetroDECK ships a fixed core set that neither Ludo nor its own updater can add to, so there is nothing to install here — this platform needs a separate RetroArch to run.'
+                    ? t('cores.noneRetroDeck')
                     : !canDownload
-                    ? `No installed core runs this platform, and Ludo can't install one${noDownloadReason ? ` — ${noDownloadReason}` : ''}. Add a core from RetroArch itself (Main Menu ▸ Online Updater ▸ Core Downloader), then come back and pin it here.`
-                    : 'No installed core runs this platform, and the libretro buildbot has none to offer for it. Check RetroArch\'s own Core Downloader (Main Menu ▸ Online Updater) — if it isn\'t there either, this platform has no libretro core.'}
+                    ? t('cores.noneCannotInstall', { reason: noDownloadReason ? ` — ${noDownloadReason}` : '' })
+                    : t('cores.noneOnBuildbot')}
               </div>
             </>
           )}
@@ -148,7 +149,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
           <UserMenuRow
             icon={<FaLayerGroup size={13} />}
-            label={showAll ? 'Show only cores for this platform' : 'Show all installed cores'}
+            label={showAll ? t('cores.showOnlyPlatform') : t('cores.showAllInstalled')}
             onSelect={() => setShowAll((v) => !v)} />
           {others.length > 0 && (
             <>
@@ -156,7 +157,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
               <div style={{
                 fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em',
                 color: V2.fgMuted, padding: '6px 8px 4px',
-              }}>Other installed cores · not for this platform</div>
+              }}>{t('cores.otherInstalled')}</div>
             </>
           )}
           {others.map(coreRow)}
@@ -168,7 +169,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
               <div style={{
                 fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em',
                 color: V2.fgMuted, padding: '6px 8px 4px',
-              }}>Available to download</div>
+              }}>{t('cores.availableToDownload')}</div>
             </>
           )}
           {suggested.map(downloadRow)}
@@ -190,36 +191,36 @@ function NoEmulatorSection({ status }: { status: EmuStatus }) {
   // becomes an explanation rather than a button that could only fail.
   const canInstall = status.install.available;
   return (
-    <V2SettingsSection title="Emulator">
+    <V2SettingsSection title={t('cores.emulator')}>
       <V2SettingsRow icon={<FaGamepad size={16} />}
-        title={install.active ? 'Installing RetroArch…' : 'No emulator installed'}
+        title={install.active ? t('cores.installingRetroArch') : t('emu.noneInstalled')}
         subtitle={install.active
-          ? [install.phase || 'Installing', install.pct != null ? `${install.pct}%` : '',
+          ? [install.phase || t('cores.installing'), install.pct != null ? `${install.pct}%` : '',
              installSize(install)].filter(Boolean).join(' · ')
-            || 'This takes a few minutes.'
+            || t('cores.takesMinutes')
           : install.error
             ? install.error
             : canInstall
-              ? 'Ludo needs RetroArch or RetroDECK to launch games.'
-              : `Ludo needs RetroArch or RetroDECK to launch games. ${status.install.reason || 'Install one, then re-check.'}`}
+              ? t('cores.needsEmulator')
+              : `${t('cores.needsEmulator')} ${status.install.reason || t('cores.installThenRecheck')}`}
         onClick={install.active || !canInstall ? undefined : startEmulatorInstall}
         right={install.active
           ? <FaSync size={15} style={{ animation: 'spin 1s linear infinite', color: V2.fgMuted }} />
           : canInstall
-            ? <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>Install</span>
+            ? <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>{t('port.install')}</span>
             : null} />
       {/* Only worth suggesting where a flatpak install is actually possible —
           the reasons canInstall is false here are Windows, no flatpak, or root. */}
       {canInstall && <V2SettingsRow icon={<FaInfoCircle size={15} />}
-        title="Prefer RetroDECK?"
-        subtitle="Install net.retrodeck.retrodeck from Flathub yourself."
-        right={<span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>Re-check</span>}
+        title={t('cores.preferRetroDeck')}
+        subtitle={t('cores.preferRetroDeckHint')}
+        right={<span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>{t('cores.recheck')}</span>}
         onClick={() => loadEmulatorStatus(true)} />}
       {/* Without the RetroDECK row there is nothing to re-detect with, and
           installing outside Ludo is exactly what needs a re-check. */}
       {!canInstall && <V2SettingsRow icon={<FaSync size={15} />}
-        title="Re-check"
-        subtitle="Look for an emulator again."
+        title={t('cores.recheck')}
+        subtitle={t('cores.recheckHint')}
         onClick={() => loadEmulatorStatus(true)} />}
     </V2SettingsSection>
   );
@@ -271,7 +272,7 @@ export function CoresPage() {
       if (r?.success && r.mapping) {
         setRows((prev) => prev.map((x) => x.slug === slug ? { ...r.mapping } : x));
       }
-    } catch { toaster.toast({ title: 'Core override', body: 'Could not save change' }); }
+    } catch { toaster.toast({ title: t('cores.override'), body: t('cores.couldNotSave') }); }
   };
 
   // Fetch a core, then pin it for this platform — picking a core you just
@@ -279,18 +280,18 @@ export function CoresPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const install = async (row: any, core: string) => {
     setBusy(row.slug);
-    toaster.toast({ title: 'Emulator core', body: `Downloading ${core}…` });
+    toaster.toast({ title: t('cores.emulatorCore'), body: t('cores.downloadingCore', { core }) });
     try {
       const r = await downloadCore(core);
       if (r?.success) {
-        toaster.toast({ title: 'Emulator core', body: `${core} installed` });
+        toaster.toast({ title: t('cores.emulatorCore'), body: t('cores.coreInstalled', { core }) });
         await apply(row.slug, core);
         await load();   // the installed-core list grew
       } else {
-        toaster.toast({ title: 'Emulator core', body: r?.message || `Could not download ${core}` });
+        toaster.toast({ title: t('cores.emulatorCore'), body: r?.message || t('cores.couldNotDownload', { core }) });
       }
     } catch {
-      toaster.toast({ title: 'Emulator core', body: `Could not download ${core}` });
+      toaster.toast({ title: t('cores.emulatorCore'), body: t('cores.couldNotDownload', { core }) });
     } finally { setBusy(null); }
   };
 
@@ -301,7 +302,7 @@ export function CoresPage() {
       onDownload={(c) => install(row, c)} />);
 
   const badge = (row: any) => {
-    const labelFor: Record<string, string> = { override: 'pinned', retrodeck: 'RetroDECK', guess: 'auto', standalone: 'standalone', none: '—' };
+    const labelFor: Record<string, string> = { override: t('cores.pinned'), retrodeck: 'RetroDECK', guess: t('cores.autoLower'), standalone: t('cores.standalone'), none: '—' };
     const color = row.source === 'override' ? V2.brandHover : (row.source === 'none' ? V2.danger : V2.fgMuted);
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -324,7 +325,7 @@ export function CoresPage() {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
         <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
-        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>Emulator Cores</div>
+        <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('cores.title')}</div>
       </div>
 
       {/* Stale folders used to be warned about here; they now live in
@@ -333,38 +334,38 @@ export function CoresPage() {
       {/* Nothing installed: the per-platform list would be a wall of "no core"
           rows that can't be resolved, so it collapses to the install prompt. */}
       {emu && !emu.installed ? <NoEmulatorSection status={emu} /> : (
-      <V2SettingsSection title="Per-platform core">
+      <V2SettingsSection title={t('cores.perPlatform')}>
         {!loading && listUnavailable && (
           <V2SettingsRow icon={<FaPuzzlePiece size={16} />}
-            title="Online core list not available"
-            subtitle="Showing the cores already installed. Ludo will try again in a few minutes." />
+            title={t('cores.listUnavailable')}
+            subtitle={t('cores.listUnavailableHint')} />
         )}
         {loading ? (
-          <V2SettingsRow icon={<FaPuzzlePiece size={16} />} title="Loading cores…" />
+          <V2SettingsRow icon={<FaPuzzlePiece size={16} />} title={t('cores.loading')} />
         ) : rows.length === 0 ? (
           <V2SettingsRow icon={<FaPuzzlePiece size={16} />}
-            title="No platforms detected yet"
-            subtitle="Open the Game Browser once to load your library." />
+            title={t('cores.noPlatforms')}
+            subtitle={t('cores.noPlatformsHint')} />
         ) : rows.map((row) => (
           <V2SettingsRow key={row.slug}
             bareIcon
             icon={<PlatformIcon slug={row.slug} size={28} />}
             title={row.platform_name}
             subtitle={busy === row.slug
-              ? 'Downloading core…'
+              ? t('cores.downloadingCoreShort')
               : row.standalone
                 ? (row.standalone.installed
                   ? `${row.standalone.name} runs this platform on its own — no core needed`
                   : `${row.standalone.name} not found on this device`)
               : row.source === 'none'
                 ? ((row.download_candidates || []).length
-                  ? `No core installed — A to download ${row.download_candidates[0]}`
+                  ? t('cores.noneDownload', { core: row.download_candidates[0] })
                   : noDownloadReason
-                    ? `No core installed — ${noDownloadReason}`
-                    : 'No core installed — A to pick one')
+                    ? t('cores.noneReason', { reason: noDownloadReason })
+                    : t('cores.nonePick'))
                 : row.source === 'override'
-                  ? 'Pinned by you — A to change or reset to auto'
-                  : 'Auto-resolved — A to pin a specific core'}
+                  ? t('cores.pinnedByYou')
+                  : t('cores.autoResolved')}
             onClick={() => { if (!row.standalone) openPicker(row); }}
             right={badge(row)} />
         ))}

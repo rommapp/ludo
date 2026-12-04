@@ -176,3 +176,38 @@ async def test_picker_counts_this_version_once_its_own_file_is_here(b):
     b._games_index = lambda: {9: g}
     r = await b.get_local_siblings(9)
     assert sorted(r['downloaded_ids']) == [6, 9]
+
+
+def test_folder_boots_the_preferred_language_first(b, tmp_path):
+    d = tmp_path / 'G'
+    d.mkdir()
+    for n in ('G (USA).nds', 'G (Europe) (En,Fr,De).nds', 'G (Spain).nds'):
+        (d / n).write_bytes(b'x')
+    b._romm_client.region_ranks.return_value = {'usa': 0, 'spain': 1, 'europe': 2}
+    b._settings.get.side_effect = lambda s, k, d=None: {'language': 'fr'}.get(k, d)
+    assert [g['name'] for g in b._list_local_discs(str(d))] == [
+        'G (Europe) (En,Fr,De).nds', 'G (USA).nds', 'G (Spain).nds']
+    b._settings.get.side_effect = lambda s, k, d=None: {'language': ''}.get(k, d)
+    assert b._list_local_discs(str(d))[0]['name'] == 'G (USA).nds'
+
+
+async def test_preferred_language_setting(b):
+    from romm_sync_engine.sync_core import RomMClient
+    from ludo_app.backend import DEFAULT_LANGUAGE
+    saved = {}
+    b._settings.set.side_effect = lambda s, k, v: saved.__setitem__(k, v)
+    b._settings.get.side_effect = lambda s, k, d=None: saved.get(k, d)
+    # Unset is the default; a chosen "none" is remembered as none.
+    assert b._saved_language() == DEFAULT_LANGUAGE
+    assert (await b.set_preferred_language(''))['success'] and b._saved_language() == ''
+    assert (await b.set_preferred_language('DE'))['language'] == 'de' and b._saved_language() == 'de'
+    assert not (await b.set_preferred_language('xx'))['success'] and b._saved_language() == 'de'
+    RomMClient.language_source = b._saved_language
+    try:
+        assert RomMClient.preferred_language() == 'de'
+    finally:
+        RomMClient.language_source = None
+    b._romm_client = mock.MagicMock()
+    b._romm_client.server_regions.return_value = ['Japan']
+    r = await b.get_region_order()
+    assert r['language'] == 'de' and {'code': 'fr', 'name': 'French'} in r['languages']

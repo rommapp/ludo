@@ -1,5 +1,6 @@
 import { cloneElement, useEffect, useRef, useState } from "react";
 import { finishOnboarding, getConfig, getProfiles, getRommLogo, getSteamTileStatus, pairDevice, repairEmulatorPaths, saveConfig, setDeviceNameRpc, setLibraryPaths, setSteamTile, testRommConnection } from "../rpc";
+import { t } from "../i18n";
 import { FileSelectionType, Focusable, Navigation, host, openFilePicker, showModal, ModalRoot, GamepadButton } from "@ludo/host";
 import { toaster } from "../toast";
 import { V2 } from "../theme";
@@ -68,11 +69,11 @@ export function FoldersSection() {
           default_paths: r.default_paths || status.default_paths || {},
           expected_paths: r.expected_paths || status.expected_paths || {},
         });
-        toaster.toast({ title: 'Folders', body: value ? 'Folder updated' : 'Back to auto-detect' });
+        toaster.toast({ title: t('folders.title'), body: value ? t('folders.updated') : t('folders.backToAuto') });
       } else {
-        toaster.toast({ title: 'Folders', body: r?.message || 'Could not save that folder' });
+        toaster.toast({ title: t('folders.title'), body: r?.message || t('folders.couldNotSave') });
       }
-    } catch { toaster.toast({ title: 'Folders', body: 'Could not save that folder' }); }
+    } catch { toaster.toast({ title: t('folders.title'), body: t('folders.couldNotSave') }); }
     finally { setBusy(null); }
   };
 
@@ -91,10 +92,10 @@ export function FoldersSection() {
       if (r?.success) {
         await loadEmulatorStatus(true);
         if (!r.repaired?.length) {
-          toaster.toast({ title: 'Folders', body: 'Nothing to change here' });
+          toaster.toast({ title: t('folders.title'), body: t('folders.nothingToChange') });
         }
-      } else toaster.toast({ title: 'Folders', body: r?.message || 'Could not update' });
-    } catch { toaster.toast({ title: 'Folders', body: 'Could not update' }); }
+      } else toaster.toast({ title: t('folders.title'), body: r?.message || t('folders.couldNotUpdate') });
+    } catch { toaster.toast({ title: t('folders.title'), body: t('folders.couldNotUpdate') }); }
     finally { setBusy(null); }
   };
 
@@ -123,35 +124,34 @@ export function FoldersSection() {
     const bad = staleFor(kind);
     return (
       <V2CardRow key={kind} icon={icon} danger={!!bad} title={label} focusable
-        subtitle={busy === kind ? 'Saving…' : bad ? (
+        subtitle={busy === kind ? t('folders.saving') : bad ? (
           <span>
             {bad.reason} · <span style={{ textDecoration: 'line-through', opacity: 0.7 }}>{bad.value}</span>
-            {' → '}<span style={{ color: V2.fg2 }}>{bad.suggested || 'auto-detect'}</span>
+            {' → '}<span style={{ color: V2.fg2 }}>{bad.suggested || t('folders.autoDetect')}</span>
             {kind === 'bios' ? (
               // Fix redirects where BIOS files GO; it moves nothing. Saying so
               // matters when the old folder holds thousands of them.
-              <span> · A sends new BIOS files to your emulator instead. Files
-                already in that folder stay where they are.</span>
-            ) : ' · A to fix'}
+              <span> · {t('folders.biosFixExplains')}</span>
+            ) : ` · ${t('folders.aToFix')}`}
           </span>
         ) : (
           <span style={{ wordBreak: 'break-all' }}>
-            {inUse || 'Not set'}
+            {inUse || t('folders.notSet')}
             <span style={{ color: V2.fgFaint }}>
-              {'  ·  '}{owned ? 'set in RetroArch, change it there' : configured ? hint
-                : inUse ? 'detected automatically'
+              {'  ·  '}{owned ? t('folders.setInRetroArch') : configured ? hint
+                : inUse ? t('folders.detected')
                   // Nothing set and nothing detected. "set by you" was plainly
                   // wrong here — it read "Not set · set by you" — and so was
                   // implying a problem: the BIOS folder is legitimately empty
                   // until the emulator's own one is known.
-                  : 'Ludo will use your emulator\u2019s own folder'}
+                  : t('folders.emulatorsOwn')}
             </span>
           </span>
         )}
         onClick={busy || (owned && !bad) ? undefined
           : () => (bad ? fixStale(bad) : openActions(kind, label, inUse))}
         right={bad
-          ? <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>Fix</span>
+          ? <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>{t('emu.fix')}</span>
           : owned ? undefined : <FaChevronRight size={12} style={{ color: V2.fgFaint }} />} />
     );
   };
@@ -163,7 +163,7 @@ export function FoldersSection() {
 
   // kind is retrodeck | flatpak | snap | native — the last three are all
   // RetroArch, so name the flavour rather than dropping it.
-  const emuTitle = !status.installed ? 'No emulator found'
+  const emuTitle = !status.installed ? t('folders.noEmulator')
     : status.kind === 'retrodeck' ? 'RetroDECK'
       : status.kind === 'flatpak' ? 'RetroArch (Flatpak)'
         : status.kind === 'snap' ? 'RetroArch (Snap)'
@@ -178,32 +178,32 @@ export function FoldersSection() {
   const emulatorsRow = (
     <V2CardRow key="emulators" icon={<FaGamepad size={15} />}
       danger={!status.installed && !installedNames.length}
-      title="Emulators"
+      title={t('folders.emulators')}
       subtitle={installedNames.length ? installedNames.join(' · ')
-        : 'No emulator found — install RetroArch or RetroDECK to play these games.'}
+        : t('folders.noEmulatorInstall')}
       onClick={() => libNavigate('/romm-sync-emulators')}
       right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />} />
   );
 
   const rows = [
     emulatorsRow,
-    row('roms', 'ROM folder', <FaBoxOpen size={15} />, 'set by you'),
-    row('saves', 'Save folder', <FaSave size={15} />, 'set by you'),
-    row('bios', 'BIOS folder', <FaPuzzlePiece size={15} />, 'set by you'),
+    row('roms', t('folders.romFolder'), <FaBoxOpen size={15} />, t('folders.setByYou')),
+    row('saves', t('folders.saveFolder'), <FaSave size={15} />, t('folders.setByYou')),
+    row('bios', t('folders.biosFolder'), <FaPuzzlePiece size={15} />, t('folders.setByYou')),
     (exeOverride || exeStale) ? (
       <V2CardRow key="exe" icon={<FaGamepad size={15} />} danger={!!exeStale}
-        title="Emulator path"
-        subtitle={busy === 'exe' ? 'Saving…' : exeStale
-          ? `${exeStale.reason} · ${exeStale.value} · A to clear and auto-detect`
-          : `${exeOverride}  ·  overriding auto-detection — A to clear`}
+        title={t('folders.emulatorPath')}
+        subtitle={busy === 'exe' ? t('folders.saving') : exeStale
+          ? `${exeStale.reason} · ${exeStale.value} · ${t('folders.aToClearAuto')}`
+          : `${exeOverride}  ·  ${t('folders.overriding')}`}
         onClick={busy ? undefined : () => (exeStale ? fixStale(exeStale) : write('exe', ''))}
         right={<span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>
-          {exeStale ? 'Fix' : 'Clear'}</span>} />
+          {exeStale ? t('emu.fix') : t('folders.clear')}</span>} />
     ) : null,
     stale.length > 1 ? (
       <V2CardRow key="all" icon={<FaCheck size={15} />}
-        title={busy === 'all' ? 'Fixing all…' : 'Fix all'}
-        subtitle={`Point all ${stale.length} back at your emulator.`}
+        title={busy === 'all' ? t('folders.fixingAll') : t('emu.fixAll')}
+        subtitle={t('folders.pointAllBack', { count: stale.length })}
         onClick={busy ? undefined : async () => {
           setBusy('all');
           try {
@@ -215,7 +215,7 @@ export function FoldersSection() {
   ].filter(Boolean) as any[];
 
   return (
-    <V2SettingsSection title="Emulator & folders">
+    <V2SettingsSection title={t('folders.section')}>
       {/* One card, not one per folder: these are a single answer to "what did
           Ludo find and where does my library live", and reading them as a block
           is the point. Hairlines instead of gaps, and the first/last rows are
@@ -284,16 +284,16 @@ function FolderActionsModal({ label, current, def, isDefault, onChoose, onReset,
             <div style={{ fontSize: '14px', fontWeight: 700, lineHeight: 1.3 }}>{label}</div>
             <div style={{
               fontSize: '11px', color: V2.fgMuted, marginTop: '3px', wordBreak: 'break-all',
-            }}>{current || 'Not set'}</div>
+            }}>{current || t('folders.notSet')}</div>
           </div>
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />
-          <UserMenuRow icon={<FaBoxOpen size={14} />} label="Choose a folder…"
+          <UserMenuRow icon={<FaBoxOpen size={14} />} label={t('folders.chooseFolder')}
             onSelect={() => act(onChoose)} />
           {/* Only when it would actually change something — a reset that is a
               no-op is noise, and worse, it implies the current value is wrong. */}
           {!isDefault && (
             <UserMenuRow icon={<FaUndo size={14} />}
-              label={def ? 'Use the default folder' : 'Back to auto-detect'}
+              label={def ? t('folders.useDefault') : t('folders.backToAuto')}
               onSelect={() => act(onReset)} />
           )}
           {!isDefault && def && (
@@ -583,7 +583,7 @@ export function SetupWizard() {
   const doTest = async () => {
     setTesting(true); setTestResult(null);
     try { setTestResult(await testRommConnection(url.trim(), username.trim(), password)); }
-    catch { setTestResult({ success: false, message: 'Test failed unexpectedly.' }); }
+    catch { setTestResult({ success: false, message: t('wizard.testFailed') }); }
     finally { setTesting(false); }
   };
 
@@ -600,16 +600,16 @@ export function SetupWizard() {
           // The connect now runs on the sync thread, so it is still going when
           // we get here — on a large library, for minutes. Say so rather than
           // letting the next steps imply the library is already there.
-          setTestResult({ success: true, message: 'Paired — loading your library in the background.' });
+          setTestResult({ success: true, message: t('wizard.pairedLoading') });
         } else if (!r?.success) {
-          setTestResult({ success: true, message: 'Paired — the server isn\'t answering yet, but that can settle on its own.' });
+          setTestResult({ success: true, message: t('wizard.pairedNotAnswering') });
         }
         next();
       } else {
-        setTestResult({ success: false, message: r?.message || 'Pairing failed.' });
+        setTestResult({ success: false, message: r?.message || t('wizard.pairingFailed') });
       }
     } catch {
-      setTestResult({ success: false, message: 'Pairing failed.' });
+      setTestResult({ success: false, message: t('wizard.pairingFailed') });
     } finally { setPairing(false); }
   };
 
@@ -625,9 +625,7 @@ export function SetupWizard() {
       setPaired(true);
       setTestResult({
         success: true,
-        message: r?.connecting
-          ? 'Paired — loading your library in the background.'
-          : 'Paired.',
+        message: r?.connecting ? t('wizard.pairedLoading') : t('wizard.pairedDot'),
       });
     },
   );
@@ -664,10 +662,10 @@ export function SetupWizard() {
         // so an unpaired QR run can only bail out.
         if (!paired) {
           const r = mode === 'qr'
-            ? { paired: false, message: 'Scan the QR code to finish pairing.' }
+            ? { paired: false, message: t('wizard.scanToFinish') }
             : await pairDevice(url.trim(), pairCode.trim());
           if (!r?.paired) {
-            toaster.toast({ title: 'Ludo', body: r?.message || 'Pairing failed.' });
+            toaster.toast({ title: 'Ludo', body: r?.message || t('wizard.pairingFailed') });
             return;
           }
         }
@@ -681,7 +679,7 @@ export function SetupWizard() {
           await setDeviceNameRpc(deviceName.trim() || deviceNameDefault);
         } catch (e) {
           console.error('[RomM] wizard paired-finish', e);
-          toaster.toast({ title: 'Ludo', body: 'Saved, but your folders may need checking in Settings.' });
+          toaster.toast({ title: 'Ludo', body: t('wizard.savedCheckFolders') });
         }
         // Only now — after the folders are written and the platform switches
         // are in — is it safe to let the library walk go. It reads the ROM
@@ -692,10 +690,10 @@ export function SetupWizard() {
       } else {
         const dev = deviceName.trim() || deviceNameDefault;
         const r = await saveConfig(url.trim(), username.trim(), password, romDir.trim(), saveDir.trim(), dev, biosDir.trim());
-        if (r?.success) { toaster.toast({ title: 'Ludo', body: 'Connected!' }); finish(); }
-        else toaster.toast({ title: 'Ludo', body: r?.error || 'Failed to save configuration.' });
+        if (r?.success) { toaster.toast({ title: 'Ludo', body: t('wizard.connected') }); finish(); }
+        else toaster.toast({ title: 'Ludo', body: r?.error || t('wizard.saveFailed') });
       }
-    } catch { toaster.toast({ title: 'Ludo', body: 'Something went wrong.' }); }
+    } catch { toaster.toast({ title: 'Ludo', body: t('wizard.somethingWrong') }); }
     finally { setBusy(false); }
   };
 
@@ -744,7 +742,7 @@ export function SetupWizard() {
     const p = cloneElement(primary, { focusRef: pRef, onFocused: touch, onBlurred: touch });
     return (
       <Focusable noFocusRing flow-children="horizontal" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginTop: '8px' }}>
-        <GameActionButton variant="surface" label="Back" icon={<FaChevronLeft size={13} />} onClick={back}
+        <GameActionButton variant="surface" label={t('common.back')} icon={<FaChevronLeft size={13} />} onClick={back}
           onBlurred={touch}
           onFocused={() => {
             const fromOutside = Date.now() - footerTouch.current > 250;
@@ -831,16 +829,16 @@ export function SetupWizard() {
           {cur === 'welcome' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', textAlign: 'center' }}>
               {logo && <img className="wiz-logo" src={logo} style={{ width: '96px', height: '96px', objectFit: 'contain' }} />}
-              <div style={{ fontSize: '28px', fontWeight: 800, letterSpacing: '-0.01em' }}>Welcome to Ludo</div>
+              <div style={{ fontSize: '28px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('wizard.welcome')}</div>
               <div style={{ fontSize: '14px', color: V2.fg2, lineHeight: 1.6, maxWidth: '420px' }}>
-                Connect to your RomM server to browse, download, and sync saves.
+                {t('wizard.welcomeBody')}
               </div>
               <div style={{ marginTop: '8px', display: 'flex', gap: '10px' }}>
-                <GameActionButton variant="emphasized" label="Get started" focusRef={startFocusRef} icon={<FaPlay size={13} style={{ marginLeft: '2px' }} />} onClick={next} />
+                <GameActionButton variant="emphasized" label={t('wizard.getStarted')} focusRef={startFocusRef} icon={<FaPlay size={13} style={{ marginLeft: '2px' }} />} onClick={next} />
                 {/* A new profile starts here, signed out: Back drops it and
                     returns to the profile it was added from. */}
                 {otherProfiles && (
-                  <GameActionButton label="Back" icon={<FaChevronLeft size={13} />}
+                  <GameActionButton label={t('common.back')} icon={<FaChevronLeft size={13} />}
                     onClick={goBack} />
                 )}
               </div>
@@ -849,14 +847,14 @@ export function SetupWizard() {
 
           {cur === 'connect' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
-              <div style={{ fontSize: '20px', fontWeight: 700 }}>Connect to RomM</div>
+              <div style={{ fontSize: '20px', fontWeight: 700 }}>{t('wizard.connectToRomm')}</div>
               {/* QR / Pair / Login toggle — same segmented pill as the update
                   channel, flanked by L1/R1 keycaps like the home nav: bumpers
                   cycle the mode. */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                 <Bumper label="L1" />
                 <V2Segment
-                  options={[{ id: 'qr', label: 'Scan QR' }, { id: 'pair', label: 'Pair code' }, { id: 'login', label: 'Username & password' }]}
+                  options={[{ id: 'qr', label: t('wizard.scanQr') }, { id: 'pair', label: t('wizard.pairCode') }, { id: 'login', label: t('wizard.usernamePassword') }]}
                   value={mode}
                   onChange={(m) => { setMode(m as WizMode); setTestResult(null); }}
                 />
@@ -870,29 +868,29 @@ export function SetupWizard() {
                   wrong host fails into the error branch, and "Try again" is only
                   worth pressing next to a URL you can fix first. */}
               {!(mode === 'qr' && qrArmed && qr.status !== 'error') && (
-                <V2TextField label="RomM URL" value={url} onChange={onField(setUrl)} placeholder="https://romm.example.com" onKb={setKbRoom} focusRef={urlFocusRef} />
+                <V2TextField label={t('wizard.rommUrl')} value={url} onChange={onField(setUrl)} placeholder="https://romm.example.com" onKb={setKbRoom} focusRef={urlFocusRef} />
               )}
               {mode === 'login' ? (
                 <>
-                  <V2TextField label="Username" value={username} onChange={onField(setUsername)} onKb={setKbRoom} />
-                  <V2TextField label="Password" value={password} onChange={onField(setPassword)} password
-                    placeholder={hasPassword && !password ? 'Leave blank to keep saved' : undefined} onKb={setKbRoom}
+                  <V2TextField label={t('wizard.username')} value={username} onChange={onField(setUsername)} onKb={setKbRoom} />
+                  <V2TextField label={t('wizard.password')} value={password} onChange={onField(setPassword)} password
+                    placeholder={hasPassword && !password ? t('wizard.leaveBlank') : undefined} onKb={setKbRoom}
                     onEnter={() => { if (canConnect) next(); }} />
                   {testResult && (
                     <div style={{ fontSize: '13px', color: testResult.success ? V2.success : V2.danger }}>
                       {testResult.success ? <FaCheck size={11} style={{ verticalAlign: '-1px' }} /> : <FaTimes size={11} style={{ verticalAlign: '-1px' }} />} {testResult.message}
                     </div>
                   )}
-                  <GameActionButton variant="surface" label={testing ? 'Testing…' : 'Test connection'} icon={null}
+                  <GameActionButton variant="surface" label={testing ? t('wizard.testing') : t('wizard.testConnection')} icon={null}
                     disabled={testing || !url.trim() || !username.trim()} onClick={doTest} />
                 </>
               ) : mode === 'qr' ? (
                 <>
                   {!qrArmed ? (
-                    <GameActionButton variant="surface" label="Show QR code" icon={null}
+                    <GameActionButton variant="surface" label={t('wizard.showQr')} icon={null}
                       disabled={!url.trim()} onClick={() => setQrArmed(true)} />
                   ) : qr.status === 'starting' ? (
-                    <div style={{ fontSize: '13px', color: V2.fg2 }}>Getting a code…</div>
+                    <div style={{ fontSize: '13px', color: V2.fg2 }}>{t('pair.gettingCode')}</div>
                   ) : qr.status === 'error' ? (
                     <>
                       <div style={{ fontSize: '13px', color: V2.danger, maxWidth: '380px', lineHeight: 1.5 }}>
@@ -902,9 +900,9 @@ export function SetupWizard() {
                           point at the route that still works rather than leaving
                           a retry button that will fail the same way. */}
                       {qr.unavailable
-                        ? <GameActionButton variant="surface" label="Use a pair code instead" icon={null}
+                        ? <GameActionButton variant="surface" label={t('wizard.usePairCode')} icon={null}
                           onClick={() => { setMode('pair'); setTestResult(null); }} />
-                        : <GameActionButton variant="surface" label="Try again" icon={null} onClick={qrRetry} />}
+                        : <GameActionButton variant="surface" label={t('wizard.tryAgain')} icon={null} onClick={qrRetry} />}
                     </>
                   ) : (
                     // Laid out as a row, not a column: the Deck's ~533px viewport
@@ -952,19 +950,19 @@ export function SetupWizard() {
                             }}>
                               <FaCheck size={15} />
                             </div>
-                            <div style={{ fontSize: '17px', fontWeight: 700, color: V2.fg }}>Paired</div>
+                            <div style={{ fontSize: '17px', fontWeight: 700, color: V2.fg }}>{t('pair.paired')}</div>
                           </div>
                           <div style={{ fontSize: '12px', color: V2.fg2, lineHeight: 1.5 }}>
-                            {testResult?.message && testResult.message !== 'Paired.'
+                            {testResult?.message && testResult.message !== t('wizard.pairedDot')
                               ? testResult.message
-                              : 'Signed in to your RomM server.'}
+                              : t('wizard.signedIn')}
                           </div>
                         </>
                       ) : (
                         <>
                       {/* Only while there is still something to do. */}
                       <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.5 }}>
-                        Scan with your phone, then approve on your RomM server.
+                        {t('wizard.scanThenApprove')}
                       </div>
                       {/* The code is shown alongside the QR, not instead of it:
                           anyone already signed in on another device can go to
@@ -977,7 +975,7 @@ export function SetupWizard() {
                       {qr.status === 'waiting' && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: V2.fgMuted }}>
                           <FaSync size={11} style={{ animation: 'spin 1s linear infinite' }} />
-                          Waiting for approval…
+                          {t('pair.waiting')}
                         </div>
                       )}
                         </>
@@ -996,7 +994,7 @@ export function SetupWizard() {
                 </>
               ) : (
                 <>
-                  <PairCodeField label="Pairing code" value={pairCode}
+                  <PairCodeField label={t('wizard.pairingCode')} value={pairCode}
                     onChange={(v) => { setPairCode(formatPairCode(v)); setTestResult(null); }} onKb={setKbRoom}
                     onEnter={() => { if (canConnect && !paired) doPair(); }} />
                   {testResult && (
@@ -1009,10 +1007,10 @@ export function SetupWizard() {
               {footer(
                 mode === 'pair' && !paired
                   ? <GameActionButton variant="emphasized" disabled={!canConnect || pairing}
-                    label={pairing ? 'Pairing…' : 'Pair & continue'}
+                    label={pairing ? t('wizard.pairing') : t('wizard.pairContinue')}
                     icon={pairing ? <FaSync size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <FaChevronRight size={13} />}
                     onClick={doPair} />
-                  : <GameActionButton variant="emphasized" label="Next" icon={<FaChevronRight size={13} />} disabled={!canConnect} onClick={next} />
+                  : <GameActionButton variant="emphasized" label={t('wizard.next')} icon={<FaChevronRight size={13} />} disabled={!canConnect} onClick={next} />
               )}
             </div>
           )}
@@ -1027,20 +1025,20 @@ export function SetupWizard() {
                   {done ? <FaCheckCircle size={44} /> : <FaGamepad size={44} />}
                 </div>
                 <div style={{ fontSize: '20px', fontWeight: 700 }}>
-                  {done ? 'Emulator ready' : active ? 'Installing RetroArch' : 'No emulator installed'}
+                  {done ? t('wizard.emulatorReady') : active ? t('emu.installing') : t('emu.noneInstalled')}
                 </div>
                 <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.6, maxWidth: '420px' }}>
                   {done
-                    ? 'RetroArch is installed. The next step is set up to use its folders.'
+                    ? t('wizard.retroArchInstalled')
                     : active
                       // Leaving mid-install is safe: it runs in a backend thread,
                       // and the folder fields re-seed when it lands.
-                      ? 'This takes a few minutes. You can carry on with setup while it runs.'
+                      ? t('wizard.installTakesMinutes')
                       : canInstall
-                        ? 'Ludo can download and sync your library without one, but playing needs RetroArch or RetroDECK.'
+                        ? t('wizard.noEmulatorCan')
                         // No button we could offer would work here (Windows, no
                         // flatpak, running as root) — say why instead.
-                        : `Ludo can download and sync your library without one, but playing needs RetroArch or RetroDECK — ${emu?.install?.reason || 'install one to play'}.`}
+                        : t('wizard.noEmulatorCannot', { reason: emu?.install?.reason || t('emu.installOneToPlay') })}
                 </div>
                 {active && (
                   <div style={{ width: '100%' }}>
@@ -1054,7 +1052,7 @@ export function SetupWizard() {
                   <div style={{ fontSize: '13px', color: V2.danger }}>❌ {emuInstall.error}</div>
                 )}
                 {!done && !active && canInstall && (
-                  <GameActionButton variant="emphasized" label={emuInstall.error ? 'Try again' : 'Install RetroArch'}
+                  <GameActionButton variant="emphasized" label={emuInstall.error ? t('wizard.tryAgain') : t('emu.installRetroArch')}
                     icon={<FaDownload size={14} />} onClick={startEmulatorInstall} />
                 )}
                 {footer(
@@ -1062,7 +1060,7 @@ export function SetupWizard() {
                     // Skipping is a first-class choice: collecting ROMs before
                     // owning an emulator is legitimate, and the Home banner keeps
                     // offering the install afterwards.
-                    label={done || active ? 'Next' : 'Skip for now'}
+                    label={done || active ? t('wizard.next') : t('wizard.skipForNow')}
                     icon={<FaChevronRight size={13} />} onClick={next} />
                 )}
               </div>
@@ -1071,23 +1069,23 @@ export function SetupWizard() {
 
           {cur === 'folders' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', width: '100%' }}>
-              <div style={{ fontSize: '20px', fontWeight: 700 }}>Folders</div>
+              <div style={{ fontSize: '20px', fontWeight: 700 }}>{t('folders.title')}</div>
               <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.5, maxWidth: '420px' }}>
-                Where ROMs, saves and BIOS files live on this device.
+                {t('wizard.foldersBody')}
                 {/* Without an emulator these are Ludo's own folders, not one an
                     emulator reads — worth saying, since the saves one is the
                     path that silently breaks sync later. */}
                 {hasEmuStep && !emu?.installed && !emuInstall.active
-                  && ' With no emulator installed these are Ludo\'s own folders — installing one later will point saves and BIOS at it.'}
+                  && ` ${t('wizard.foldersNoEmulator')}`}
               </div>
               {/* Field + Browse share a row: the stacked layout was taller than
                   the viewport, which clipped the footer buttons and killed the
                   centered spacing. flex-end aligns the button with the input box
                   (the field's label sits above it). */}
               {([
-                ['ROM directory', 'roms', romDir, setRomDir],
-                ['Save directory', 'saves', saveDir, setSaveDir],
-                ['BIOS directory', 'bios', biosDir, setBiosDir],
+                [t('wizard.romDirectory'), 'roms', romDir, setRomDir],
+                [t('wizard.saveDirectory'), 'saves', saveDir, setSaveDir],
+                [t('wizard.biosDirectory'), 'bios', biosDir, setBiosDir],
               ] as [string, string, string, (v: string) => void][]).map(([lbl, key, val, raw]) => {
                 const set = markDir(key, raw);
                 // RetroArch's own save folder wins, so a field here would be ignored.
@@ -1102,7 +1100,7 @@ export function SetupWizard() {
                     </div>
                     <div style={{ flexShrink: 0, width: '114px', height: '40px', display: 'flex', alignItems: 'center',
                       justifyContent: 'center', textAlign: 'center', fontSize: '11px', lineHeight: 1.25, color: V2.fgFaint }}>
-                      Set in RetroArch
+                      {t('wizard.setInRetroArch')}
                     </div>
                   </div>
                 );
@@ -1112,13 +1110,13 @@ export function SetupWizard() {
                   <div style={{ flex: '1 1 auto', minWidth: 0 }}>
                     <V2TextField label={lbl} value={val} onChange={set} onKb={setKbRoom} />
                   </div>
-                  <GameActionButton variant="surface" label="Browse…" icon={null} onClick={browse(val, set)} />
+                  <GameActionButton variant="surface" label={t('wizard.browse')} icon={null} onClick={browse(val, set)} />
                 </Focusable>
                 );
               })}
-              <V2TextField label="Device name" value={deviceName} onChange={setDeviceName} placeholder={deviceNameDefault} onKb={setKbRoom} />
+              <V2TextField label={t('wizard.deviceName')} value={deviceName} onChange={setDeviceName} placeholder={deviceNameDefault} onKb={setKbRoom} />
               {footer(
-                <GameActionButton variant="emphasized" label="Next" focusRef={foldersNextRef} icon={<FaChevronRight size={13} />} onClick={next} />
+                <GameActionButton variant="emphasized" label={t('wizard.next')} focusRef={foldersNextRef} icon={<FaChevronRight size={13} />} onClick={next} />
               )}
             </div>
           )}
@@ -1128,9 +1126,9 @@ export function SetupWizard() {
               working setup. Nothing here can leave the user worse off. */}
           {cur === 'platforms' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px', width: '100%' }}>
-              <div style={{ fontSize: '20px', fontWeight: 700 }}>Platforms</div>
+              <div style={{ fontSize: '20px', fontWeight: 700 }}>{t('home.platforms')}</div>
               <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.5, maxWidth: '440px', textAlign: 'center' }}>
-                Turn off what you don’t need.
+                {t('wizard.platformsBody')}
               </div>
               {/* The running total, not the server's total: this is the number
                   the switches move, and it is the whole reason to touch them.
@@ -1139,7 +1137,7 @@ export function SetupWizard() {
               <div style={{ fontSize: '13px', fontWeight: 600, color: V2.fg, height: '18px' }}>
                 {platformSync.loading
                   ? ' '
-                  : `${platformSync.enabledCount} of ${platformSync.rows.length} platforms · ${platformSync.enabledRoms.toLocaleString()} of ${platformSync.totalRoms.toLocaleString()} games`}
+                  : t('wizard.platformsCount', { on: platformSync.enabledCount, platforms: platformSync.rows.length, games: platformSync.enabledRoms.toLocaleString(), total: platformSync.totalRoms.toLocaleString() })}
               </div>
               {/* Scrolls inside its own box rather than growing the card. The
                   card centers itself with margin:auto, which silently collapses
@@ -1158,7 +1156,7 @@ export function SetupWizard() {
               </ScrollFade>
               {footer(
                 <GameActionButton variant="emphasized" focusRef={platformsNextRef}
-                  label={platformSync.off.size ? 'Next' : 'Sync everything'}
+                  label={platformSync.off.size ? t('wizard.next') : t('wizard.syncEverything')}
                   icon={<FaChevronRight size={13} />} onClick={next} />
               )}
             </div>
@@ -1167,24 +1165,24 @@ export function SetupWizard() {
           {cur === 'ready' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', textAlign: 'center', width: '100%' }}>
               <div className="wiz-check"><FaCheckCircle size={56} color={V2.success} /></div>
-              <div style={{ fontSize: '24px', fontWeight: 800 }}>Ready to go</div>
+              <div style={{ fontSize: '24px', fontWeight: 800 }}>{t('wizard.readyToGo')}</div>
               <div style={{ fontSize: '14px', color: V2.fg2, lineHeight: 1.6, maxWidth: '420px' }}>
                 {mode !== 'login'
                   ? paired
-                    ? 'This device is paired with your RomM server. We\'ll save your folders and open your library.'
-                    : 'We\'ll pair this device with your RomM server and open your library.'
-                  : 'We\'ll save your connection and open your library.'}
+                    ? t('wizard.readyPaired')
+                    : t('wizard.readyWillPair')
+                  : t('wizard.readyLogin')}
                 {/* Finishing mid-install is fine — the backend thread carries on
                     and repoints the folders when it lands — but the user should
                     know why Play is still unavailable when they arrive. */}
-                {emuInstall.active && ' RetroArch is still installing; it will be ready shortly.'}
+                {emuInstall.active && ` ${t('wizard.retroArchStillInstalling')}`}
               </div>
               {host.capabilities.shortcutTile && tileAvailable && (
                 <div style={{ width: '100%', textAlign: 'left' }}>
                   <V2SettingsRow
                     icon={<FaExternalLinkAlt size={16} />}
-                    title="Add to Steam library"
-                    subtitle='Adds a "Ludo" tile. Restart Steam to see it.'
+                    title={t('settings.addToSteamLibrary')}
+                    subtitle={t('settings.addToSteamLibraryHint')}
                     onClick={() => setWantTile((v) => !v)}
                     right={<V2Switch checked={wantTile} />}
                   />
@@ -1192,7 +1190,7 @@ export function SetupWizard() {
               )}
               {footer(
                 <GameActionButton variant="emphasized" disabled={busy} focusRef={finishFocusRef}
-                  label={busy ? 'Connecting…' : 'Finish & open library'}
+                  label={busy ? t('wizard.connecting') : t('wizard.finishOpen')}
                   icon={busy ? <FaSync size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <FaPlay size={13} style={{ marginLeft: '2px' }} />}
                   onClick={doFinish} />
               )}

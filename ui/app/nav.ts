@@ -10,8 +10,9 @@
 // routes at all, so pushLibView hands them to whichever library page is
 // currently mounted, and falls back to a real navigation when none is.
 
-import { useEffect } from "react";
+import { createElement, Fragment, useEffect } from "react";
 import { Navigation, Router } from "@ludo/host";
+import { useLocale } from "./i18n";
 
 export type NavId = 'home' | 'platforms' | 'collections' | 'search';
 
@@ -114,7 +115,12 @@ export function libBack(fallback: string) {
 // (possibly stale, from before a plugin update) — immediately pop again, so B
 // cascades through plugin entries and always lands on a real Steam page. All
 // intentional entries into the plugin arrive via PUSH and render normally.
-export function RouteGuard({ children }: { children: any }) {
+export function RouteGuard({ children, remountOnLocale = true }: { children: any; remountOnLocale?: boolean }) {
+  // A page is keyed on the interface's language: changing it in Settings
+  // remounts the page, and no component has to watch the locale itself. The
+  // library root opts out: it hosts Settings as a view on its own stack, and a
+  // remount would throw that stack away under the user; it keys its content.
+  const locale = useLocale();
   useEffect(() => {
     try {
       const h = _gpHistory();
@@ -124,7 +130,7 @@ export function RouteGuard({ children }: { children: any }) {
       }
     } catch { /* ignore */ }
   }, []);
-  return children;
+  return createElement(Fragment, { key: remountOnLocale ? locale : 'fixed' }, children);
 }
 
 /**

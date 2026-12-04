@@ -1,6 +1,7 @@
 import { ButtonGlyph, Focusable, GamepadButton } from "@ludo/host";
 import { FaAdjust, FaBook, FaListUl, FaTimes } from "react-icons/fa";
 import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { t } from "./i18n";
 import { V2 } from "./theme";
 import { V2Focus } from "./focus";
 import { Bumper, Shimmer } from "./kit";
@@ -161,7 +162,7 @@ export function DocumentViewer({ romId, file, closeModal }:
     let alive = true;
     getRomDocument(romId, file.id).then((r: any) => {
       if (!alive) return;
-      if (r?.success) setDoc(r); else setErr(r?.message || 'Could not open this document');
+      if (r?.success) setDoc(r); else setErr(r?.message || t('reader.couldNotOpen'));
     }).catch((e: any) => alive && setErr(String(e)));
     return () => { alive = false; };
   }, [romId, file.id]);
@@ -177,7 +178,7 @@ export function DocumentViewer({ romId, file, closeModal }:
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       opened = await openPdf(bytes);
       if (alive) setPdfDoc(opened); else opened.pdf.destroy();
-    })().catch(() => alive && setErr('Could not open this PDF'));
+    })().catch(() => alive && setErr(t('reader.couldNotOpenPdf')));
     return () => { alive = false; opened?.pdf?.destroy?.(); };
   }, [doc]);
 
@@ -481,7 +482,7 @@ export function DocumentViewer({ romId, file, closeModal }:
               fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase',
               color: V2.fgFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             }}>
-              {ready && cur >= 0 && sections[cur] ? sections[cur] : 'Walkthrough'}
+              {ready && cur >= 0 && sections[cur] ? sections[cur] : t('reader.walkthrough')}
             </div>
             <div style={{ color: V2.fg, fontSize: '16px', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div>
           </div>
@@ -497,10 +498,10 @@ export function DocumentViewer({ romId, file, closeModal }:
               opacity: loaded && !sections.length ? 0 : 1,
               transition: 'max-width 0.3s ease, margin-left 0.3s ease, opacity 0.2s ease',
             }}>
-              <Loading busy={!loaded}><div ref={btnRef('sections')} className="rd-btn" style={glassBtn} onClick={openToc}><ButtonGlyph slot="ok" /><FaListUl size={11} /> Sections</div></Loading>
+              <Loading busy={!loaded}><div ref={btnRef('sections')} className="rd-btn" style={glassBtn} onClick={openToc}><ButtonGlyph slot="ok" /><FaListUl size={11} /> {t('reader.sections')}</div></Loading>
             </div>
             {pdf && loaded && (
-              <div ref={btnRef('colors')} className="rd-btn" onClick={toggleColors} title={pdfDark ? 'Show original colours' : 'Show dark pages'}
+              <div ref={btnRef('colors')} className="rd-btn" onClick={toggleColors} title={pdfDark ? t('reader.showOriginal') : t('reader.showDark')}
                 style={{
                   ...glassBtn, animation: 'rdFade 0.4s ease both',
                   // A light tint, never a white fill: the pad glyph is a white
@@ -519,12 +520,12 @@ export function DocumentViewer({ romId, file, closeModal }:
                 {/* Both labels share one grid cell, so the button is as wide as
                     the longer one in either state and never jumps. */}
                 <span style={{ display: 'inline-grid' }}>
-                  {['Dark', 'Original'].map((l) => {
-                    const on = (l === 'Dark') === pdfDark;
+                  {[t('reader.dark'), t('reader.original')].map((l, li) => {
+                    const on = (li === 0) === pdfDark;
                     return (
                       <span key={l} aria-hidden={!on} style={{
                         gridArea: '1 / 1', textAlign: 'left',
-                        opacity: on ? 1 : 0, transform: on ? 'none' : `translateY(${l === 'Dark' ? -5 : 5}px)`,
+                        opacity: on ? 1 : 0, transform: on ? 'none' : `translateY(${li === 0 ? -5 : 5}px)`,
                         transition: 'opacity 0.25s ease, transform 0.3s cubic-bezier(0.22,1,0.36,1)',
                       }}>{l}</span>
                     );
@@ -555,9 +556,9 @@ export function DocumentViewer({ romId, file, closeModal }:
           onMenuButton={() => { if (pdf && loaded) { pulse('colors'); toggleColors(); } }}
           onButtonDown={onButtonDown}
           onCancelButton={back}
-          onOKActionDescription={sections.length ? 'Sections' : undefined}
-          onSecondaryActionDescription={pdf ? 'Zoom in' : 'Larger text'}
-          onOptionsActionDescription={pdf ? 'Zoom out' : 'Smaller text'}
+          onOKActionDescription={sections.length ? t('reader.sections') : undefined}
+          onSecondaryActionDescription={pdf ? t('reader.zoomIn') : t('reader.largerText')}
+          onOptionsActionDescription={pdf ? t('reader.zoomOut') : t('reader.smallerText')}
           style={{
             position: 'relative', flex: 1, minHeight: 0, outline: 'none',
             background: 'rgba(0,0,0,0.28)', border: `1px solid ${V2.border}`, borderRadius: V2.radiusLg,

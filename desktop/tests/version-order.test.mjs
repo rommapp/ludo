@@ -35,3 +35,48 @@ test("otherwise on the best-ranked version that is here", () => {
   assert.equal(openingVersion(MAIN, [G, F], 0, rank), F);
   assert.equal(openingVersion(MAIN, [G, J, F], 0, rank), J);
 });
+
+// A preferred language (Settings ▸ Region order) comes before the region order.
+import { speaks, versionRank } from "../../ui/app/versionOrder.ts";
+
+test("a version speaks a language through its tags or a one-language region", () => {
+  assert.ok(speaks("fr", ["en", "fr", "de"], "Europe"));
+  assert.ok(speaks("fr", [], "France"), "(France) alone is French");
+  assert.ok(speaks("fr", [], "USA, Canada"), "a multi-region file speaks any of its regions' languages");
+  assert.ok(!speaks("fr", ["en", "de"], "Europe"));
+  assert.ok(!speaks("fr", [], "USA"), "no tag and no French region: unknown, not French");
+  assert.ok(!speaks("", ["fr"], "France"), "no preference, nothing to speak");
+});
+
+test("versions that speak the preferred language rank first, then the region order", () => {
+  const fr = (region, langs = []) => versionRank(region, langs, ranks, "fr");
+  assert.ok(fr("Europe", ["en", "fr", "de"]) < fr("USA"), "Europe (En,Fr,De) beats USA, first in the region order");
+  assert.ok(fr("Europe", ["en", "fr"]) < fr("France"), "two French versions: the region order decides (Europe before France here)");
+  assert.ok(fr("USA") < fr("Japan"), "the others keep the region order");
+  assert.equal(versionRank("Japan", [], ranks, ""), regionRank("Japan", ranks), "no preference: the region order alone");
+});
+
+// What a game's versions say about the preferred language, for the chip and
+// the grids' filter.
+import { gameLanguage, languageName } from "../../ui/app/versionOrder.ts";
+
+test("a game speaks the language when any version does", () => {
+  assert.equal(gameLanguage("fr", { languages: ["en"], regions: ["USA"], all_languages: ["en", "fr"] }), "yes", "the backend's union");
+  assert.equal(gameLanguage("fr", { languages: ["French"], regions: ["Europe"] }), "yes", "RomM's names");
+  assert.equal(gameLanguage("fr", { regions: ["France"] }), "yes", "a one-language region");
+  assert.equal(gameLanguage("fr", { file_name: "G (USA).sfc", sibling_roms: [{ fs_name_no_ext: "G (Europe) (En,Fr)" }] }), "yes", "a sibling's filename tag");
+});
+
+test("a game that names other languages is 'no'; one that says nothing is 'unknown'", () => {
+  assert.equal(gameLanguage("fr", { languages: ["en", "de"], regions: ["Europe"] }), "no");
+  assert.equal(gameLanguage("fr", { regions: ["USA"] }), "no", "USA alone is an English release");
+  assert.equal(gameLanguage("fr", { regions: ["Europe"] }), "unknown", "Europe implies no language");
+  assert.equal(gameLanguage("fr", { file_name: "G (World).sfc" }), "unknown");
+  assert.equal(gameLanguage("fr", {}), "unknown");
+  assert.equal(gameLanguage("", { languages: ["fr"] }), "unknown", "no preference, nothing to ask");
+});
+
+test("a language's shown name", () => {
+  assert.equal(languageName("fr"), "French");
+  assert.equal(languageName("xx"), "xx");
+});

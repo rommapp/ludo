@@ -57,3 +57,51 @@ assert c.group([reg(1, [2], 'Japan', ext=''), reg(2, [1], 'USA')])[0]['id'] == 1
 # A file beats the preferred region.
 assert c.group([reg(1, [2], 'USA', has_file=False), reg(2, [1], 'Japan')])[0]['id'] == 2
 print('ok ranks')
+
+# A preferred language (Settings ▸ Region order) puts the versions that speak
+# it ahead of the region order; a full release and a file still come first.
+from romm_sync_engine.sync_core import speaks, filename_version_key
+
+assert speaks('fr', languages=['En', 'Fr'])
+assert speaks('fr', languages=['French'])
+assert speaks('fr', regions=['France']) and speaks('fr', regions=['Canada'])
+assert not speaks('fr', regions=['Europe'], languages=['En', 'De'])
+assert speaks('fr', file_name='G (Europe) (En,Fr,De).nds'), 'filename tags when RomM sent nothing'
+assert speaks('fr', file_name='G (France).nds')
+assert not speaks('fr', file_name='G (USA).nds') and not speaks('', languages=['Fr'])
+assert filename_version_key('G (Europe) (En,Fr).nds', ranks, 'fr') < filename_version_key('G (USA).nds', ranks, 'fr')
+assert filename_version_key('G (USA).nds', ranks, '') < filename_version_key('G (Europe) (En,Fr).nds', ranks, '')
+
+RomMClient.language_source = staticmethod(lambda: 'fr')
+try:
+    def lng(i, others, region, langs=(), **kw):
+        return dict(reg(i, others, region, **kw), languages=list(langs))
+    # Europe (En,Fr,De) is the tile over USA, whatever the region order says.
+    assert c.group([lng(1, [2], 'USA'), lng(2, [1], 'Europe', ['En', 'Fr', 'De'])])[0]['id'] == 2
+    # Two French versions: the region order decides between them.
+    assert c.group([lng(1, [2], 'Europe', ['En', 'Fr']), lng(2, [1], 'USA', ['Fr'])])[0]['id'] == 2
+    # "(France)" speaks French without a language tag.
+    assert c.group([lng(1, [2], 'USA'), lng(2, [1], 'France')])[0]['id'] == 2
+    # Unknown languages keep the region order: nothing is pushed lower than today.
+    assert c.group([lng(1, [2], 'Japan'), lng(2, [1], 'USA')])[0]['id'] == 2
+    # A pre-release in French still loses to a full release.
+    assert c.group([lng(1, [2], 'France', name='g (Beta).bin'), lng(2, [1], 'USA')])[0]['id'] == 2
+    # So does a French version RomM has no file for.
+    assert c.group([lng(1, [2], 'France', has_file=False), lng(2, [1], 'USA')])[0]['id'] == 2
+    # The user's main still wins.
+    assert c.group([lng(1, [2], 'USA', main=True), lng(2, [1], 'France')])[0]['id'] == 1
+finally:
+    RomMClient.language_source = None
+# No preference: as before.
+assert c.group([lng(1, [2], 'USA'), lng(2, [1], 'Europe', ['En', 'Fr', 'De'])])[0]['id'] == 1
+print('ok language')
+
+# What a game's versions say, taken together, for the chip and the filter.
+from romm_sync_engine.sync_core import version_languages, version_regions
+rows = [{'languages': ['English'], 'regions': ['us'], 'fs_name': 'G (USA).sfc'},
+        {'fs_name_no_ext': 'G (Europe) (En,Fr,De)'},
+        {'file_name': 'G (Japan).sfc', 'regions': ['Japan']}]
+assert version_languages(rows) == ['de', 'en', 'fr']
+assert version_regions(rows) == ['europe', 'japan', 'usa']
+assert version_languages([{'fs_name': 'G (Beta).sfc'}]) == [] and version_regions([{}]) == []
+print('ok versions')

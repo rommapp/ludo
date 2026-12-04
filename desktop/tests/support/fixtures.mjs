@@ -53,7 +53,9 @@ export const RPC_FIXTURES = {
   get_retrodeck_button_enabled: false,
   set_retrodeck_button_enabled: false,
   get_retrodeck_logo: { success: false },
-  get_region_order: { success: true, follow: true, server: ["USA", "Europe"], order: ["USA", "Europe", "Japan"] },
+  get_region_order: { success: true, follow: true, server: ["USA", "Europe"], order: ["USA", "Europe", "Japan"],
+    language: "fr", languages: [{ code: "fr", name: "French" }, { code: "en", name: "English" }] },
+  set_preferred_language: { success: true, language: "fr" },
   get_steam_tile_status: { success: true, present: false },
 
   // ── Updates ───────────────────────────────────────────────────────────

@@ -2881,6 +2881,111 @@ def filename_region_rank(file_name, ranks):
     return best
 
 
+# The languages a device can ask for (Settings ▸ Region order ▸ Preferred
+# language), by the two-letter code No-Intro puts in a filename's language tag
+# ("(En,Fr,De)") and RomM keeps in a ROM's `languages`, with the names RomM
+# has also been seen to send instead of the code.
+LANGUAGE_NAMES = {
+    'fr': ('French', 'Français'), 'en': ('English',), 'de': ('German', 'Deutsch'),
+    'it': ('Italian', 'Italiano'), 'es': ('Spanish', 'Español'),
+    'pt': ('Portuguese', 'Português'), 'nl': ('Dutch', 'Nederlands'),
+    'ja': ('Japanese',), 'ko': ('Korean',), 'zh': ('Chinese',), 'sv': ('Swedish',),
+    'no': ('Norwegian',), 'da': ('Danish',), 'fi': ('Finnish',), 'pl': ('Polish',),
+    'ru': ('Russian',), 'cs': ('Czech',), 'hu': ('Hungarian',), 'el': ('Greek',),
+    'tr': ('Turkish',),
+}
+# Regions whose releases are in one language and therefore carry no language
+# tag at all: "Game (France).nds" is French, "(Canada)" is a Canadian French
+# release in No-Intro's naming. Europe and World imply nothing.
+LANGUAGE_REGIONS = {
+    'fr': ('France', 'Canada'),
+    'en': ('USA', 'England', 'Australia', 'New Zealand', 'Americas'),
+    'de': ('Germany',), 'it': ('Italy',), 'es': ('Spain',),
+    'pt': ('Portugal', 'Brazil'), 'nl': ('Holland', 'Netherlands'), 'ja': ('Japan',),
+    'ko': ('Korea',), 'zh': ('China', 'Taiwan', 'Hong Kong'), 'sv': ('Sweden',),
+    'no': ('Norway',), 'da': ('Denmark',), 'fi': ('Finland',), 'pl': ('Poland',),
+    'ru': ('Russia',), 'cs': ('Czech Republic',), 'hu': ('Hungary',), 'el': ('Greece',),
+    'tr': ('Turkey',),
+}
+
+
+def _filename_tags(file_name):
+    """Each "(…)" of a filename as its lower-cased comma-separated items."""
+    return [[t.strip().lower() for t in tag.split(',') if t.strip()]
+            for tag in re.findall(r'\(([^)]*)\)', file_name or '')]
+
+
+def speaks(lang, languages=None, regions=None, file_name=''):
+    """Does a version speak `lang` (a code such as "fr")?
+
+    Read from RomM's `languages` (codes or names) and `regions`, then from the
+    filename's own tags when RomM sent nothing: RomM derives both from the
+    filename today, so the fallback covers rows a scan has not reached.
+    """
+    code = str(lang or '').lower()
+    if not code:
+        return False
+    words = {code} | {n.lower() for n in LANGUAGE_NAMES.get(code, ())}
+    if any(str(l).lower() in words for l in languages or []):
+        return True
+    region_names = {r.lower() for r in LANGUAGE_REGIONS.get(code, ())}
+    if any(str(r).lower() in region_names for r in regions or []):
+        return True
+    for items in _filename_tags(file_name):
+        if any(i in region_names for i in items):
+            return True
+        if all(len(i) == 2 and i.isalpha() for i in items) and code in items:
+            return True
+    return False
+
+
+_LANGUAGE_CODE_BY_NAME = {n.lower(): c for c, names in LANGUAGE_NAMES.items() for n in names}
+_REGION_NAME_BY_WORD = {w.lower(): names[0].lower()
+                        for code, names in _REGION_SHORTCODES.items()
+                        for w in (code,) + names}
+
+
+def version_languages(rows):
+    """Every language the versions in `rows` speak, as codes, sorted: RomM's
+    `languages` (codes or names) and the filenames' "(En,Fr,De)" tags. []
+    when nothing says, which is most one-language cartridges."""
+    out = set()
+    for r in rows:
+        for l in r.get('languages') or []:
+            word = str(l).strip().lower()
+            if word:
+                out.add(_LANGUAGE_CODE_BY_NAME.get(word, word))
+        name = r.get('fs_name') or r.get('fs_name_no_ext') or r.get('file_name') or ''
+        for items in _filename_tags(name):
+            if items and all(len(i) == 2 and i.isalpha() for i in items):
+                out.update(items)
+    return sorted(out)
+
+
+def version_regions(rows):
+    """Every region the versions in `rows` were released for, as RomM's names
+    in lower case ("usa", "europe"), sorted. Short codes are spelled out."""
+    out = set()
+    for r in rows:
+        words = [str(x).strip().lower() for x in r.get('regions') or []]
+        name = r.get('fs_name') or r.get('fs_name_no_ext') or r.get('file_name') or ''
+        # A filename's language tag "(En,Fr,De)" is not a region tag, though
+        # "fr" is also RomM's short code for France.
+        words += [i for items in _filename_tags(name)
+                  if not (items and all(len(i) == 2 and i.isalpha() for i in items))
+                  for i in items]
+        out.update(_REGION_NAME_BY_WORD[w] for w in words if w in _REGION_NAME_BY_WORD)
+    return sorted(out)
+
+
+def filename_version_key(file_name, ranks, lang=''):
+    """Sort key for the files of one game: the ones that speak the preferred
+    language first, then by region order. The server's region order alone
+    when no language is preferred."""
+    return (not speaks(lang, file_name=file_name) if lang else False,
+            filename_region_rank(file_name, ranks))
+
+
 ROM_TRIM_FIELDS = (
     'id', 'name', 'fs_name', 'fs_name_no_ext', 'fs_extension', 'fs_size_bytes',
     'platform_id', 'platform_slug', 'files',
@@ -4516,6 +4621,15 @@ class RomMClient:
     # This device's own region order, when it has one. Set by the app: every
     # client it creates, for whatever reason, has to honour the same setting.
     region_order_source = None
+    # Likewise the language this device prefers a game in (a LANGUAGE_NAMES
+    # code, or '' for none): a version that speaks it is the tile before the
+    # region order is looked at.
+    language_source = None
+
+    @classmethod
+    def preferred_language(cls):
+        source = cls.language_source
+        return str(source() or '').lower() if source else ''
 
     def server_regions(self):
         """Region names in the server's priority order; [] when unavailable."""
@@ -4666,18 +4780,26 @@ class RomMClient:
 
             # Nothing chosen by the user or the group's shape: rank like RomM's
             # own gallery, so both show the same version. Switch keeps its
-            # base/update/DLC order above.
+            # base/update/DLC order above. A device that prefers a language
+            # (Settings ▸ Region order) puts the versions that speak it ahead
+            # of the region order, so "(Europe) (En,Fr,De)" is the tile over
+            # "(USA)" wherever USA sits in that order; a pre-release still
+            # loses to any full release, and a version with no file to any
+            # with one.
             if not (any(_switch_content_row(r) for r in candidates)
                     or any(not r.get('fs_extension')
                            or (r.get('rom_user') or {}).get('is_main_sibling')
                            for r in candidates if not _no_file(r))):
                 ranks = self.region_ranks() if self else {}
+                lang = RomMClient.preferred_language()
                 def _release_key(rom):
                     name = (rom.get('fs_name') or '').lower()
                     regions = rom.get('regions') or []
                     region = str(regions[0]).lower() if regions else ''
                     return (_no_file(rom),
                             any(f'({t}' in name for t in _PRERELEASE_TAGS),
+                            bool(lang) and not speaks(lang, rom.get('languages'),
+                                                      regions, rom.get('fs_name')),
                             ranks.get(region, len(ranks) + 1))
                 candidates = sorted(candidates, key=_release_key)
 
