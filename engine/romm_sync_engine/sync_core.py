@@ -13086,6 +13086,7 @@ class AutoSyncManager:
                 try:
                     mst = Path(member).stat()
                     self.last_uploaded[str(member)] = (mst.st_size, mst.st_mtime)
+                    self._remember_synced_content(member)
                 except OSError:
                     pass
             card = getattr(self, '_ps2_zip_card', {}).get(str(path))
@@ -13098,6 +13099,9 @@ class AutoSyncManager:
             st = Path(path).stat()
             fp = (st.st_size, st.st_mtime)
             key = str(path)
+            if (self.last_uploaded.get(key) != fp
+                    or key not in self.__dict__.get('_synced_hashes', {})):
+                self._remember_synced_content(path)
             if self.last_uploaded.get(key) == fp:
                 return False
             self.last_uploaded[key] = fp
@@ -13305,10 +13309,44 @@ class AutoSyncManager:
                 save_id = ps2_memcard.card_save_id(card)
                 return (ps2_memcard.export_zip(card, save_id) if save_id else None) != synced
             st = Path(path).stat()
-            return self.last_uploaded.get(str(path)) != (st.st_size, st.st_mtime)
+            fp = (st.st_size, st.st_mtime)
+            if self.last_uploaded.get(str(path)) == fp:
+                return False
+            # Rewritten but identical: Dolphin rewrites every GCI of its card
+            # when a game boots or closes, and the UI said "Uploading save" for
+            # files the next negotiate found in sync ("0 up"). Small saves are
+            # compared by content to what was last synced; a match refreshes
+            # the fingerprint so the question isn't asked again.
+            if st.st_size <= self._CONTENT_CHECK_MAX:
+                known = self.__dict__.get('_synced_hashes', {}).get(str(path))
+                if known and known == self._file_md5(path):
+                    self.last_uploaded[str(path)] = fp
+                    return False
+            return True
         except Exception:
             # Gone, or unreadable. Not something to announce either way.
             return False
+
+    # Saves at most this big are compared by content (GCIs, .srm, cards).
+    # Save states run to tens of MB and are left to the fingerprint.
+    _CONTENT_CHECK_MAX = 8 * 1024 * 1024
+
+    @staticmethod
+    def _file_md5(path):
+        import hashlib
+        h = hashlib.md5()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _remember_synced_content(self, path):
+        """Note the content of a small save just synced; see _activity_pending."""
+        try:
+            if Path(path).stat().st_size <= self._CONTENT_CHECK_MAX:
+                self.__dict__.setdefault('_synced_hashes', {})[str(path)] = self._file_md5(path)
+        except OSError:
+            pass
 
     def _activity_name(self, rom_id, path):
         """What to call this upload on screen.
