@@ -3300,6 +3300,13 @@ class RomMClient:
         # Callers that cache or compare against the server's ROM count must
         # check this — see _fetch_pages_parallel.
         self.last_fetch_incomplete = False
+        # Platform ids the last per-platform walk gave up on at a failed page,
+        # whatever landed for them before it. A caller replacing its library
+        # with the walk's rows needs this to tell "this platform returned
+        # nothing because the walk stopped" from "this platform is empty":
+        # the rows are the same (none) and only the first must keep what it
+        # had. Empty after a flat walk, which has no platform scope.
+        self.last_fetch_abandoned = set()
 
         # Platform slugs the user has switched off, skipped by the per-platform
         # walk. Empty unless a caller sets it (see set_disabled_platforms), so
@@ -4768,6 +4775,7 @@ class RomMClient:
             updated within 24h on one instance), so "incremental" regularly
             asked for most of the library in a single request.
         """
+        self.last_fetch_abandoned = set()
         try:
             with PerformanceTimer("API fetch - full sync") as timer:
                 # First, get total count (optimized with shorter timeout and caching)
@@ -4863,6 +4871,7 @@ class RomMClient:
         alone — offsets restart at zero for every platform, so the flat keying
         would have every platform replaying the first platform's pages.
         """
+        self.last_fetch_abandoned = set()
         try:
             with PerformanceTimer("API fetch - per-platform sync") as timer:
                 platforms = self.get_platforms() or []
@@ -4974,6 +4983,7 @@ class RomMClient:
                     # platform overwrites it.
                     if self.last_fetch_incomplete:
                         any_incomplete = True
+                        self.last_fetch_abandoned.add(pid)
                         # argosy parity: the platform is abandoned for this
                         # pass — the walk above already stopped at its first
                         # failed page — and whatever landed is kept. The

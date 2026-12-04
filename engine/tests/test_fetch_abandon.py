@@ -127,6 +127,8 @@ def main():
     check('platform 2 still walked', [o for p, o in fake.calls if p == 2], [0])
     check('the failed walk is flagged incomplete',
           client.last_fetch_incomplete, True)
+    check('the abandoned platform is named, the walked one is not',
+          client.last_fetch_abandoned, {1})
     check('landed pages are kept', len(games), 300)  # 1's pages 1+3, all of 2
     check('the server total is still reported whole', total, 600)
     check('only landed pages were checkpointed', sunk, [(1, 0), (1, 200), (2, 0)])
@@ -159,6 +161,7 @@ def main():
     check('flat walk stops after the straggler page',
           [o for p, o in fake.page_calls], [0, 100, 200])
     check('flat walk flagged incomplete', client.last_fetch_incomplete, True)
+    check('flat walk names no platform', client.last_fetch_abandoned, set())
     check('flat walk keeps landed pages', len(games), 200)
     check('flat walk checkpoints only landed pages', sunk, [(None, 0), (None, 200)])
 
@@ -170,6 +173,7 @@ def main():
         {'id': 2, 'slug': 'two', 'name': 'Two', 'rom_count': 100}]
     games, total = client._fetch_all_games_by_platform(None)
     check('a clean walk stays complete', client.last_fetch_incomplete, False)
+    check('a clean walk abandons nothing', client.last_fetch_abandoned, set())
     check('a clean walk returns everything', len(games), 300)
 
     print()

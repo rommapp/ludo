@@ -2443,6 +2443,10 @@ class LudoBackend:
                     if orphans:
                         logging.info(f"Kept {orphans} downloaded game(s) no longer on RomM")
                     self._sweep_game_steam_shortcuts(games)
+                else:
+                    self._keep_abandoned_platforms(
+                        games, self._available_games,
+                        getattr(self._romm_client, 'last_fetch_abandoned', ()))
 
                 # The swap. Everything downstream — the snapshot, BIOS
                 # tracking, the auto-sync get_games_callback — reads the
@@ -3552,6 +3556,10 @@ class LudoBackend:
                             logging.info(
                                 f"Kept {orphans} downloaded game(s) no longer on RomM")
                         self._sweep_game_steam_shortcuts(games)
+                    else:
+                        self._keep_abandoned_platforms(
+                            games, self._available_games,
+                            getattr(self._romm_client, 'last_fetch_abandoned', ()))
                     self._available_games = games
                     logging.info(f"Full refresh: loaded {len(self._available_games)} games")
 
@@ -8040,13 +8048,27 @@ class LudoBackend:
             # server reports rather than re-walking all of it: the global count
             # probe still guards this refresh, and the next real change to any
             # platform will now be caught.
+            #
+            # Except a platform the last walk abandoned (a page that timed
+            # out): what is in memory for it is not what the server holds, and
+            # a baseline that says "accounted for" pins the short library until
+            # a cold connect. Left without one, it reads as changed below and
+            # is re-walked at the next reconcile. Seen on a device whose
+            # Linux platform sat at six games out of none after one ROM's
+            # page timed out, "adopted baselines" being the log's last word.
+            abandoned = set(getattr(self._romm_client, 'last_fetch_abandoned', None) or ())
+            ids = [p['id'] for p in platforms if p.get('id') is not None]
             self._library_platform_totals = {
                 p['id']: (p.get('rom_count') or 0)
-                for p in platforms if p.get('id') is not None}
+                for p in platforms if p.get('id') is not None and p['id'] not in abandoned}
             self._library_platform_marks = self._probe_platform_marks(
-                [p['id'] for p in platforms if p.get('id') is not None])
+                [pid for pid in ids if pid not in abandoned])
+            left = [p.get('name') or p['id'] for p in platforms
+                    if p.get('id') is not None and p['id'] in abandoned]
             logging.info(f"Reconcile: adopted baselines for "
-                         f"{len(self._library_platform_totals)} platforms")
+                         f"{len(self._library_platform_totals)} platforms"
+                         + (f"; none for {', '.join(map(str, left))}, abandoned by the "
+                            f"last walk, to be re-walked" if left else ''))
             stats['checked'] = len(platforms)
             return stats
 
@@ -8416,6 +8438,50 @@ class LudoBackend:
         except Exception:
             return cushioned
         return cushioned
+
+    @staticmethod
+    def _keep_abandoned_platforms(new_games: list, previous_games: list,
+                                  abandoned) -> int:
+        """Carry forward every game of a platform the walk gave up on.
+
+        A short walk stops a platform at its first failed page and keeps what
+        landed before it. For a platform that fits in one page that is
+        nothing, and the two full-walk paths then install the result as the
+        library: the platform has no entry left, the grid lists platforms from
+        the entries, and the snapshot writes the absence down. The platform is
+        gone from a device that never saw a deletion — one page the server
+        could not build in time (a ROM with a very long file list does it)
+        erased it. The per-platform reconcile already leaves such a platform
+        untouched; this is the same rule for the walks that rebuild the
+        library from scratch.
+
+        Only a platform that returned no row at all is carried: for one that
+        returned some, the rows it had and the rows it has would be mixed
+        with nothing to say which of the old ones still exist. Rows are
+        carried as they were, downloaded or not, so the platform looks like
+        it did after the last complete walk, until a walk completes.
+
+        Mutates `new_games` in place; returns how many were carried.
+        """
+        abandoned = set(abandoned or ())
+        if not abandoned or not previous_games:
+            return 0
+
+        def platform_of(entry):
+            return (entry.get('romm_data') or {}).get('platform_id')
+
+        landed = {platform_of(g) for g in new_games}
+        kept = 0
+        for pid in sorted(abandoned - landed, key=str):
+            rows = [g for g in previous_games if platform_of(g) == pid]
+            if not rows:
+                continue
+            new_games.extend(dict(g) for g in rows)
+            kept += len(rows)
+            name = rows[0].get('platform') or rows[0].get('platform_slug') or pid
+            logging.info(f"{name}: kept {len(rows)} game(s) from the last "
+                         f"complete walk — its pages did not all arrive")
+        return kept
 
     @staticmethod
     def _preserve_orphaned_downloads(new_games: list, previous_games: list) -> int:
