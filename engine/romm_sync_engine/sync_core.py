@@ -2661,6 +2661,40 @@ def _dir_size(path):
     return total
 
 
+@contextmanager
+def _unpack_progress(dest_dir, total, emit):
+    """Report an extraction into dest_dir by the directory's growth.
+
+    The extractor itself says nothing while it writes a member, and a member
+    of a folder ROM is the game's own file -- gigabytes that take minutes to
+    land on an SD card. A watcher thread samples the destination against
+    the archive's uncompressed total, counting from what the folder already
+    held, and emits 0..99; 100 marks the extractor returning.
+    """
+    dest_dir = Path(dest_dir)
+    before = _dir_size(dest_dir)
+    emit(0)
+    stop = threading.Event()
+
+    def _watch():
+        while not stop.wait(0.2):
+            # Cap at 99 so the jump to 100 marks real completion.
+            emit(min(99, max(0, _dir_size(dest_dir) - before) * 100 // total))
+    watcher = None
+    if total > 0:
+        watcher = threading.Thread(target=_watch, daemon=True, name='unpack-progress')
+        watcher.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        # A sample in flight would otherwise land after the 100 below and
+        # read as the bar going backwards.
+        if watcher is not None:
+            watcher.join(timeout=5)
+    emit(100)
+
+
 def _extract_7z_cli(exe, archive_path, dest_dir, emit):
     """Run `7z x` in a child process and report progress by output-dir growth.
 
@@ -5506,7 +5540,13 @@ class RomMClient:
         requests.exceptions.Timeout,
     )
     _DOWNLOAD_ATTEMPTS = 5
-    _DOWNLOAD_CHUNK = 8192
+    # 256 KiB, not 8 KiB. Every chunk is a turn of Python (cancel check,
+    # write, progress dict) holding the GIL, and at 20 MB/s 8 KiB chunks are
+    # 2,500 turns a second. Under FEX on an ARM handheld that starved the plugin's
+    # event loop: get_download_progress answers came minutes late, the bar
+    # froze, Stop sat behind them. 80 turns a second still updates the bar
+    # and checks Stop well within a second.
+    _DOWNLOAD_CHUNK = 256 * 1024
 
     def _stream_download(self, response, sink, url, params, total_size,
                          on_chunk=None, on_rewind=None,
@@ -5829,8 +5869,23 @@ class RomMClient:
                         # games and to swap discs — without it, the game lands on the
                         # console BIOS. (Previously these were stripped on the false
                         # assumption that RomM doesn't provide them.)
-                        for member in zip_ref.namelist():
-                            zip_ref.extract(member, download_path)
+                        #
+                        # The bar reached 100% when the zip landed, and the
+                        # files it holds are the download: a 12 GB Mario Kart
+                        # 8 Deluxe (its base .nsp, then its update) spent
+                        # minutes unpacking onto the SD card with the tile
+                        # showing a finished download that would not start.
+                        # The UI knows the extracting state from Wii U
+                        # archives; the folder path now reports it too.
+                        def _unpack_pct(pct):
+                            if progress_callback:
+                                progress_callback({'extracting': pct})
+                        with _unpack_progress(
+                                download_path,
+                                sum(info.file_size for info in zip_ref.infolist()),
+                                _unpack_pct):
+                            for member in zip_ref.namelist():
+                                zip_ref.extract(member, download_path)
                 finally:
                     # Clean up temporary file
                     if temp_path and os.path.exists(temp_path):

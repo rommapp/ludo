@@ -12,6 +12,7 @@ import { getServiceStatusSince, getPendingUploads, gameRunning} from "./rpc";
 import { watchTopic } from "./push";
 import { host } from "@ludo/host";
 import { _dlActive, _dlListeners, _dlQueue, onProgress, progressOf, watchProgress } from "./downloads";
+import { pollEvery } from "./poll";
 
 // Shared per-collection sync state, polled ONCE for the whole grid (not one poll
 // per tile) from get_service_status, broadcast to every CollectionTile. Lets the
@@ -146,7 +147,7 @@ export function _subscribeStatus(listener: () => void): () => void {
   _colSyncRefs++;
   if (!_colSyncTimer) {
     _colSyncTick();
-    _colSyncTimer = setInterval(_tickUnlessPaused, 1500);
+    _colSyncTimer = pollEvery(_tickUnlessPaused, 1500);
     _checkGame().catch(() => { });
     _stopGameWatch = watchTopic('game', _checkGame, 30000, 30000);
     try { window.addEventListener('focus', _onFocus); } catch { /* no window */ }
@@ -155,7 +156,7 @@ export function _subscribeStatus(listener: () => void): () => void {
     _colSyncListeners.delete(listener);
     _colSyncRefs--;
     if (_colSyncRefs <= 0 && _colSyncTimer) {
-      clearInterval(_colSyncTimer); _colSyncTimer = null;
+      _colSyncTimer(); _colSyncTimer = null;
       _stopGameWatch?.(); _stopGameWatch = null;
       try { window.removeEventListener('focus', _onFocus); } catch { /* no window */ }
     }
@@ -242,9 +243,8 @@ export function usePendingUploads(pendingCount: number): PendingUpload[] {
         if (alive && Array.isArray(res)) setItems(res as PendingUpload[]);
       } catch { /* transient */ }
     };
-    load();
-    const iv = setInterval(load, 5000);
-    return () => { alive = false; clearInterval(iv); };
+    const stop = pollEvery(load, 5000);
+    return () => { alive = false; stop(); };
   }, [pendingCount]);
   return items;
 }

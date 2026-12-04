@@ -9,6 +9,7 @@ import { QrCode, useQrPairing } from "../pairing";
 import { V2, fmtPlayTime, formatEta, formatSpeed } from "../theme";
 import { Focusable, GamepadButton, Navigation, host, showModal } from "@ludo/host";
 import { toaster } from "../toast";
+import { pollEvery } from "../poll";
 import { FaBookmark, FaCheck, FaChevronRight, FaDownload, FaEllipsisH, FaExclamationTriangle, FaGamepad, FaLayerGroup, FaPlay, FaRegClock, FaStopwatch, FaSync, FaTimes } from "react-icons/fa";
 import { LibView, NavId, libBack, libNavigate, navExitPlugin, pushLibView, setLibViewHooks } from "../nav";
 import { _groupsCache, _libGamesCache, libCacheFindGame, getHomeCache, getLibGameHolder, getLibGroupHolder, getLibGroupsHolder, getLibLastTab, libCacheSet, libCacheSetDownloaded, persistGroupsCache, persistHomeCache, setHomeCache, setLibGameHolder, setLibGameOrigin, setLibGroupHolder, setLibGroupsHolder, setLibLastTab, _focusedPlatformSubs, _focusedPlatform, libCacheDelete} from "../libcache";
@@ -2276,9 +2277,8 @@ export function LibraryGamesPage() {
         }
       } catch { /* transient */ }
     };
-    tick();
-    const id = setInterval(tick, 1500);
-    return () => { alive = false; clearInterval(id); };
+    const stop = pollEvery(tick, 1500);
+    return () => { alive = false; stop(); };
   }, [isCollection, group?.key]);
 
   // Fine-grained fill for the one-shot batch: poll the in-flight downloads (≤
