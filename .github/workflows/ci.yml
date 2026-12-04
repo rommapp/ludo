@@ -45,6 +45,35 @@ jobs:
         working-directory: app
         run: pytest
 
+  # The bundled libsigil.so, one per architecture, is committed; nothing else
+  # rebuilt it. This job builds the pinned argosy-sigil commit in the pinned
+  # container for both architectures and compares each result with the
+  # committed binary: the exported symbols and the glibc floor, which is what
+  # loading depends on. A pin bumped without rebuilding every arch, or a binary
+  # refreshed on one arch only, fails here instead of on a user's handheld.
+  # The fresh builds are attached, so a maintainer can take them from the run.
+  sigil:
+    name: libsigil (${{ matrix.arch }} committed binary matches a fresh build)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch != 'x86_64'
+        with:
+          platforms: arm64
+      - name: Build in the pinned container and compare
+        run: scripts/build_sigil.sh --arch ${{ matrix.arch }} --verify "$RUNNER_TEMP/sigil-build"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: libsigil-${{ matrix.arch }}
+          path: ${{ runner.temp }}/sigil-build/libsigil.so
+          if-no-files-found: ignore
+
   desktop:
     name: Desktop (typecheck + host contract + render)
     runs-on: ubuntu-latest

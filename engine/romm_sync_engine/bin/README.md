@@ -22,11 +22,14 @@ which is correct for tagged dumps and blind for everything else. That fallback
 was the *only* behaviour before this was bundled, and it is why a plainly named
 "Metroid Dread.xci" could not be told apart from its own update.
 
-- Version: upstream commit `8a3b008` (2026-09-22). The library's own
-  version string has read `0.1.0-dev` for every build so far, so the commit is
-  the record; `SIGIL_COMMIT` in `scripts/build_sigil.sh` pins it.
+- Version: upstream commit `4d94424` (2026-11-15), the one line of
+  `SIGIL_COMMIT` here, written by `scripts/build_sigil.sh` for every
+  architecture at once. The library's own version string (`1.0.0` for this
+  build, `0.1.0-dev` for every earlier one) says nothing about a commit, so
+  that file is the record; `SIGIL_COMMIT` in the script pins what it builds.
 - Source: https://github.com/rommapp/argosy-sigil (MPL-2.0)
-- Built by: `scripts/build_sigil.sh` (cmake), which installs its result here
+- Built by: `scripts/build_sigil.sh --arch x86_64` (cmake, gcc 12.2 and
+  glibc 2.36 in a `debian:bookworm` container), which installs its result here
 - Contents: every extractor (3DS and Wii U included), the CHD, CSO, zip and
   ZArchive readers, and the save-unit resolver. zlib, zstd, lzma, libchdr and
   tiny-AES-c are vendored upstream and linked in statically.
@@ -36,19 +39,27 @@ was the *only* behaviour before this was bundled, and it is why a plainly named
   older than this, because it reports the same version and would silently
   read far fewer formats.
 
-To refresh: run `scripts/build_sigil.sh` and commit the result.
+To refresh: bump `SIGIL_COMMIT` in `scripts/build_sigil.sh`, run it with
+`--arch x86_64` and `--arch aarch64` (docker or podman, from any machine), and
+commit every result with `SIGIL_COMMIT` here. CI's `sigil` job rebuilds both in
+the same container and fails when a committed binary no longer exports what a
+fresh build does, or needs a newer glibc; `engine/tests/test_sigil_bundle.py`
+checks the committed files agree with each other and with the pin.
 
 ## Other architectures
 
 `libsigil.so` here is the x86-64 build. Builds for other architectures live in a
 subdirectory named for `uname -m`, e.g. `aarch64/libsigil.so` for ARM handhelds
 running Decky. `title_ids` tries the matching subdirectory first. Run
-`scripts/build_sigil.sh` on that architecture (it installs into the right place)
-and commit the result. An arch with no build of its own falls back to
+`scripts/build_sigil.sh --arch <arch>` (it installs into the right place) and
+commit the result. An arch with no build of its own falls back to
 filename-only identification, as described above.
 
-- `aarch64/libsigil.so`: the same upstream commit `8a3b008`, built by
-  `scripts/build_sigil.sh` in a `debian:bookworm` arm64 container. All 29
-  upstream tests pass. Links libc only, highest requirement `GLIBC_2.33`, the
+- `aarch64/libsigil.so`: upstream commit `4d94424`, the same as the x86-64
+  build, by `scripts/build_sigil.sh --arch aarch64` (`debian:bookworm` arm64,
+  gcc 12.2, glibc 2.36). All 66 upstream tests pass; the exported symbols are
+  the x86-64 build's. Links libc only, highest requirement `GLIBC_2.33`, the
   same floor as the x86-64 build. Tested on an AYN Odin 3 running Armada OS
-  (glibc 2.43).
+  (glibc 2.43). The previous build here was `8a3b008`, from before Sigil's
+  save collect/restore API: `sigil_saves.available()` was False on ARM, and
+  identification lacked the fixes between the two commits.
