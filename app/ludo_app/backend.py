@@ -575,6 +575,30 @@ class _FolderListing:
         return name in names
 
 
+def _downloaded_sibling(rom, download_dir, platform_slug):
+    """A regional/disc sibling of `rom` that is on disk, as
+    (sibling_id, name, file_name, local_path), or None.
+
+    Grouping folds a game's other regions into one entry, and only the main
+    file was looked for on disk: a library whose files came from elsewhere
+    (another frontend, a copy) with the French cartridge where RomM's main
+    row is the US one showed the game as not downloaded, and offered to
+    fetch a region the user already had.
+    """
+    for key in ('_sibling_files', 'sibling_roms'):
+        for sib in (rom.get(key) or []):
+            if not isinstance(sib, dict):
+                continue
+            sid = sib.get('id') or sib.get('rom_id')
+            fs_name = sib.get('fs_name')
+            if not sid or not fs_name or sid == rom.get('id'):
+                continue
+            path, found = _resolve_download_path(download_dir, platform_slug, fs_name)
+            if found:
+                return sid, sib.get('name') or Path(fs_name).stem, fs_name, path
+    return None
+
+
 def _detect_multi_disc(local_path, is_downloaded):
     """Return (is_multi_disc, disc_count) for the downloaded game.
 
@@ -2083,6 +2107,13 @@ class LudoBackend:
                             is_downloaded = True
                     else:
                         g.pop('_variant_downloads', None)
+                if not is_downloaded:
+                    sib = _downloaded_sibling(g, download_dir, g.get('platform_slug'))
+                    if sib:
+                        sid, sname, sfile, spath = sib
+                        self._record_variant_download(g, sid, name=sname,
+                                                      file_name=sfile, local_path=spath)
+                        is_downloaded = True
                 if is_downloaded:
                     found += 1
             except Exception as e:
@@ -8192,6 +8223,17 @@ class LudoBackend:
         file_name = rom.get('fs_name') or f"{rom.get('name', 'unknown')}.rom"
         local_path, is_downloaded = _resolve_download_path(
             download_dir, platform_slug, file_name)
+        # On the device under another of its regions: that is the file to
+        # launch, recorded the way a variant download is (see
+        # _record_variant_download) so launch and delete find it.
+        variant_downloads = {}
+        if not is_downloaded:
+            sib = _downloaded_sibling(rom, download_dir, platform_slug)
+            if sib:
+                sid, sname, sfile, local_path = sib
+                is_downloaded = True
+                variant_downloads = {str(sid): {'name': sname, 'file_name': sfile,
+                                                'local_path': str(local_path)}}
         local_size = 0
         if is_downloaded and local_path.exists():
             if local_path.is_dir():
@@ -8236,6 +8278,7 @@ class LudoBackend:
                                 + len(rom.get('_region_save_siblings') or [])),
             '_sibling_files':  rom.get('_sibling_files', []),
             'sibling_roms':    rom.get('sibling_roms', []),
+            **({'_variant_downloads': variant_downloads} if variant_downloads else {}),
             # Ids only — the pieces grouping dropped from sibling_roms (folder
             # members / per-region ROMs). Kept so raw server rows can be folded
             # back onto this entry; see _variant_parent_index.
