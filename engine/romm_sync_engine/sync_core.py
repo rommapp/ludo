@@ -1376,6 +1376,26 @@ def resolve_wiiu_rom(rom_path):
     return path, path.parent
 
 
+def is_own_upload(last_uploaded, local_path, server_file):
+    """True when `server_file` is the copy this device uploaded from `local_path`.
+
+    `last_uploaded` maps a path to the (size, mtime) it had when its upload
+    succeeded. The file must be unchanged since, and the server copy the same
+    size: a newer state from another device would differ in size (RetroArch
+    states of the same game vary with what is in memory) or arrive after a
+    local change, which resets the fingerprint match.
+    """
+    try:
+        st = Path(local_path).stat()
+    except OSError:
+        return False
+    fp = last_uploaded.get(str(local_path))
+    if not fp or tuple(fp) != (st.st_size, st.st_mtime):
+        return False
+    size = server_file.get('file_size_bytes') if isinstance(server_file, dict) else None
+    return size == st.st_size
+
+
 def _standalone_appimage_dirs():
     """Directories to scan for a standalone emulator's AppImage, best first.
 
@@ -19199,6 +19219,10 @@ class AutoSyncManager:
                     
                 return None
 
+            def _is_own_upload(local_path, server_file):
+                return is_own_upload(getattr(self, 'last_uploaded', None) or {},
+                                     local_path, server_file)
+
             def should_download_file(local_path, server_file, file_type):
                 """Determine if we should download.
 
@@ -19221,6 +19245,17 @@ class AutoSyncManager:
                     if local_hash and local_hash == server_hash:
                         self.log(f"     → Content identical (hash match), skipping {file_type}")
                         return False, f"{file_type} content is identical (hash match)"
+
+                # Our own upload coming back. RomM stamps a state with the time it
+                # RECEIVED it, which is later than the file's mtime, so the
+                # timestamp rule below took the server copy for newer and
+                # downloaded the very file this device had just sent (with a
+                # .backup of the identical original). States carry no content
+                # hash; the local file unchanged since its last successful upload
+                # and a server copy of the same size identify it.
+                if _is_own_upload(local_path, server_file):
+                    self.log(f"     → Server copy is this device's own upload, keeping local")
+                    return False, f"{file_type} is this device's own upload"
 
                 if overwrite_behavior == "Always prefer local":
                     return False, f"User preference: always prefer local {file_type}"
