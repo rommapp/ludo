@@ -21,7 +21,7 @@ import {
   notifyNetworkState,
 } from "./rpc";
 import { _LS_REOPEN_HOME } from "./storage";
-import { RouteGuard } from "./nav";
+import { RouteGuard, startHistoryRecord, stopHistoryRecord } from "./nav";
 import { StatsPage } from "./pages/stats";
 import { DownloadsPage } from "./pages/downloads";
 import { CoresPage } from "./pages/cores";
@@ -97,6 +97,8 @@ let _setupAutoOpened = false;
  * of those is happening is not observable from here.
  */
 export function startApp(): { stop: () => void } {
+  // From the first moment: leaving the plugin pops through what this recorded.
+  startHistoryRecord();
   // Every route is wrapped in RouteGuard: a page surfaced by a history POP the
   // plugin didn't initiate (Steam's own back walking into one of our entries,
   // fresh or stale) immediately pops again — see RouteGuard.
@@ -277,6 +279,7 @@ export function startApp(): { stop: () => void } {
         window.removeEventListener('online', onNetOnline);
       } catch { /* ignore */ }
       host.launcher.stop();
+      stopHistoryRecord();
 
       routerHook.removeRoute("/romm-sync-setup");
       routerHook.removeRoute("/romm-sync-settings");
