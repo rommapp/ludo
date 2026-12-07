@@ -53,10 +53,12 @@ def main():
         info(d, 'zzz_saturn', 'Sega - Saturn')
         info(d, 'nodb', 'null')
         info(d, 'uzem', 'Uzebox')
+        info(d, 'xemu', 'Microsoft - Xbox')
 
         ra = ra_with(d)
         check('model3 slug finds supermodel',
               ra._info_cores_for_slug('model3'), ['supermodel'])
+        check('xemu held back for the xbox (#149)', ra._info_cores_for_slug('xbox'), [])
         check('one core, two databases (gb)', ra._info_cores_for_slug('gb'), ['newgb'])
         check('one core, two databases (gbc)', ra._info_cores_for_slug('gbc'), ['newgb'])
         check('RomM slug goes through the ES-DE folder (ngc -> gc)',
@@ -125,7 +127,7 @@ def main():
     ra = RetroArchInterface.__new__(RetroArchInterface)
     ra.platform_core_map = {}
     ra._info_core_index_cache = {}
-    check('Wii U gets no Dolphin', ra._candidate_cores_for_platform('Nintendo Wii U', 'wiiu'), [])
+    check('Wii U gets Cemu, not Dolphin', ra._candidate_cores_for_platform('Nintendo Wii U', 'wiiu'), ['cemu'])
     check('Wii still gets Dolphin', ra._candidate_cores_for_platform('Nintendo Wii', 'wii'), ['dolphin'])
 
     # Every platform folder Ludo knows is mapped or explicitly has no core.
