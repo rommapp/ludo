@@ -86,8 +86,10 @@ class Retro:
         return {'saves': []}
 
 
-def manager(saves, mode='core'):
+def manager(saves, mode='core', standalone=()):
     m = AutoSyncManager.__new__(AutoSyncManager)
+    m._psp_standalone_savedata_dirs = lambda: [Path(d) for d in standalone if Path(d).is_dir()]
+    m._ppsspp_standalone_running = lambda: False
     m.get_games = lambda: [
         {'rom_id': 1, 'platform_slug': 'psp', 'is_downloaded': True,
          'romm_data': {'title_id': 'ULUS10064'}},
@@ -213,6 +215,48 @@ def main():
               ((fid1 / 'title' / '00040000' / '00033500' / 'data' / '00000001' / 'main').is_file(),
                (fid1 / 'extdata' / '00000000' / '00000335' / 'Quota.dat').is_file()),
               (True, True))
+
+        # Standalone PPSSPP (RetroDECK's default for PSP) keeps its own
+        # SAVEDATA outside RetroArch's save root.
+        rd = tmp / 'rd'
+        rd_saves = rd / 'saves'
+        core_sd = rd_saves / 'PSP' / 'SAVEDATA'
+        sa_sd = rd_saves / 'PSP' / 'PPSSPP-SA'
+        write(core_sd / 'ULUS10064DATA00' / 'PARAM.SFO', SFO_SAVE)
+        write(core_sd / 'ULUS10064DATA00' / 'DATA.BIN', b'old core' * 10)
+        write(sa_sd / 'ULUS10064DATA00' / 'PARAM.SFO', SFO_SAVE)
+        write(sa_sd / 'ULUS10064DATA00' / 'DATA.BIN', b'newer standalone' * 10)
+        import os
+        for f in (core_sd / 'ULUS10064DATA00').iterdir():
+            os.utime(f, (1_000_000_000, 1_000_000_000))
+        m = manager(rd_saves, mode='flat', standalone=[sa_sd])
+        check('standalone SAVEDATA is found next to the core\'s',
+              m._psp_savedata_dirs(), [core_sd, sa_sd])
+        rows = [r for r in m._folder_inventory_entries() if r['rom_id'] == 1]
+        with zipfile.ZipFile(rows[0]['_path']) as z:
+            body = z.read('ULUS10064DATA00/DATA.BIN')
+        check('one PSP unit, and it is the newest copy (standalone)',
+              (len(rows), body), (1, b'newer standalone' * 10))
+
+        run_download(manager(rd_saves, mode='flat', standalone=[sa_sd]), 1,
+                     argosy_zip(tmp / 'rd.zip', PSP_FILES))
+        check('a restore lands in the core\'s folder',
+              (core_sd / 'ULUS10064DATA00' / 'DATA.BIN').read_bytes(), b'progress' * 100)
+        check('and in standalone PPSSPP\'s',
+              (sa_sd / 'ULUS10064DATA00' / 'DATA.BIN').read_bytes(), b'progress' * 100)
+
+        fresh_sa = tmp / 'fresh_sa' / 'SAVEDATA'
+        fresh_sa.mkdir(parents=True)
+        busy = manager(tmp / 'fresh_rd', mode='flat', standalone=[fresh_sa])
+        busy._ppsspp_standalone_running = lambda: True
+        summary = run_download(busy, 1, argosy_zip(tmp / 'busy.zip', PSP_FILES))
+        check('waits while standalone PPSSPP runs',
+              (summary.get('downloaded', 0), list(fresh_sa.iterdir())), (0, []))
+        run_download(manager(tmp / 'fresh_rd', mode='flat', standalone=[fresh_sa]), 1,
+                     argosy_zip(tmp / 'fresh.zip', PSP_FILES))
+        check('a fresh device gets the save in standalone\'s folder too',
+              sorted(p.name for p in fresh_sa.iterdir()),
+              ['ULUS10064DATA00', 'ULUS10064SETTINGS'])
 
         # Version restore routes the same saves through these restores.
         m = manager(saves)

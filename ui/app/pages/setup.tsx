@@ -1,8 +1,10 @@
+import { NAV_ENTER_FIRST } from "../scrub";
 import { cloneElement, useEffect, useRef, useState } from "react";
 import { finishOnboarding, getConfig, getProfiles, getRommLogo, getSteamTileStatus, pairDevice, repairEmulatorPaths, saveConfig, setDeviceNameRpc, setLibraryPaths, setSteamTile, testRommConnection } from "../rpc";
 import { FileSelectionType, Focusable, Navigation, host, openFilePicker, showModal, ModalRoot, GamepadButton } from "@ludo/host";
 import { toaster } from "../toast";
 import { V2 } from "../theme";
+import { V2Focus } from "../focus";
 import { FaBoxOpen, FaCheck, FaCheckCircle, FaChevronLeft, FaChevronRight, FaDownload, FaExternalLinkAlt, FaGamepad, FaPlay, FaPuzzlePiece, FaSave, FaSync, FaTimes, FaUndo} from "react-icons/fa";
 import { libNavigate } from "../nav";
 import { Bumper, GameActionButton, PairCodeField, V2Segment, V2SettingsRow, V2SettingsSection, V2Switch, V2TextField, UserMenuRow, MODAL_SCRIM_INSET, ScrollFade, V2CardRow} from "../kit";
@@ -11,7 +13,7 @@ import { V2Bg } from "../media";
 import { V2_FOCUS_STYLE } from "../focus";
 import { discardNewProfile } from "../profiles";
 import { QrCode, pickerStart, useQrPairing } from "../pairing";
-import { EmuStalePath, InstallProgressBar, PlatformSyncList, installSize, loadEmulatorStatus, publishEmulatorStatus, startEmulatorInstall, useEmulatorInstall, useEmulatorStatus, usePlatformSync, setWizardOpen} from "../emulator";
+import { EmuStalePath, InstallProgressBar, PlatformSyncList, emulatorAdvice, installSize, loadEmulatorStatus, publishEmulatorStatus, startEmulatorInstall, useEmulatorInstall, useEmulatorStatus, usePlatformSync, setWizardOpen} from "../emulator";
 // First run: welcome, connect, folders, done.
 //
 // Opened automatically when nothing is configured, and reachable afterwards
@@ -25,6 +27,36 @@ import { EmuStalePath, InstallProgressBar, PlatformSyncList, installSize, loadEm
 // Stale-path warnings live here too, next to the folders they're about.
 // Connect-step routes, in the order the bumpers cycle them.
 type WizMode = 'qr' | 'pair' | 'login';
+
+
+// Puts `scheme` in front of the URL, replacing whatever scheme is there —
+// including one the user has partly deleted ("https:", "https:/", "http"),
+// which would otherwise be kept and doubled ("https://https:"). A bare
+// "http"/"https" only counts when nothing follows it, so a host that merely
+// starts with those letters ("httpbin.org") is left alone.
+export function withScheme(url: string, scheme: string): string {
+  const rest = url.trimStart().replace(/^(?:[a-z][a-z0-9+.-]*:\/\/|https?:\/{0,2}|https?$)+/i, '');
+  return scheme + rest;
+}
+
+// A quick-fill chip for the URL's scheme. Small and quiet on purpose: it edits
+// the field above it, so it must not read as a step of its own the way a
+// full-size button does. Lit when the URL already starts with its scheme.
+function SchemeChip({ scheme, active, onPick }: { scheme: string; active: boolean; onPick: () => void }) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <Focusable noFocusRing onActivate={onPick} onClick={onPick}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={{
+      display: 'inline-flex', alignItems: 'center', padding: '3px 10px',
+      background: focused ? 'rgba(139,116,232,0.30)' : active ? 'rgba(139,116,232,0.16)' : V2.surface,
+      border: `1px solid ${focused || active ? V2.brand : V2.borderStrong}`,
+      borderRadius: V2.radiusChip, cursor: 'pointer',
+      fontFamily: 'monospace', fontSize: '12px', color: focused || active ? V2.fg : V2.fg2, fontWeight: focused || active ? 700 : 400,
+      transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+      ...V2Focus.flat(focused, { glow: true }),
+    }}>{scheme}</Focusable>
+  );
+}
 
 export function FoldersSection() {
   const status = useEmulatorStatus();
@@ -180,7 +212,7 @@ export function FoldersSection() {
       danger={!status.installed && !installedNames.length}
       title="Emulators"
       subtitle={installedNames.length ? installedNames.join(' · ')
-        : 'No emulator found — install RetroArch or RetroDECK to play these games.'}
+        : `No emulator found — install ${emulatorAdvice(status).name} to play these games.`}
       onClick={() => libNavigate('/romm-sync-emulators')}
       right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />} />
   );
@@ -440,8 +472,22 @@ export function SetupWizard() {
   }, [cur, hasPlatformStep, platformSync.loading, platformSync.rows,
       platformSync.connected]);
   const [kbRoom, _setKbRoomRaw] = useState(false);
+  // See the container's padding below: a short screen needs room past Steam's bars.
+  const shortScreen = (host.uiDocument()?.defaultView?.innerHeight ?? 999) < 500;
+  const padY = shortScreen ? '46px' : '28px';
+  // The pinned progress dots. On a short screen padY lands them only ~6px
+  // under Steam's top bar, so they drop 10px more there. padDots is the room
+  // reserved above every step: the dots (8px) plus a 14px gap.
+  const dotsTop = shortScreen ? `calc(${padY} + 10px)` : padY;
+  const padDots = `calc(${dotsTop} + 22px)`;
   const kbOffTimer = useRef<any>(null);
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
+  // Each step opens at its top: the host keeps its scroll otherwise, so a
+  // step reached from a scrolled one landed part-way down.
+  useEffect(() => {
+    try { scrollHostRef.current?.scrollTo({ top: 0 }); } catch { }
+    kbRestScroll.current = 0;
+  }, [step]);
   // Scroll position at rest, captured when the keyboard room first opens, so
   // collapsing the keyboard restores the page to where the user left it instead
   // of staying scrolled down at wherever the focused field was lifted to.
@@ -773,9 +819,30 @@ export function SetupWizard() {
       // the Deck's ~533px CSS viewport — margin:auto centering collapsed (no top
       // space) and the footer clipped off-screen.
       display: 'flex', flexDirection: 'column', alignItems: 'center',
-      padding: kbRoom ? '28px 24px 52vh' : '28px 24px', overflowY: 'auto',
+      // Steam's top and bottom bars lie OVER this container, about 40px each.
+      // On a 720p handheld (468px of CSS height) the Folders step is taller
+      // than the screen, and with 28px the two ends of the scroll stopped
+      // underneath the bars — title and Next both half hidden. `shortScreen`
+      // pads past the bars so each end can be scrolled clear of them.
+      padding: kbRoom ? `${padDots} 24px 52vh` : `${padDots} 24px ${padY}`, overflowY: 'auto',
     }}>
       <V2Bg uri={null} />
+      {/* Progress dots, detached from the step: pinned at the same spot on
+        every step, so they don't move with how tall the step is. The steps
+        centre in the space below them (the host's top padding reserves it). */}
+      {/* Hidden while the on-screen keyboard is up: the step scrolls up under
+          the pinned dots then, and they sat on top of the field's label. */}
+      <div style={{ position: 'fixed', top: dotsTop, left: 0, right: 0, zIndex: 3, pointerEvents: 'none',
+        display: 'flex', justifyContent: 'center', gap: '8px',
+        opacity: kbRoom ? 0 : 1, transition: 'opacity 0.15s ease' }}>
+        {Array.from({ length: TOTAL }).map((_, i) => (
+          <div key={i} className={`wiz-dot${i === step ? ' wiz-dot--active' : ''}`} style={{
+            width: i === step ? '22px' : '8px', height: '8px', borderRadius: V2.radiusPill,
+            background: i <= step ? V2.brand : V2.surfaceHover,
+          }} />
+        ))}
+      </div>
+
       {/* romm-ui + this rule strip the CEF :focus outline that otherwise leaves a
           stray white ring on a wizard field after the highlight moves on — the
           same treatment every in-library page gets via v2Page. */}
@@ -815,18 +882,8 @@ export function SetupWizard() {
         style={{
           position: 'relative', zIndex: 2, width: '100%', maxWidth: '440px', margin: 'auto 0',
           opacity: leaving ? 0 : 1, transition: 'opacity 0.18s ease',
-          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', textAlign: 'center',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: shortScreen ? '10px' : '16px', textAlign: 'center',
         }}>
-        {/* Progress dots */}
-        <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
-          {Array.from({ length: TOTAL }).map((_, i) => (
-            <div key={i} className={`wiz-dot${i === step ? ' wiz-dot--active' : ''}`} style={{
-              width: i === step ? '22px' : '8px', height: '8px', borderRadius: V2.radiusPill,
-              background: i <= step ? V2.brand : V2.surfaceHover,
-            }} />
-          ))}
-        </div>
-
         <div key={step} className="wiz-step" style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '22px' }}>
           {cur === 'welcome' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', textAlign: 'center' }}>
@@ -871,6 +928,17 @@ export function SetupWizard() {
                   worth pressing next to a URL you can fix first. */}
               {!(mode === 'qr' && qrArmed && qr.status !== 'error') && (
                 <V2TextField label="RomM URL" value={url} onChange={onField(setUrl)} placeholder="https://romm.example.com" onKb={setKbRoom} focusRef={urlFocusRef} />
+              )}
+              {!(mode === 'qr' && qrArmed && qr.status !== 'error') && (
+                // Typing a scheme on an on-screen keyboard is slow; these set it
+                // and keep whatever host is already there.
+                <Focusable noFocusRing flow-children="horizontal" style={{ display: 'flex', gap: '6px', marginTop: '-4px' }}>
+                  {['https://', 'http://'].map(scheme => (
+                    <SchemeChip key={scheme} scheme={scheme}
+                      active={url.trimStart().toLowerCase().startsWith(scheme)}
+                      onPick={() => setUrl(withScheme(url, scheme))} />
+                  ))}
+                </Focusable>
               )}
               {mode === 'login' ? (
                 <>
@@ -1021,26 +1089,23 @@ export function SetupWizard() {
             const done = !!emu?.installed;
             const active = emuInstall.active;
             const canInstall = !!emu?.install?.available;
+            const advice = emulatorAdvice(emu);
             return (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%', textAlign: 'center' }}>
                 <div style={{ color: done ? V2.success : V2.brandHover }}>
                   {done ? <FaCheckCircle size={44} /> : <FaGamepad size={44} />}
                 </div>
                 <div style={{ fontSize: '20px', fontWeight: 700 }}>
-                  {done ? 'Emulator ready' : active ? 'Installing RetroArch' : 'No emulator installed'}
+                  {done ? 'Emulator ready' : active ? `Installing ${advice.name}` : 'No emulator installed'}
                 </div>
                 <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.6, maxWidth: '420px' }}>
                   {done
-                    ? 'RetroArch is installed. The next step is set up to use its folders.'
+                    ? `${emu?.kind === 'retrodeck' ? 'RetroDECK' : 'RetroArch'} is installed. The next step is set up to use its folders.`
                     : active
                       // Leaving mid-install is safe: it runs in a backend thread,
                       // and the folder fields re-seed when it lands.
                       ? 'This takes a few minutes. You can carry on with setup while it runs.'
-                      : canInstall
-                        ? 'Ludo can download and sync your library without one, but playing needs RetroArch or RetroDECK.'
-                        // No button we could offer would work here (Windows, no
-                        // flatpak, running as root) — say why instead.
-                        : `Ludo can download and sync your library without one, but playing needs RetroArch or RetroDECK — ${emu?.install?.reason || 'install one to play'}.`}
+                      : advice.text}
                 </div>
                 {active && (
                   <div style={{ width: '100%' }}>
@@ -1054,11 +1119,11 @@ export function SetupWizard() {
                   <div style={{ fontSize: '13px', color: V2.danger }}>❌ {emuInstall.error}</div>
                 )}
                 {!done && !active && canInstall && (
-                  <GameActionButton variant="emphasized" label={emuInstall.error ? 'Try again' : 'Install RetroArch'}
+                  <GameActionButton variant="emphasized" label={emuInstall.error ? 'Try again' : `Install ${advice.name}`}
                     icon={<FaDownload size={14} />} onClick={startEmulatorInstall} />
                 )}
                 {footer(
-                  <GameActionButton variant={done ? 'emphasized' : 'surface'} focusRef={emuNextRef}
+                  <GameActionButton variant={done ? 'emphasized' : 'surface'} focusRef={emuNextRef} startFocused
                     // Skipping is a first-class choice: collecting ROMs before
                     // owning an emulator is legitimate, and the Home banner keeps
                     // offering the install afterwards.
@@ -1070,10 +1135,15 @@ export function SetupWizard() {
           })()}
 
           {cur === 'folders' && (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', width: '100%' }}>
+            // Tighter rows on a short screen: at 8px the step was ~30px taller
+            // than the band between Steam's bars on the RG556, so focusing Next
+            // scrolled the title away and Next was still cut off.
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: shortScreen ? '3px' : '8px', width: '100%' }}>
               <div style={{ fontSize: '20px', fontWeight: 700 }}>Folders</div>
               <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.5, maxWidth: '420px' }}>
-                Where ROMs, saves and BIOS files live on this device.
+                {/* The labels say it already; on a short screen the line costs
+                    the room the top-anchored layout needs. */}
+                {!shortScreen && 'Where ROMs, saves and BIOS files live on this device.'}
                 {/* Without an emulator these are Ludo's own folders, not one an
                     emulator reads — worth saying, since the saves one is the
                     path that silently breaks sync later. */}
@@ -1112,13 +1182,13 @@ export function SetupWizard() {
                   <div style={{ flex: '1 1 auto', minWidth: 0 }}>
                     <V2TextField label={lbl} value={val} onChange={set} onKb={setKbRoom} />
                   </div>
-                  <GameActionButton variant="surface" label="Browse…" icon={null} onClick={browse(val, set)} />
+                  <GameActionButton variant="surface" label="Browse…" icon={null} height={38} onClick={browse(val, set)} />
                 </Focusable>
                 );
               })}
               <V2TextField label="Device name" value={deviceName} onChange={setDeviceName} placeholder={deviceNameDefault} onKb={setKbRoom} />
               {footer(
-                <GameActionButton variant="emphasized" label="Next" focusRef={foldersNextRef} icon={<FaChevronRight size={13} />} onClick={next} />
+                <GameActionButton variant="emphasized" label="Next" focusRef={foldersNextRef} startFocused icon={<FaChevronRight size={13} />} onClick={next} />
               )}
             </div>
           )}
@@ -1129,9 +1199,6 @@ export function SetupWizard() {
           {cur === 'platforms' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px', width: '100%' }}>
               <div style={{ fontSize: '20px', fontWeight: 700 }}>Platforms</div>
-              <div style={{ fontSize: '13px', color: V2.fg2, lineHeight: 1.5, maxWidth: '440px', textAlign: 'center' }}>
-                Turn off what you don’t need.
-              </div>
               {/* The running total, not the server's total: this is the number
                   the switches move, and it is the whole reason to touch them.
                   Held at a fixed height so flipping a switch doesn't reflow the
@@ -1154,10 +1221,15 @@ export function SetupWizard() {
                   // scroll edge would clip.
                   padding: '2px',
                 }}>
-                <PlatformSyncList sync={platformSync} />
+                {/* Entering the list from the footer lands on the first row,
+                    not the clipped row nearest the button. */}
+                <Focusable noFocusRing {...NAV_ENTER_FIRST}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <PlatformSyncList sync={platformSync} />
+                </Focusable>
               </ScrollFade>
               {footer(
-                <GameActionButton variant="emphasized" focusRef={platformsNextRef}
+                <GameActionButton variant="emphasized" focusRef={platformsNextRef} startFocused
                   label={platformSync.off.size ? 'Next' : 'Sync everything'}
                   icon={<FaChevronRight size={13} />} onClick={next} />
               )}
@@ -1177,7 +1249,7 @@ export function SetupWizard() {
                 {/* Finishing mid-install is fine — the backend thread carries on
                     and repoints the folders when it lands — but the user should
                     know why Play is still unavailable when they arrive. */}
-                {emuInstall.active && ' RetroArch is still installing; it will be ready shortly.'}
+                {emuInstall.active && ` ${emulatorAdvice(emu).name} is still installing; it will be ready shortly.`}
               </div>
               {host.capabilities.shortcutTile && tileAvailable && (
                 <div style={{ width: '100%', textAlign: 'left' }}>
@@ -1191,7 +1263,7 @@ export function SetupWizard() {
                 </div>
               )}
               {footer(
-                <GameActionButton variant="emphasized" disabled={busy} focusRef={finishFocusRef}
+                <GameActionButton variant="emphasized" disabled={busy} focusRef={finishFocusRef} startFocused
                   label={busy ? 'Connecting…' : 'Finish & open library'}
                   icon={busy ? <FaSync size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <FaPlay size={13} style={{ marginLeft: '2px' }} />}
                   onClick={doFinish} />

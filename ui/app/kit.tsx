@@ -523,7 +523,7 @@ export function useHoldPress(onHold: (() => void) | undefined, onTap: () => void
 // `danger` is a filled-danger pill for the delete-confirm step. Pill radius
 // throughout; controller focus paints a brand ring + slight scale.
 export function GameActionButton({ icon, label, onClick, variant = 'surface', accent, disabled, progress, progressColor,
-  onOptionsButton, optionsHint, focusRef, onFocused, onBlurred, onHold, okHint, collapse, expand }:
+  onOptionsButton, optionsHint, focusRef, onFocused, onBlurred, onHold, okHint, collapse, expand, height = 44, startFocused }:
   {
     icon: any; label?: string; onClick: () => void;
     variant?: 'emphasized' | 'surface' | 'danger'; accent?: 'danger'; disabled?: boolean;
@@ -535,8 +535,25 @@ export function GameActionButton({ icon, label, onClick, variant = 'surface', ac
     onHold?: () => void; okHint?: string;
     // Icon only at rest; the label slides out while hovered or focused.
     collapse?: boolean; expand?: boolean;
+    // Matches a neighbour's height, e.g. 38 to sit level with a V2TextField.
+    height?: number;
+    // Paint focused from the first frame. For a button that autofocus is about
+    // to land on: its focus event comes a few frames after mount, and in the
+    // wizard the next step's button replaces the pressed one in the same spot,
+    // so it flashed unfocused in between (RG556). Checked against the real
+    // focus once autofocus has had its tries, so a miss can't leave it lit.
+    startFocused?: boolean;
   }) {
-  const [active, setActive] = useState(false);
+  const [active, setActive] = useState(!!startFocused);
+  useEffect(() => {
+    if (!startFocused) return undefined;
+    const t = setTimeout(() => {
+      const el = focusRef?.current as HTMLElement | null;
+      const doc = el?.ownerDocument;
+      if (el && doc && !el.contains(doc.activeElement)) setActive(false);
+    }, 450);
+    return () => clearTimeout(t);
+  }, []);
   const hold = useHoldPress(onHold && !disabled ? onHold : undefined, () => !disabled && onClick());
   const labelled = !!label && !collapse;
   const shown = active || !!expand;
@@ -567,7 +584,7 @@ export function GameActionButton({ icon, label, onClick, variant = 'surface', ac
   const base: any = {
     position: 'relative', overflow: 'hidden',
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-    height: '44px', borderRadius: V2.radiusPill, fontSize: '14px', fontWeight: 600,
+    height: `${height}px`, borderRadius: V2.radiusPill, fontSize: '14px', fontWeight: 600,
     whiteSpace: 'nowrap', border: '1px solid transparent',
     // Equal-width digits, so a percentage counting up does not reflow the
     // label under itself. Proportional digits make "11%" narrower than "88%".

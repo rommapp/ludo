@@ -7,6 +7,7 @@ import { MODAL_SCRIM_INSET, PickerModal, V2CardRow, V2Switch } from "./kit";
 import { _forceGamepadFocus } from "./shell";
 import { toaster } from "./toast";
 import { closeEden, getSwitchFetchProgress } from "./rpc";
+import { pollEvery } from "./poll";
 
 // ── Choosing a Switch game's update and DLC ─────────────────────────────────
 // The two choices behind the game page's Updates & DLC rows. Both write Eden's
@@ -71,9 +72,8 @@ export function useFetchProgress(romId: number, active: boolean): any | null {
       try { const r = await getSwitchFetchProgress(romId); if (alive) setP(r?.file_name ? r : null); }
       catch { /* the next tick asks again */ }
     };
-    tick();
-    const t = setInterval(tick, 1000);
-    return () => { alive = false; clearInterval(t); };
+    const stop = pollEvery(tick, 1000);
+    return () => { alive = false; stop(); };
   }, [romId, active]);
   return p;
 }

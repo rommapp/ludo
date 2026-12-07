@@ -145,6 +145,19 @@ class _SigilOptions(ctypes.Structure):
     ]
 
 
+def bundled_commit():
+    """The argosy-sigil commit the bundled libraries were built from: the one
+    line of bin/SIGIL_COMMIT, written by scripts/build_sigil.sh for every
+    architecture at once. None when the file is missing. The library's own
+    version string says nothing about a commit, so this is the record that
+    tells an older build apart in a debug.log."""
+    try:
+        text = (Path(__file__).resolve().parent / 'bin' / 'SIGIL_COMMIT').read_text().strip()
+    except OSError:
+        return None
+    return text or None
+
+
 class _Sigil:
     """ctypes binding to libsigil, loaded lazily and at most once.
 
@@ -226,8 +239,9 @@ class _Sigil:
                 log.debug("%s is not a usable sigil build; ignoring", name)
                 continue
             self._lib = lib
-            log.debug("sigil %s loaded from %s",
-                      lib.sigil_version().decode('utf-8', 'replace'), name)
+            log.debug("sigil %s loaded from %s (bundle built from argosy-sigil %s)",
+                      lib.sigil_version().decode('utf-8', 'replace'), name,
+                      bundled_commit() or 'unknown')
             return
 
     @property

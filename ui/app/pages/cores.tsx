@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { _forceGamepadFocus } from "../shell";
 import { downloadCore, getCoreMappings, getDownloadableCores, setCoreOverride } from "../rpc";
 import { GameActionButton, PlatformIcon, UserMenuRow, V2SearchField, V2SettingsRow, V2SettingsSection, MODAL_SCRIM_INSET} from "../kit";
-import { FaCheck, FaChevronLeft, FaChevronRight, FaDownload, FaLayerGroup, FaPuzzlePiece, FaUndo, FaGamepad, FaInfoCircle, FaSync} from "react-icons/fa";
+import { FaCheck, FaChevronLeft, FaChevronRight, FaDownload, FaLayerGroup, FaPuzzlePiece, FaUndo, FaGamepad, FaSync} from "react-icons/fa";
 import { Focusable, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "../toast";
 import { V2_FOCUS_STYLE, v2Page } from "../focus";
 import { V2 } from "../theme";
 import { libBack } from "../nav";
-import { EmuStatus, installSize, loadEmulatorStatus, startEmulatorInstall, useEmulatorInstall, useEmulatorStatus } from "../emulator";
+import { EmuStatus, emulatorAdvice, installSize, loadEmulatorStatus, startEmulatorInstall, useEmulatorInstall, useEmulatorStatus } from "../emulator";
 // Emulator cores: which one runs a platform, and getting one installed.
 //
 // The picker is a modal rather than a page of its own because it is reached
@@ -189,34 +189,26 @@ function NoEmulatorSection({ status }: { status: EmuStatus }) {
   // Can't install from here — Windows, no flatpak, running as root. The row
   // becomes an explanation rather than a button that could only fail.
   const canInstall = status.install.available;
+  const advice = emulatorAdvice(status);
   return (
     <V2SettingsSection title="Emulator">
       <V2SettingsRow icon={<FaGamepad size={16} />}
-        title={install.active ? 'Installing RetroArch…' : 'No emulator installed'}
+        title={install.active ? `Installing ${advice.name}…` : 'No emulator installed'}
         subtitle={install.active
           ? [install.phase || 'Installing', install.pct != null ? `${install.pct}%` : '',
              installSize(install)].filter(Boolean).join(' · ')
             || 'This takes a few minutes.'
           : install.error
             ? install.error
-            : canInstall
-              ? 'Ludo needs RetroArch or RetroDECK to launch games.'
-              : `Ludo needs RetroArch or RetroDECK to launch games. ${status.install.reason || 'Install one, then re-check.'}`}
+            : advice.text}
         onClick={install.active || !canInstall ? undefined : startEmulatorInstall}
         right={install.active
           ? <FaSync size={15} style={{ animation: 'spin 1s linear infinite', color: V2.fgMuted }} />
           : canInstall
             ? <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>Install</span>
             : null} />
-      {/* Only worth suggesting where a flatpak install is actually possible —
-          the reasons canInstall is false here are Windows, no flatpak, or root. */}
-      {canInstall && <V2SettingsRow icon={<FaInfoCircle size={15} />}
-        title="Prefer RetroDECK?"
-        subtitle="Install net.retrodeck.retrodeck from Flathub yourself."
-        right={<span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>Re-check</span>}
-        onClick={() => loadEmulatorStatus(true)} />}
-      {/* Without the RetroDECK row there is nothing to re-detect with, and
-          installing outside Ludo is exactly what needs a re-check. */}
+      {/* Where Ludo can't install, whatever fixes that happens outside Ludo,
+          which is exactly what needs a re-check. */}
       {!canInstall && <V2SettingsRow icon={<FaSync size={15} />}
         title="Re-check"
         subtitle="Look for an emulator again."

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Core sync logic - GTK-free. Shared by both the desktop app and Decky plugin."""
 
-import requests
+from . import shell
+shell.shun_os_modules()  # before requests, which would reach for PySocks
+
+import requests  # noqa: E402
 import json
 import errno
 import os
 import sys
 import shutil
+import tempfile
 import threading
 import pickle
 import time
@@ -17,10 +21,12 @@ from functools import wraps
 from pathlib import Path
 
 from .paths import app_id, cache_dir, client_name, config_dir, library_dir, machine_cache_dir, profile_id
+from .settings_file import SETTINGS_ENCODING, read_settings
 from .process_lock import ProcessLock
 from .owned_tasks import OwnedTasks
 from .save_channels import snapshots_supported
 from . import events as _events
+from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
                sigil_saves, switch_nsz, title_ids)
@@ -33,7 +39,6 @@ import datetime
 import psutil
 import stat
 import re
-import shlex
 
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
@@ -555,6 +560,12 @@ if os.path.exists(_CA_BUNDLE):
 # GLib is optional - used for GUI thread scheduling when GTK is available.
 # In headless/Decky mode, callbacks are called directly instead.
 try:
+    # Under Decky Loader (a PyInstaller bundle, sys._MEIPASS) gi is never the
+    # bundle's: it would be read from the OS's Python, whose version the
+    # loader's need not match (romm_sync_engine.shell says how that ends), so
+    # it is not tried.
+    if getattr(sys, '_MEIPASS', None):
+        raise ImportError('no GTK under Decky Loader')
     from gi.repository import GLib
     def _idle_add(f, *a): GLib.idle_add(f, *a)
 except ImportError:
@@ -1376,6 +1387,49 @@ def resolve_wiiu_rom(rom_path):
     return path, path.parent
 
 
+def _whole_seconds(stamp):
+    """An ISO timestamp as whole UTC seconds, or None if it doesn't parse."""
+    try:
+        dt = datetime.datetime.fromisoformat(str(stamp).replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return int(dt.timestamp())
+
+
+def is_own_upload(last_uploaded, uploaded_rows, local_path, server_file):
+    """True when `server_file` is the copy this device uploaded from `local_path`.
+
+    `uploaded_rows` maps a path to the (id, updated_at) of the server record
+    its last accepted upload produced; `last_uploaded` to the (size, mtime) it
+    had when last synced. The server copy must be that very record, untouched
+    since (a newer upload from another device moves updated_at or makes a new
+    record), and the local file unchanged since. Size alone is not enough:
+    many cores write fixed-size states, so another device's newer state is
+    often the same size as ours, and last_uploaded is also written after
+    downloads. No record (e.g. after a restart) answers False, which falls
+    back to the ordinary download rules.
+    """
+    if not isinstance(server_file, dict):
+        return False
+    row = uploaded_rows.get(str(local_path))
+    if not row or row[0] is None or row[1] is None:
+        return False
+    # The upload reply carries microseconds; a later GET of the same record
+    # truncates to whole seconds (measured on RomM 5.5). Compare seconds.
+    if (server_file.get('id') != row[0]
+            or _whole_seconds(server_file.get('updated_at')) != _whole_seconds(row[1])
+            or _whole_seconds(row[1]) is None):
+        return False
+    try:
+        st = Path(local_path).stat()
+    except OSError:
+        return False
+    fp = last_uploaded.get(str(local_path))
+    return bool(fp) and tuple(fp) == (st.st_size, st.st_mtime)
+
+
 def _standalone_appimage_dirs():
     """Directories to scan for a standalone emulator's AppImage, best first.
 
@@ -1896,7 +1950,7 @@ class SettingsManager:
     def load_settings(self):
         """Load settings from file"""
         if self.config_file.exists():
-            self.config.read(self.config_file)
+            read_settings(self.config, self.config_file)
             self._stamp()
             # Migrate settings from older versions
             self._migrate_settings()
@@ -2053,16 +2107,24 @@ class SettingsManager:
         parser, so a save can't interleave with another writer's mutation.
         """
         with SettingsManager._lock:
-            tmp = self.config_file.with_suffix('.ini.tmp')
-            # Created owner-only: it holds credentials, and replace() below
-            # makes this file's mode the mode of settings.ini.
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, 'w') as f:
-                self.config.write(f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, self.config_file)
+            # mkstemp creates a private file on POSIX. On Windows the new file
+            # inherits the per-user directory's ACL. Keep both sides of the
+            # replace in this directory so the rename is atomic.
+            fd, tmp = tempfile.mkstemp(prefix='settings-', suffix='.tmp', dir=self.config_dir)
+            try:
+                try:
+                    stream = os.fdopen(fd, 'w', encoding=SETTINGS_ENCODING)
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with stream:
+                    self.config.write(stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(tmp, self.config_file)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
             self._stamp()
     
     def get(self, section, key, fallback=''):
@@ -2659,6 +2721,40 @@ def _dir_size(path):
     except OSError:
         pass
     return total
+
+
+@contextmanager
+def _unpack_progress(dest_dir, total, emit):
+    """Report an extraction into dest_dir by the directory's growth.
+
+    The extractor itself says nothing while it writes a member, and a member
+    of a folder ROM is the game's own file -- gigabytes that take minutes to
+    land on an SD card. A watcher thread samples the destination against
+    the archive's uncompressed total, counting from what the folder already
+    held, and emits 0..99; 100 marks the extractor returning.
+    """
+    dest_dir = Path(dest_dir)
+    before = _dir_size(dest_dir)
+    emit(0)
+    stop = threading.Event()
+
+    def _watch():
+        while not stop.wait(0.2):
+            # Cap at 99 so the jump to 100 marks real completion.
+            emit(min(99, max(0, _dir_size(dest_dir) - before) * 100 // total))
+    watcher = None
+    if total > 0:
+        watcher = threading.Thread(target=_watch, daemon=True, name='unpack-progress')
+        watcher.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        # A sample in flight would otherwise land after the 100 below and
+        # read as the bar going backwards.
+        if watcher is not None:
+            watcher.join(timeout=5)
+    emit(100)
 
 
 def _extract_7z_cli(exe, archive_path, dest_dir, emit):
@@ -3294,12 +3390,22 @@ class RomMClient:
         # Save types whose /downloaded endpoint this server answered 404 for —
         # see confirm_save_downloaded.
         self._confirm_unsupported = set()
+        # str(local path) -> (id, updated_at) of the server record its last
+        # accepted upload created or updated. See is_own_upload.
+        self.uploaded_rows = {}
 
         # True when the last full ROM fetch dropped one or more pages, so the
         # games it returned are a subset of the library rather than all of it.
         # Callers that cache or compare against the server's ROM count must
         # check this — see _fetch_pages_parallel.
         self.last_fetch_incomplete = False
+        # Platform ids the last per-platform walk gave up on at a failed page,
+        # whatever landed for them before it. A caller replacing its library
+        # with the walk's rows needs this to tell "this platform returned
+        # nothing because the walk stopped" from "this platform is empty":
+        # the rows are the same (none) and only the first must keep what it
+        # had. Empty after a flat walk, which has no platform scope.
+        self.last_fetch_abandoned = set()
 
         # Platform slugs the user has switched off, skipped by the per-platform
         # walk. Empty unless a caller sets it (see set_disabled_platforms), so
@@ -4768,6 +4874,7 @@ class RomMClient:
             updated within 24h on one instance), so "incremental" regularly
             asked for most of the library in a single request.
         """
+        self.last_fetch_abandoned = set()
         try:
             with PerformanceTimer("API fetch - full sync") as timer:
                 # First, get total count (optimized with shorter timeout and caching)
@@ -4863,6 +4970,7 @@ class RomMClient:
         alone — offsets restart at zero for every platform, so the flat keying
         would have every platform replaying the first platform's pages.
         """
+        self.last_fetch_abandoned = set()
         try:
             with PerformanceTimer("API fetch - per-platform sync") as timer:
                 platforms = self.get_platforms() or []
@@ -4974,6 +5082,7 @@ class RomMClient:
                     # platform overwrites it.
                     if self.last_fetch_incomplete:
                         any_incomplete = True
+                        self.last_fetch_abandoned.add(pid)
                         # argosy parity: the platform is abandoned for this
                         # pass — the walk above already stopped at its first
                         # failed page — and whatever landed is kept. The
@@ -5506,7 +5615,13 @@ class RomMClient:
         requests.exceptions.Timeout,
     )
     _DOWNLOAD_ATTEMPTS = 5
-    _DOWNLOAD_CHUNK = 8192
+    # 256 KiB, not 8 KiB. Every chunk is a turn of Python (cancel check,
+    # write, progress dict) holding the GIL, and at 20 MB/s 8 KiB chunks are
+    # 2,500 turns a second. Under FEX on an ARM handheld that starved the plugin's
+    # event loop: get_download_progress answers came minutes late, the bar
+    # froze, Stop sat behind them. 80 turns a second still updates the bar
+    # and checks Stop well within a second.
+    _DOWNLOAD_CHUNK = 256 * 1024
 
     def _stream_download(self, response, sink, url, params, total_size,
                          on_chunk=None, on_rewind=None,
@@ -5829,8 +5944,23 @@ class RomMClient:
                         # games and to swap discs — without it, the game lands on the
                         # console BIOS. (Previously these were stripped on the false
                         # assumption that RomM doesn't provide them.)
-                        for member in zip_ref.namelist():
-                            zip_ref.extract(member, download_path)
+                        #
+                        # The bar reached 100% when the zip landed, and the
+                        # files it holds are the download: a 12 GB Mario Kart
+                        # 8 Deluxe (its base .nsp, then its update) spent
+                        # minutes unpacking onto the SD card with the tile
+                        # showing a finished download that would not start.
+                        # The UI knows the extracting state from Wii U
+                        # archives; the folder path now reports it too.
+                        def _unpack_pct(pct):
+                            if progress_callback:
+                                progress_callback({'extracting': pct})
+                        with _unpack_progress(
+                                download_path,
+                                sum(info.file_size for info in zip_ref.infolist()),
+                                _unpack_pct):
+                            for member in zip_ref.namelist():
+                                zip_ref.extract(member, download_path)
                 finally:
                     # Clean up temporary file
                     if temp_path and os.path.exists(temp_path):
@@ -6800,6 +6930,9 @@ class RomMClient:
                                     f"— treating as a conflict")
                                 return False if overwrite else 'conflict'
                             logging.info(f"Upload accepted ({response.status_code}): id={file_id}, file={server_filename}")
+                            if response_data.get('id') is not None:
+                                self.uploaded_rows[str(file_path)] = (
+                                    response_data.get('id'), response_data.get('updated_at'))
                             return True
                     except Exception as parse_error:
                         logging.debug(f"Upload accepted but response not parseable: {response.text[:200]}")
@@ -7047,6 +7180,8 @@ class RomMClient:
                         server_filename = response_data.get('file_name', romm_filename)
                         if save_state_id:
                             logging.info(f"Upload accepted ({response.status_code}): id={save_state_id}, file={server_filename}")
+                            self.uploaded_rows[str(file_path)] = (
+                                save_state_id, response_data.get('updated_at'))
                             return save_state_id, server_filename
                         else:
                             logging.warning(f"Upload accepted but no ID in response: {response_data}")
@@ -7668,6 +7803,17 @@ class RetroArchInterface:
             '3DO': ['opera', '4do'],
             'Microsoft - MSX': ['bluemsx', 'fmsx'],
             'Commodore - Amiga': ['puae', 'fsuae'],
+            # RomM's own names and slugs for these, which none of the entries above
+            # spell and the keyword map below does not cover. No Xbox here
+            # although the buildbot ships xemu: it needs a boot ROM, a flash BIOS
+            # and a disk image Ludo can't provide, and its saves live inside that
+            # image, so it waits for full support rather than launch-only.
+            'Nintendo 3DS': ['citra'],
+            '3ds': ['citra'],
+            'n3ds': ['citra'],
+            'Nintendo Wii U': ['cemu'],
+            'Wii U': ['cemu'],
+            'wiiu': ['cemu'],
         }
         
         # Mapping from RomM emulator names to RetroArch save directory names
@@ -7722,8 +7868,13 @@ class RetroArchInterface:
             'pcee2': 'PCEE2',
             'play': 'Play!',
             
-            # GameCube cores
-            'dolphin': 'Dolphin',
+            # GameCube cores. The libretro core names itself "dolphin-emu", and
+            # that is the folder RetroArch sorts its states (and saves) into;
+            # "Dolphin" is only the display name, and states moved there were
+            # never found again by the core.
+            'dolphin': 'dolphin-emu',
+            'dolphin_emu': 'dolphin-emu',
+            'dolphin-emu': 'dolphin-emu',
             
             # Dreamcast cores
             'flycast': 'Flycast',
@@ -7752,7 +7903,6 @@ class RetroArchInterface:
             'melondsds': 'melonDS DS',
             'melonds_ds': 'melonDS DS',
             'citra': 'Citra',
-            'dolphin': 'Dolphin',
             'flycast': 'Flycast',
         }
 
@@ -8083,7 +8233,9 @@ class RetroArchInterface:
                 return b'', 0, 0
             fmt = actual_fmt.value
             n = nitems.value
-            per = fmt // 8 if fmt else 1
+            # Xlib hands a format-32 property back as C longs, 8 bytes each
+            # on a 64-bit build, whatever the 32 says.
+            per = ctypes.sizeof(ctypes.c_long) if fmt == 32 else (fmt // 8 if fmt else 1)
             raw = ctypes.string_at(data, n * per) if per else b''
             x11.XFree(data)
             return raw, fmt, n
@@ -8134,16 +8286,43 @@ class RetroArchInterface:
                     # synthetic appid to the root baselayer and match the window's
                     # STEAM_GAME to it (approach proven by Zaparoo/steamtinkerlaunch).
                     # Snapshot the current baselayer array so we can restore it.
-                    raw, fmt, n = get_prop_bytes(dpy, root, atoms['baselayer'])
-                    original = []
-                    if fmt == 32 and n >= 1:
+                    #
+                    # The array lives on the root of the display Steam itself
+                    # is on, which need not be the one the emulator landed on:
+                    # with two XWaylands RetroArch opens on :1 while Steam's
+                    # baselayer sits on :0. Read from the window's own display
+                    # there, the array is empty, the window gets the synthetic
+                    # id below, and Steam (which doesn't track it) opens its
+                    # overlay without taking the gamepad away from the game.
+                    def read_baselayer(d, r, a):
+                        raw, fmt, n = get_prop_bytes(d, r, a['baselayer'])
+                        if fmt != 32 or n < 1:
+                            return []
+                        step = ctypes.sizeof(ctypes.c_long)
                         try:
-                            original = [
-                                int.from_bytes(raw[i * 4:i * 4 + 4],
-                                               byteorder=sys.byteorder)
-                                for i in range(n)]
+                            # Each long carries one 32-bit value; reading
+                            # them 4 bytes apart made [413091, 769] into
+                            # [413091, 0] and wrote Steam's own id out of
+                            # the array.
+                            return [int.from_bytes(raw[i * step:i * step + 4],
+                                                   byteorder=sys.byteorder)
+                                    for i in range(n)]
                         except Exception:
-                            original = []
+                            return []
+
+                    original = read_baselayer(dpy, root, atoms)
+                    win_dpy = dpy
+                    if not original:
+                        for _oname, odpy, oatoms in displays:
+                            if odpy == dpy:
+                                continue
+                            oroot = x11.XDefaultRootWindow(odpy)
+                            found = read_baselayer(odpy, oroot, oatoms)
+                            if found:
+                                original = found
+                                dpy, root, atoms = odpy, oroot, oatoms
+                                name = f"{name} (baselayer on {_oname})"
+                                break
 
                     # Reuse the appid Steam already has as the focused baselayer
                     # (a real, Steam-TRACKED shortcut id — 413091 on this Deck) so
@@ -8155,10 +8334,12 @@ class RetroArchInterface:
                     target_appid = original[0] if (original and original[0]) else 1
 
                     sg = (c_ulong * 1)(target_appid)
+                    win_atom = x11.XInternAtom(win_dpy, b'STEAM_GAME', False)
                     for win in wins:
-                        x11.XChangeProperty(dpy, win, atoms['steam_game'],
+                        x11.XChangeProperty(win_dpy, win, win_atom,
                                             XA_CARDINAL, 32, 0,  # PropModeReplace
                                             ctypes.cast(sg, POINTER(c_ulong)), 1)
+                    x11.XFlush(win_dpy)
 
                     # Re-assert the baselayer with target on top. Even when this
                     # equals the existing array, the XChangeProperty forces
@@ -8219,7 +8400,7 @@ class RetroArchInterface:
             ]
             
             for cmd in commands_to_try:
-                print(f"🎮 Trying RetroDECK command: {shlex.join(cmd)}")
+                print(f"🎮 Trying RetroDECK command: {shell.join(cmd)}")
 
                 result = subprocess.Popen(cmd,
                                         stdout=subprocess.PIPE,
@@ -8305,6 +8486,7 @@ class RetroArchInterface:
         self._flatpak_installed_cache.clear()
         self._is_retrodeck_cache = None
         self._retrodeck_core_map_cache = None
+        self._info_core_index_cache = None
         self._resolve_installation()
         print(f"🔄 Emulator re-detected: {self.retroarch_executable or 'none'}")
         return self.emulator_status()
@@ -9221,7 +9403,8 @@ class RetroArchInterface:
         elif rd_default:
             resolved, source = rd_default, 'retrodeck'
         else:
-            guess, _ = self._guess_core_for_platform(platform_name, available_cores)
+            guess, _ = self._guess_core_for_platform(platform_name, available_cores,
+                                                     system_slug)
             resolved, source = (guess, 'guess') if guess else (None, 'none')
         platform_cores = self.installed_cores_for_platform(
             platform_name, system_slug, available_cores)
@@ -9276,7 +9459,72 @@ class RetroArchInterface:
                 for c in cores:
                     if c not in wanted:
                         wanted.append(c)
+        # Cores the hand-tuned lists don't name, from RetroArch's .info files.
+        for c in self._info_cores_for_slug(system_slug):
+            if c not in wanted:
+                wanted.append(c)
         return wanted
+
+    def _info_dirs(self):
+        """Folders that may hold RetroArch's core .info files, most specific
+        first. Missing ones are fine; build_index skips them."""
+        dirs = []
+        try:
+            setting = self.get_retroarch_config_setting('libretro_info_path', '') or ''
+        except Exception:
+            setting = ''
+        cfg_dir = None
+        try:
+            cfg_dir = self.find_retroarch_config_dir()
+        except Exception:
+            pass
+        if setting:
+            # ':' is RetroArch's shorthand for its own folder.
+            if setting.startswith(':') and cfg_dir:
+                setting = str(Path(cfg_dir) / setting.lstrip(':/\\'))
+            dirs.append(Path(os.path.expanduser(setting)))
+        if cfg_dir:
+            dirs.append(Path(cfg_dir) / 'info')
+        cores_dir = getattr(self, 'cores_dir', None)
+        if cores_dir:
+            dirs += [Path(cores_dir), Path(cores_dir).parent / 'info']
+        home = Path.home()
+        for root in (home / '.local/share/flatpak', Path('/var/lib/flatpak')):
+            for app in ('org.libretro.RetroArch', 'net.retrodeck.retrodeck'):
+                base = root / 'app' / app / 'current/active/files'
+                dirs += [base / 'share/libretro/info', base / 'retrodeck/info']
+        dirs += [home / '.local/share/Steam/steamapps/common/RetroArch/info',
+                 Path('/usr/share/libretro/info'), Path('/usr/lib/libretro/info')]
+        return dirs
+
+    def _info_core_index(self):
+        """{libretro database name: [core, ...]}, built once per process from
+        the .info files, falling back to the buildbot bundle _fetch_core_info
+        caches. Empty when neither exists; the hand-tuned lists still apply."""
+        cached = getattr(self, '_info_core_index_cache', None)
+        if cached is None:
+            bundle = self._info_bundle()
+            exts = {}
+            cached = libretro_systems.build_index(self._info_dirs(), bundle, exts)
+            self._info_core_index_cache = cached
+            self._info_core_exts_cache = exts
+        return cached
+
+    def _core_fits_file(self, core, rom_path):
+        """Whether the core's .info accepts this file's type (True when unknown)."""
+        if not rom_path:
+            return True
+        self._info_core_index()
+        return libretro_systems.core_accepts(
+            getattr(self, '_info_core_exts_cache', None) or {}, core, rom_path)
+
+    def _info_cores_for_slug(self, slug):
+        """Cores whose .info says they run this platform. Takes a RomM slug
+        or an ES-DE folder name."""
+        if not slug:
+            return []
+        return libretro_systems.cores_for_folder(
+            self._info_core_index(), platform_folder_name(slug))
 
     def installed_cores_for_platform(self, platform_name, system_slug=None,
                                      available_cores=None):
@@ -9314,6 +9562,15 @@ class RetroArchInterface:
         index = self.list_downloadable_cores()
         if not index:
             return []
+        # No local .info file names a core for this platform (a bare RetroArch
+        # may ship none): fetch the buildbot's bundle so the offer isn't limited
+        # to the hand-tuned lists. Online already, since the listing above is.
+        if system_slug and not self._info_cores_for_slug(system_slug):
+            before = self._info_bundle()
+            before_mtime = before.stat().st_mtime if before else None
+            after = self._info_bundle(fetch=True)
+            if after and (not before or after.stat().st_mtime != before_mtime):
+                self._info_core_index_cache = None
         wanted = []
         for c in self._candidate_cores_for_platform(platform_name, system_slug):
             c = self._BUILDBOT_ALIASES.get(c, c)
@@ -9322,7 +9579,7 @@ class RetroArchInterface:
         return [c for c in wanted if c not in installed and c in index]
 
     def suggest_core_for_platform(self, platform_name, system_slug=None,
-                                  platform_slug=None):
+                                  platform_slug=None, rom_path=None):
         """Suggest best core for a platform. `platform_slug` is the RomM slug,
         which the settings page pins under; `system_slug` the ROM's folder."""
         available_cores = self.get_available_cores()
@@ -9345,9 +9602,24 @@ class RetroArchInterface:
                 return rd_core, available_cores[rd_core]
 
         # 3) Fall back to our hand-tuned exact/keyword guess map.
-        return self._guess_core_for_platform(platform_name, available_cores)
+        return self._guess_core_for_platform(platform_name, available_cores,
+                                             platform_slug or system_slug, rom_path)
 
-    def _guess_core_for_platform(self, platform_name, available_cores):
+    def _guess_core_for_platform(self, platform_name, available_cores,
+                                 system_slug=None, rom_path=None):
+        if rom_path:
+            # Prefer a core whose .info takes this file type; if none does, keep
+            # the unfiltered answer so nothing that launched before stops.
+            fits = {c: p for c, p in available_cores.items()
+                    if self._core_fits_file(c, rom_path)}
+            if fits and fits != available_cores:
+                found = self._guess_core_for_platform(
+                    platform_name, fits, system_slug)
+                if found[0]:
+                    return found
+        return self._guess_core_unfiltered(platform_name, available_cores, system_slug)
+
+    def _guess_core_unfiltered(self, platform_name, available_cores, system_slug=None):
         """Hand-tuned exact + keyword core guessing (the last-resort fallback,
         used when there's no user override and no RetroDECK choice). Returns
         (core_key, core_path) or (None, None)."""
@@ -9369,6 +9641,12 @@ class RetroArchInterface:
                 if core in available_cores:
                     print(f"✅ Found fuzzy match core: {core}")
                     return core, available_cores[core]
+
+        # A core none of the lists name, found through its .info file.
+        for core in self._info_cores_for_slug(system_slug):
+            if core in available_cores:
+                print(f"✅ Found core from its .info file: {core}")
+                return core, available_cores[core]
 
         print(f"❌ No suitable core found for platform: {platform_name}")
         print(f"Available cores: {list(available_cores.keys())}")
@@ -9426,6 +9704,10 @@ class RetroArchInterface:
             # exact map above does not hold.
             'dreamcast': ['flycast', 'redream'],
             'wii': ['dolphin'],
+            # Both spellings RomM uses, so that 'wii' above is dropped for the
+            # Wii U, which Dolphin does not run: Cemu does, standalone.
+            'wii u': ['cemu'],
+            'wiiu': ['cemu'],
             'gamecube': ['dolphin'],
             'saturn': ['beetle_saturn', 'mednafen_saturn', 'yabasanshiro', 'yabause', 'kronos'],
             'master system': ['genesis_plus_gx', 'picodrive'],
@@ -9571,7 +9853,7 @@ class RetroArchInterface:
         if not core_name and platform_name:
             core_name, _ = self.suggest_core_for_platform(
                 platform_name, system_slug=self._system_slug_from_path(rom_path),
-                platform_slug=platform_slug)
+                platform_slug=platform_slug, rom_path=rom_path)
             if not core_name:
                 # Name what's missing rather than just "none found": the caller
                 # surfaces this, and the core downloader can install it.
@@ -9624,7 +9906,8 @@ class RetroArchInterface:
         # went without them. --appendconfig layers a small file over the
         # config for this run, which needs no config to already exist.
         overlay = self._launch_overlay_config(
-            None if 'retrodeck' in self.retroarch_executable.lower() else core_path)
+            None if 'retrodeck' in self.retroarch_executable.lower() else core_path,
+            load_auto_state=entry_slot == self.AUTO_STATE_SLOT)
         if overlay:
             cmd.extend(['--appendconfig', overlay])
 
@@ -9657,7 +9940,9 @@ class RetroArchInterface:
         # Boot into a state. Appended last so it survives every branch above,
         # and only when a slot was actually resolved — RetroArch fails the
         # launch outright if the entry state file isn't there.
-        if entry_slot is not None:
+        # The state saved on quit has no slot number: the overlay's autoload
+        # opens it instead.
+        if entry_slot is not None and entry_slot != self.AUTO_STATE_SLOT:
             cmd.extend(['--entryslot', str(int(entry_slot))])
         return cmd, None
 
@@ -10108,8 +10393,25 @@ class RetroArchInterface:
             return ''
         return self.MENU_TOGGLE_L3_R3
 
-    def _launch_overlay_config(self, core_path=None):
+    # latest_state_slot's slot for "<rom>.state.auto", the state RetroArch
+    # writes on quit. It has no number for --entryslot; only RetroArch's own
+    # autoload opens it.
+    AUTO_STATE_SLOT = 'auto'
+
+    # Set by the host app from its setting: True/False makes RetroArch save
+    # (or not) a state each time a game closes. None, the default, leaves
+    # RetroArch's own savestate_auto_save as the user set it.
+    save_state_on_quit = None
+
+    def saves_state_on_quit(self):
+        """RetroArch's (or RetroDECK's) own savestate_auto_save, off if unset."""
+        return self._retroarch_cfg_value('savestate_auto_save').lower() == 'true'
+
+    def _launch_overlay_config(self, core_path=None, load_auto_state=False):
         """Write the per-launch config overlay and return its path, or ''.
+
+        `load_auto_state` boots into the state saved on quit, for a launch
+        that resumes and found it to be the newest.
 
         `core_path` is the host path of the core being launched. When it lies
         outside RetroArch's configured libretro_directory, the overlay points
@@ -10143,6 +10445,13 @@ class RetroArchInterface:
             combo = self._menu_toggle_combo()
             if combo:
                 lines.append(f'input_menu_toggle_gamepad_combo = "{combo}"')
+            # For this session only (OVERLAY_RESTORE_KEYS): a launch without
+            # them leaves both as the user has them in RetroArch.
+            if self.save_state_on_quit is not None:
+                on = 'true' if self.save_state_on_quit else 'false'
+                lines.append(f'savestate_auto_save = "{on}"')
+            if load_auto_state:
+                lines.append('savestate_auto_load = "true"')
             own = self._profile_save_dirs()
             if own:
                 for path in own.values():
@@ -10168,7 +10477,8 @@ class RetroArchInterface:
     # Network commands and save sorting are left: Ludo wants those permanent.
     OVERLAY_RESTORE_KEYS = ('system_directory', 'libretro_directory',
                             'input_menu_toggle_gamepad_combo',
-                            'savefile_directory', 'savestate_directory')
+                            'savefile_directory', 'savestate_directory',
+                            'savestate_auto_save', 'savestate_auto_load')
     OVERLAY_RESTORE_FILE = 'ludo-launch.restore.json'
 
     @staticmethod
@@ -10311,7 +10621,7 @@ class RetroArchInterface:
         try:
             import subprocess
 
-            logging.debug(f"Launching: {shlex.join(cmd)}")
+            logging.debug(f"Launching: {shell.join(cmd)}")
             logging.debug(f"ROM path exists: {os.path.exists(rom_path)}")
 
             # Launch RetroArch with debugging (don't capture output to see what happens)
@@ -10343,7 +10653,7 @@ class RetroArchInterface:
                 stdout, stderr = result.communicate()
                 error_msg = f"Launch failed immediately.\n"
                 error_msg += f"Exit code: {result.returncode}\n"
-                error_msg += f"Command: {shlex.join(cmd)}\n"
+                error_msg += f"Command: {shell.join(cmd)}\n"
                 if stdout:
                     error_msg += f"STDOUT: {stdout[:500]}\n"
                 if stderr:
@@ -10353,7 +10663,7 @@ class RetroArchInterface:
                     error_msg += "1. RetroArch/core path is incorrect\n"
                     error_msg += "2. Missing library dependencies\n"
                     error_msg += "3. Permission issues\n"
-                    error_msg += f"Try running manually: {shlex.join(cmd)}"
+                    error_msg += f"Try running manually: {shell.join(cmd)}"
                 logging.warning(error_msg)
                 return False, (f"The emulator closed straight away (exit code "
                                f"{result.returncode}). Files or BIOS it needs may "
@@ -11468,32 +11778,58 @@ class RetroArchInterface:
     # prompt — there is nowhere to answer one from in Gaming Mode.
     FLATHUB_REPO_URL = 'https://dl.flathub.org/repo/flathub.flatpakrepo'
     RETROARCH_APP_ID = 'org.libretro.RetroArch'
+    RETRODECK_APP_ID = 'net.retrodeck.retrodeck'
+
+    def retrodeck_exists_here(self):
+        """Whether RetroDECK can be installed on this machine at all. Flathub
+        publishes it for x86_64 Linux only, so on an ARM handheld recommending
+        it sends the user looking for something that isn't there."""
+        import platform as _plat
+        return (sys.platform == 'linux'
+                and (_plat.machine() or '').lower() in ('x86_64', 'amd64'))
+
+    def emulator_install_target(self):
+        """The app id Ludo installs on this machine: RetroDECK first, RetroArch
+        where RetroDECK cannot exist (ARM). Both are flatpaks from Flathub; Ludo
+        supports and is tested against nothing else."""
+        return (self.RETRODECK_APP_ID if self.retrodeck_exists_here()
+                else self.RETROARCH_APP_ID)
 
     def emulator_install_support(self):
-        """{'available': bool, 'reason': str} — whether Ludo can install an
-        emulator for the user.
+        """{'available', 'reason', 'flatpak', 'retrodeck', 'app_id', 'name'} —
+        whether Ludo can install an emulator for the user, and what the UI words
+        its advice from.
 
-        Only RetroArch, and only via a per-user flatpak. RetroDECK is
-        deliberately excluded: ~10 GB with its own first-run wizard, which is a
-        decision to make in its own UI, not a button in ours.
+        One per-user flatpak: emulator_install_target() picks which. 'name' is
+        its display name, so the UI never names an emulator this machine can't
+        have. 'flatpak' is whether the flatpak command exists; 'retrodeck' is
+        whether RetroDECK exists for this machine (see retrodeck_exists_here).
+        Without flatpak there is no install to point anyone at — the reason
+        says that, and names no distro package.
         """
+        app_id = self.emulator_install_target()
+        name = self._INSTALL_LABELS[app_id]
+        facts = {'flatpak': bool(shutil.which('flatpak')),
+                 'retrodeck': self.retrodeck_exists_here(),
+                 'app_id': app_id, 'name': name}
+
+        def no(reason):
+            return {'available': False, 'reason': reason, **facts}
+
         if sys.platform != 'linux':
-            return {'available': False,
-                    'reason': 'Automatic install is Linux-only'}
+            return no('Automatic install is Linux-only')
         if self.retroarch_executable:
-            return {'available': False, 'reason': 'An emulator is already installed'}
-        if not shutil.which('flatpak'):
-            return {'available': False,
-                    'reason': 'flatpak is not available on this system'}
+            return no('An emulator is already installed')
+        if not facts['flatpak']:
+            return no('Flatpak is not installed')
         # --user installs land in $HOME/.local/share/flatpak. Running as root
         # would put them in /root, invisible to the user who has to launch them.
         try:
             if hasattr(os, 'geteuid') and os.geteuid() == 0:
-                return {'available': False,
-                        'reason': 'Ludo is running as root — install RetroArch from Discover instead'}
+                return no(f'Ludo is running as root — install {name} from Discover instead')
         except Exception:
             pass
-        return {'available': True, 'reason': ''}
+        return {'available': True, 'reason': '', **facts}
 
     # `flatpak install` writes progress as a redrawn line, so percentages arrive
     # as bare "NN%" tokens rather than discrete lines.
@@ -11518,8 +11854,9 @@ class RetroArchInterface:
     _SIZE_UNITS = {'bytes': 1, 'b': 1, 'kb': 1000, 'mb': 1000 ** 2,
                    'gb': 1000 ** 3, 'tb': 1000 ** 4}
 
-    def _probe_install_size(self, env):
-        """Ask flatpak what the RetroArch install would download, without
+    def _probe_install_size(self, env, app_id=None):
+        """Ask flatpak what the install of `app_id` (RetroArch when not given)
+        would download, without
         downloading it: answer "n" to the confirmation prompt and read the ref
         table it prints first.
 
@@ -11537,7 +11874,8 @@ class RetroArchInterface:
         import subprocess
         try:
             p = subprocess.run(
-                ['flatpak', 'install', '--user', 'flathub', self.RETROARCH_APP_ID],
+                ['flatpak', 'install', '--user', 'flathub',
+                 app_id or self.RETROARCH_APP_ID],
                 input='n\n', capture_output=True, text=True, timeout=120, env=env)
         except Exception as e:
             print(f"⚠️  Could not measure the download size: {e}")
@@ -11556,8 +11894,13 @@ class RetroArchInterface:
             sizes.append(int(n * self._SIZE_UNITS.get(m.group(2).lower(), 1)))
         return sum(sizes), sizes
 
-    def install_emulator(self, progress_callback=None):
-        """Install RetroArch as a per-user flatpak.
+    def install_emulator(self, progress_callback=None, app_id=None):
+        """Install an emulator as a per-user flatpak.
+
+        `app_id` is RETROARCH_APP_ID or RETRODECK_APP_ID. It defaults to
+        RetroArch, not to emulator_install_target(): this module is shared, and
+        a caller written before RetroDECK was installable must keep getting what
+        it asked for. Ludo passes the target explicitly.
 
         Blocking; run it off the UI thread. progress_callback receives
         (phase, pct, detail, done_bytes, total_bytes) — or (phase, pct, detail)
@@ -11576,6 +11919,15 @@ class RetroArchInterface:
                     'status': self.emulator_status()}
 
         import subprocess
+
+        app_id = app_id or self.RETROARCH_APP_ID
+        if app_id not in (self.RETROARCH_APP_ID, self.RETRODECK_APP_ID):
+            return {'success': False, 'message': f'Not an emulator Ludo installs: {app_id}',
+                    'status': self.emulator_status()}
+        if app_id == self.RETRODECK_APP_ID and not self.retrodeck_exists_here():
+            return {'success': False, 'message': 'RetroDECK is not available for this device',
+                    'status': self.emulator_status()}
+        name = self._INSTALL_LABELS[app_id]
 
         env = self._host_subprocess_env()
 
@@ -11620,9 +11972,9 @@ class RetroArchInterface:
         #    but whether the KDE runtime rides along (another ~1 GB) depends on
         #    what this machine already has. A few seconds here buys a real
         #    "X of Y MB" instead of a hardcoded guess.
-        total_bytes, step_sizes = self._probe_install_size(env)
+        total_bytes, step_sizes = self._probe_install_size(env, app_id)
         if total_bytes:
-            print(f"📦 RetroArch install: {total_bytes / 1000 ** 2:.0f} MB to download")
+            print(f"📦 {name} install: {total_bytes / 1000 ** 2:.0f} MB to download")
 
         # 3. The install itself. Hundreds of MB plus the runtime, so the timeout
         #    is generous and progress is streamed rather than waited on.
@@ -11633,8 +11985,8 @@ class RetroArchInterface:
         # ever show an indeterminate bar. stdin is closed below, so an
         # unanticipated prompt fails fast instead of hanging for the deadline.
         cmd = ['flatpak', 'install', '--user', '-y',
-               'flathub', self.RETROARCH_APP_ID]
-        print(f"📦 Installing RetroArch: {' '.join(cmd)}")
+               'flathub', app_id]
+        print(f"📦 Installing {name}: {' '.join(cmd)}")
         try:
             proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -11729,10 +12081,10 @@ class RetroArchInterface:
         status = self.refresh_installation()
         if not status.get('installed'):
             return {'success': False,
-                    'message': 'RetroArch installed but could not be detected — try restarting Ludo',
+                    'message': f'{name} installed but could not be detected — try restarting Ludo',
                     'status': status}
-        print("✅ RetroArch installed")
-        return {'success': True, 'message': 'RetroArch installed', 'status': status}
+        print(f"✅ {name} installed")
+        return {'success': True, 'message': f'{name} installed', 'status': status}
 
     def core_download_support(self):
         """{'available': bool, 'reason': str, 'kind': str} — whether downloading
@@ -11851,6 +12203,7 @@ class RetroArchInterface:
         if not self.cores_dir:
             self.cores_dir = dest_dir
         self._fetch_core_info(core_name)
+        self._info_core_index_cache = None
         print(f"✅ Installed core {core_name} → {final}")
         return {'success': True, 'core': core_name, 'path': str(final)}
 
@@ -11874,14 +12227,9 @@ class RetroArchInterface:
             if not info_dir.is_dir() or not os.access(info_dir, os.W_OK):
                 return
 
-            bundle = machine_cache_dir() / 'libretro_info.zip'
-            if (not bundle.exists()
-                    or time.time() - bundle.stat().st_mtime > 86400):
-                r = requests.get('https://buildbot.libretro.com/assets/frontend/info.zip',
-                                 timeout=30)
-                r.raise_for_status()
-                bundle.parent.mkdir(parents=True, exist_ok=True)
-                bundle.write_bytes(r.content)
+            bundle = self._info_bundle(fetch=True)
+            if not bundle:
+                return
 
             import zipfile
             name = f'{core_name}_libretro.info'
@@ -11892,6 +12240,31 @@ class RetroArchInterface:
                     (info_dir / name).write_bytes(z.read(member))
         except Exception:
             pass
+
+    _INFO_BUNDLE_URL = 'https://buildbot.libretro.com/assets/frontend/info.zip'
+
+    def _info_bundle(self, fetch=False):
+        """Path to the cached buildbot .info bundle, or None. With fetch=True a
+        missing or day-old bundle is downloaded first (~250 KB); a failed fetch
+        waits 10 minutes before the next try and keeps any older copy."""
+        try:
+            bundle = machine_cache_dir() / 'libretro_info.zip'
+        except Exception:
+            return None
+        fresh = bundle.exists() and time.time() - bundle.stat().st_mtime < 86400
+        failed_at = getattr(self, '_info_bundle_failed_at', None)
+        if fetch and not fresh and not (failed_at and time.time() - failed_at < 600):
+            try:
+                r = requests.get(self._INFO_BUNDLE_URL, timeout=30)
+                r.raise_for_status()
+                bundle.parent.mkdir(parents=True, exist_ok=True)
+                tmp = bundle.with_suffix('.zip.part')
+                tmp.write_bytes(r.content)
+                os.replace(tmp, bundle)   # never leave a half-written zip
+            except Exception as e:
+                self._info_bundle_failed_at = time.time()
+                print(f"⚠️  Could not fetch the libretro core info bundle: {e}")
+        return bundle if bundle.exists() else None
 
     def send_command(self, command):
         """Send UDP command to RetroArch"""
@@ -13086,6 +13459,7 @@ class AutoSyncManager:
                 try:
                     mst = Path(member).stat()
                     self.last_uploaded[str(member)] = (mst.st_size, mst.st_mtime)
+                    self._remember_synced_content(member)
                 except OSError:
                     pass
             card = getattr(self, '_ps2_zip_card', {}).get(str(path))
@@ -13098,6 +13472,9 @@ class AutoSyncManager:
             st = Path(path).stat()
             fp = (st.st_size, st.st_mtime)
             key = str(path)
+            if (self.last_uploaded.get(key) != fp
+                    or key not in self.__dict__.get('_synced_hashes', {})):
+                self._remember_synced_content(path)
             if self.last_uploaded.get(key) == fp:
                 return False
             self.last_uploaded[key] = fp
@@ -13305,10 +13682,44 @@ class AutoSyncManager:
                 save_id = ps2_memcard.card_save_id(card)
                 return (ps2_memcard.export_zip(card, save_id) if save_id else None) != synced
             st = Path(path).stat()
-            return self.last_uploaded.get(str(path)) != (st.st_size, st.st_mtime)
+            fp = (st.st_size, st.st_mtime)
+            if self.last_uploaded.get(str(path)) == fp:
+                return False
+            # Rewritten but identical: Dolphin rewrites every GCI of its card
+            # when a game boots or closes, and the UI said "Uploading save" for
+            # files the next negotiate found in sync ("0 up"). Small saves are
+            # compared by content to what was last synced; a match refreshes
+            # the fingerprint so the question isn't asked again.
+            if st.st_size <= self._CONTENT_CHECK_MAX:
+                known = self.__dict__.get('_synced_hashes', {}).get(str(path))
+                if known and known == self._file_md5(path):
+                    self.last_uploaded[str(path)] = fp
+                    return False
+            return True
         except Exception:
             # Gone, or unreadable. Not something to announce either way.
             return False
+
+    # Saves at most this big are compared by content (GCIs, .srm, cards).
+    # Save states run to tens of MB and are left to the fingerprint.
+    _CONTENT_CHECK_MAX = 8 * 1024 * 1024
+
+    @staticmethod
+    def _file_md5(path):
+        import hashlib
+        h = hashlib.md5()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _remember_synced_content(self, path):
+        """Note the content of a small save just synced; see _activity_pending."""
+        try:
+            if Path(path).stat().st_size <= self._CONTENT_CHECK_MAX:
+                self.__dict__.setdefault('_synced_hashes', {})[str(path)] = self._file_md5(path)
+        except OSError:
+            pass
 
     def _activity_name(self, rom_id, path):
         """What to call this upload on screen.
@@ -13637,7 +14048,8 @@ class AutoSyncManager:
                             self.retroarch.restore_overlaid_settings()
                             # RomM session-based sync: reconcile all saves now that
                             # RetroArch has flushed them on exit.
-                            self.trigger_session_save_sync("RetroArch closed")
+                            self.trigger_session_save_sync(
+                                "RetroArch closed", after=self._run_deferred_content_syncs)
                         retroarch_was_running = retroarch_running
 
                     # The same session boundary for Eden. Without this, a
@@ -13684,7 +14096,7 @@ class AutoSyncManager:
                                 # For display: use filename if path, strip CRC if content label
                                 display_name = Path(current_content).name if '/' in current_content else current_content.split(',crc32=')[0]
                                 self.log(f"🎯 RetroArch content loaded: {display_name}")
-                                self.sync_saves_for_rom_file(current_content)
+                                self._defer_content_sync(current_content)
                                 self.last_sync_time[current_content] = current_time
                                 last_network_state = network_responding
                                 network_retry_count = 0
@@ -13724,7 +14136,7 @@ class AutoSyncManager:
                                     self.log(f"🔍 RetroArch history shows: {Path(current_content).name}")
                             elif current_mtime != last_mtime and current_content:
                                 self.log(f"🎯 History fallback - game change: {Path(current_content).name}")
-                                self.sync_saves_for_rom_file(current_content)
+                                self._defer_content_sync(current_content)
                                 self.last_sync_time[current_content] = current_time
                                 last_content = current_content
                                 last_mtime = current_mtime
@@ -14915,15 +15327,18 @@ class AutoSyncManager:
             target_dir = core_dir if (mode == 'core' and core_dir) else base
         return base, target_dir, stem
 
-    def latest_state_slot(self, game, core_name=None):
+    def latest_state_slot(self, game, core_name=None, auto_state=True):
         """(slot, path) of this game's most recent save state, or (None, None).
 
         Only looks where the imminent launch will read from, since that is the
         only place RetroArch's --entryslot can load from; call it AFTER
         reconcile_game_states, which is what puts the newest copy of each slot
         there. Slot numbering matches RetroArch's own: "<stem>.state" is 0,
-        "<stem>.stateN" is N. ".state.auto" is skipped — RetroArch loads that
-        one itself when autoload is on, and it has no slot number to pass.
+        "<stem>.stateN" is N. ".state.auto", the one RetroArch saves on quit,
+        is RetroArchInterface.AUTO_STATE_SLOT: it has no number to pass, and
+        the launch turns RetroArch's autoload on for it instead. With
+        ``auto_state`` False it is skipped, for a host that leaves autoload
+        to the user's own RetroArch setting.
         """
         try:
             _, target_dir, _ = self.state_location_for_game(game, core_name)
@@ -14954,9 +15369,12 @@ class AutoSyncManager:
                     tail = f.name[f.name.lower().rindex('.state'):]
                 else:
                     continue
-                m = re.match(r'^\.state(\d*)$', tail, re.IGNORECASE)
+                m = re.match(r'^\.state(\d*|\.auto)$', tail, re.IGNORECASE)
                 if not m:
                     continue
+                if not auto_state and m.group(1):
+                    if not m.group(1).isdigit():
+                        continue
                 mtime = f.stat().st_mtime
                 if mtime > newest_mtime:
                     newest, newest_mtime = f, mtime
@@ -14966,8 +15384,12 @@ class AutoSyncManager:
                     # file is named after something else aborts the launch.
                     # The path is still returned — the Continue-playing
                     # screenshot only needs the picture, not a slot.
-                    slot = ((int(m.group(1)) if m.group(1) else 0)
-                            if match == stems[0] else None)
+                    if match != stems[0]:
+                        slot = None
+                    elif m.group(1).lower() == '.auto':
+                        slot = RetroArchInterface.AUTO_STATE_SLOT
+                    else:
+                        slot = int(m.group(1)) if m.group(1) else 0
             return slot, newest
         except Exception as e:
             print(f"⚠️  Could not resolve the latest save state: {e}")
@@ -15648,12 +16070,19 @@ class AutoSyncManager:
         """[(platform, rom_id, key, packer, folders)] for every PSP and 3DS save here."""
         units = []
         roots = self._folder_save_roots()
-        for savedata in folder_saves.psp_savedata_dirs(roots):
+        # A game can have a save in RetroArch's core folder AND standalone
+        # PPSSPP's (it was played both ways): the newest one is the save.
+        newest = {}
+        for savedata in self._psp_savedata_dirs():
             for serial, folders in folder_saves.psp_units(savedata).items():
-                rom_id = self._rom_id_for_title_id(serial)
-                if rom_id:
-                    units.append(('psp', rom_id, serial,
-                                  lambda d, f=folders: folder_saves.psp_pack(f, d), folders))
+                when = folder_saves.unit_newest(folders)
+                if serial not in newest or when > newest[serial][0]:
+                    newest[serial] = (when, folders)
+        for serial, (_when, folders) in sorted(newest.items()):
+            rom_id = self._rom_id_for_title_id(serial)
+            if rom_id:
+                units.append(('psp', rom_id, serial,
+                              lambda d, f=folders: folder_saves.psp_pack(f, d), folders))
         for sd_root in folder_saves.n3ds_sd_roots(roots):
             for tid, unit in folder_saves.n3ds_units(sd_root).items():
                 rom_id = self._rom_id_for_title_id(tid)
@@ -15829,8 +16258,64 @@ class AutoSyncManager:
                            or platform_folder_name(game.get('platform_slug')) or core_dir)
         return base
 
+    # Standalone PPSSPP keeps its memory stick in its own config tree, which
+    # RetroArch's save root never contains. RetroDECK launches PSP games with
+    # standalone PPSSPP by default and links this SAVEDATA to
+    # ~/retrodeck/saves/PSP/PPSSPP-SA, so syncing only the libretro core's
+    # folder left those games without their saves.
+    _PPSSPP_STANDALONE_SAVEDATA = (
+        ('.var', 'app', 'net.retrodeck.retrodeck', 'config', 'ppsspp', 'PSP', 'SAVEDATA'),
+        ('.var', 'app', 'org.ppsspp.PPSSPP', 'config', 'ppsspp', 'PSP', 'SAVEDATA'),
+        ('.config', 'ppsspp', 'PSP', 'SAVEDATA'),
+    )
+
+    def _psp_standalone_savedata_dirs(self):
+        """Standalone PPSSPP's SAVEDATA folders that exist here."""
+        home = Path.home()
+        return [home.joinpath(*p) for p in self._PPSSPP_STANDALONE_SAVEDATA
+                if home.joinpath(*p).is_dir()]
+
+    def _psp_savedata_dirs(self):
+        """Every PSP SAVEDATA folder here: the libretro core's, then standalone's."""
+        out, seen = [], set()
+        for d in (folder_saves.psp_savedata_dirs(self._folder_save_roots())
+                  + self._psp_standalone_savedata_dirs()):
+            key = Path(d).resolve()
+            if key not in seen:
+                seen.add(key)
+                out.append(Path(d))
+        return out
+
+    def _psp_restore_targets(self, rom_id, serial):
+        """Every SAVEDATA folder a restored save goes in, so whichever
+        emulator the player starts the game with finds it."""
+        out, seen = [], set()
+        core = self._psp_savedata_for(rom_id, serial)
+        for d in ([core] if core else []) + self._psp_standalone_savedata_dirs():
+            key = Path(d).resolve()
+            if key not in seen:
+                seen.add(key)
+                out.append(Path(d))
+        return out
+
+    def _ppsspp_standalone_running(self):
+        """Is a standalone PPSSPP (PPSSPPSDL, PPSSPPQt, ...) running?"""
+        try:
+            import psutil
+        except ImportError:
+            return False
+        for proc in psutil.process_iter(['name', 'cmdline']):
+            try:
+                cmd = proc.info['cmdline'] or []
+                exe = Path(cmd[0]).name.lower() if cmd else ''
+                if exe.startswith('ppsspp') or (proc.info['name'] or '').lower().startswith('ppssppsdl'):
+                    return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        return False
+
     def _psp_savedata_for(self, rom_id, serial):
-        """The SAVEDATA folder this game's save goes in."""
+        """The libretro core's SAVEDATA folder this game's save goes in."""
         dirs = folder_saves.psp_savedata_dirs(self._folder_save_roots())
         for savedata in dirs:
             if folder_saves.psp_folders(savedata, serial):
@@ -15870,6 +16355,10 @@ class AutoSyncManager:
             return False
         rom_id = op.get('rom_id')
         platform = _platform_of(self._game_for_rom(rom_id))
+        if platform == 'psp' and self._ppsspp_standalone_running():
+            self.log("ℹ️ Save-sync: PPSSPP is running; the save will restore "
+                     "once it is closed.")
+            return False
         file_name = Path(op.get('file_name') or 'save.zip').name
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
@@ -15884,11 +16373,15 @@ class AutoSyncManager:
             if platform == 'psp':
                 serial = (folder_saves.psp_serial_of_zip(staged)
                           or (self._rom_save_id(rom_id, 'psp') or '')[:9])
-                savedata = self._psp_savedata_for(rom_id, serial) if serial else None
-                if not savedata:
+                targets = self._psp_restore_targets(rom_id, serial) if serial else []
+                if not targets:
                     raise ValueError('no serial or save folder for it')
-                restored = folder_saves.psp_restore(staged, savedata, serial, backups)
-                what = f"{len(restored)} PSP save folder(s) for {serial}"
+                for i, savedata in enumerate(targets):
+                    restored = folder_saves.psp_restore(
+                        staged, savedata, serial,
+                        backups if i == 0 else backups / 'ppsspp-standalone')
+                what = (f"{len(restored)} PSP save folder(s) for {serial}"
+                        + (f", in {len(targets)} emulators' folders" if len(targets) > 1 else ''))
             elif platform == 'wii':
                 found = self._wii_game(rom_id)
                 base = self._wii_save_base(rom_id)
@@ -16857,7 +17350,32 @@ class AutoSyncManager:
         except Exception as e:
             logging.debug(f"flush_pending_states failed: {e}")
 
-    def trigger_session_save_sync(self, reason=""):
+    def _defer_content_sync(self, content):
+        """Note a game RetroArch loaded; its saves and states are pulled at close.
+
+        Nothing is written while a game runs: the core has already read its
+        save into memory (a download now would be overwritten by its next save),
+        and a state replaced mid-session is not the one the player just made.
+        A launch through Ludo already pulled before the game started; a game
+        started from RetroArch's own menu gets its pull when it closes, ready
+        for the next launch. Uploads are unaffected (watcher, session sync).
+        """
+        pending = self.__dict__.setdefault('_deferred_content_syncs', [])
+        if content not in pending:
+            pending.append(content)
+        self.log(f"⏸️ {Path(content).name if '/' in content else content.split(',crc32=')[0]}: "
+                 f"server saves/states are pulled when the game closes, not during play")
+
+    def _run_deferred_content_syncs(self):
+        pending = self.__dict__.get('_deferred_content_syncs') or []
+        self._deferred_content_syncs = []
+        for content in pending:
+            try:
+                self.sync_saves_for_rom_file(content)
+            except Exception as e:
+                self.log(f"❌ Deferred sync failed for {content}: {e}")
+
+    def trigger_session_save_sync(self, reason="", after=None):
         """Run a session-based save-sync in the background (coalesced).
 
         RomM's protocol is session-based ("sync once per session, not per save"),
@@ -16899,6 +17417,10 @@ class AutoSyncManager:
                 self.flush_pending_states()
                 _t2 = time.monotonic()
                 summary = self.run_negotiated_save_sync(trigger=reason)
+                # The pulls deferred while the game ran (see _defer_content_sync),
+                # once this session's uploads have landed.
+                if after:
+                    after()
                 _t3 = time.monotonic()
                 ok = bool(summary) and summary.get('session_id') is not None \
                     and not summary.get('errors') and not summary.get('conflicts')
@@ -17131,6 +17653,39 @@ class AutoSyncManager:
             # before it, and these saves are already settled.
             self._save_upload_fingerprints()
         return keys, errored
+
+    def _download_through_channel(self, op, target, device_id, game=None):
+        """Fetch a save this device has no copy of from its channel, so it
+        lands held. True when written; False leaves it to negotiate.
+
+        Only a game's own battery save whose ROM file can be pinned down, and
+        only when the channel says download: an empty channel, or one this
+        device already holds, keeps the path it had.
+        """
+        try:
+            path = Path(target)
+            if (op.get('slot') != 'autosave' or path.exists()
+                    or path.suffix.lower() == gamecube_saves.GCI_SUFFIX
+                    or _is_vmu_save(path)):
+                return False
+            rom_id = op.get('rom_id')
+            game = game or next((g for g in (self.get_games() or [])
+                                 if g.get('rom_id') == rom_id), None)
+            rom_file = save_channels.rom_file_for_save(
+                ((game or {}).get('romm_data') or {}).get('files'), path.stem)
+            if not rom_file:
+                return False
+            sync = self._channel_sync(device_id)
+            out = sync.sync(rom_file['id'], None, lambda: None, emulator='retroarch')
+            if out.kind != 'download' or not (out.snapshot or {}).get('save'):
+                return False
+            path.parent.mkdir(parents=True, exist_ok=True)
+            out = self._write_channel_download(sync, rom_file['id'], path, out, game=game)
+            return out.kind == 'downloaded'
+        except Exception as e:
+            logging.warning(f"[CHANNELS] {op.get('file_name')} not taken from its "
+                            f"channel: {e}")
+            return False
 
     def _state_in_channel(self, rom_id, file_path):
         """Does a channel sync bank this state file with its game's snapshots?
@@ -17390,7 +17945,9 @@ class AutoSyncManager:
         # download it offers for them ignored, since the server's legacy view
         # of a channel's save would otherwise be written over it.
         channel_keys, channel_errored = set(), set()
-        if (getattr(self.romm_client, 'server_features', None) or {}).get('save_snapshots'):
+        channels_on = bool((getattr(self.romm_client, 'server_features', None)
+                            or {}).get('save_snapshots'))
+        if channels_on:
             channel_keys, channel_errored = self._run_channel_save_sync(
                 inventory, device_id, summary)
             inventory = [e for e in inventory
@@ -17590,10 +18147,17 @@ class AutoSyncManager:
                             summary['skipped_standalone'] = \
                                 summary.get('skipped_standalone', 0) + 1
                         continue
-                    ok = self.romm_client.download_save_by_id(
-                        op.get('save_id'), 'saves', target,
-                        device_id=device_id, session_id=session_id,
-                    )
+                    # A save this device doesn't have yet is in no inventory,
+                    # so channel sync never saw it. Taken from negotiate it
+                    # would land unheld, and the first session played on it
+                    # would read as a conflict with the very save it came from.
+                    ok = channels_on and self._download_through_channel(
+                        op, target, device_id)
+                    if not ok:
+                        ok = self.romm_client.download_save_by_id(
+                            op.get('save_id'), 'saves', target,
+                            device_id=device_id, session_id=session_id,
+                        )
                     if ok:
                         summary['downloaded'] += 1
                         _bump(rom_id, 'down')
@@ -19017,7 +19581,8 @@ class AutoSyncManager:
         try:
             core, _ = self.retroarch.suggest_core_for_platform(
                 game.get('platform') or game.get('platform_name') or '',
-                system_slug=game.get('platform_slug') or None)
+                system_slug=game.get('platform_slug') or None,
+                rom_path=game.get('local_path'))
             return core
         except Exception:
             return None
@@ -19199,6 +19764,12 @@ class AutoSyncManager:
                     
                 return None
 
+            def _is_own_upload(local_path, server_file):
+                return is_own_upload(
+                    getattr(self, 'last_uploaded', None) or {},
+                    getattr(self.romm_client, 'uploaded_rows', None) or {},
+                    local_path, server_file)
+
             def should_download_file(local_path, server_file, file_type):
                 """Determine if we should download.
 
@@ -19221,6 +19792,17 @@ class AutoSyncManager:
                     if local_hash and local_hash == server_hash:
                         self.log(f"     → Content identical (hash match), skipping {file_type}")
                         return False, f"{file_type} content is identical (hash match)"
+
+                # Our own upload coming back. RomM stamps a state with the time it
+                # RECEIVED it, which is later than the file's mtime, so the
+                # timestamp rule below took the server copy for newer and
+                # downloaded the very file this device had just sent (with a
+                # .backup of the identical original). States carry no content
+                # hash on older servers; the server record our upload produced,
+                # untouched since, and the local file unchanged identify it.
+                if _is_own_upload(local_path, server_file):
+                    self.log(f"     → Server copy is this device's own upload, keeping local")
+                    return False, f"{file_type} is this device's own upload"
 
                 if overwrite_behavior == "Always prefer local":
                     return False, f"User preference: always prefer local {file_type}"
@@ -19572,12 +20154,23 @@ class AutoSyncManager:
                             # Get device_id from settings
                             device_id = self.settings.get('Device', 'device_id', '') or None
 
-                            if self.romm_client.download_save(rom_id, 'saves', temp_path, device_id):
+                            # No copy here yet: from its channel, so it lands
+                            # held (see _download_through_channel).
+                            took = bool(
+                                device_id and not convert and not final_path.exists()
+                                and (getattr(self.romm_client, 'server_features', None)
+                                     or {}).get('save_snapshots')
+                                and self._download_through_channel(
+                                    {'rom_id': rom_id, 'file_name': original_filename,
+                                     'slot': RomMClient.get_slot_info(final_path)[0]},
+                                    final_path, device_id,
+                                    game=None if game.get('_matched_variant_rom_id') else game))
+                            if took or self.romm_client.download_save(rom_id, 'saves', temp_path, device_id):
                                 try:
-                                    converted = convert and save_convert.convert_into_core(
+                                    converted = not took and convert and save_convert.convert_into_core(
                                         temp_path, final_path, _platform_of(game), target_core,
                                         game.get('local_path'), self.log)
-                                    if not converted:
+                                    if not converted and not took:
                                         final_path = raw_path
                                         if temp_path != final_path:
                                             temp_path.rename(final_path)
@@ -21258,7 +21851,6 @@ class BiosTrackingManager:
 
 import struct
 import zlib
-import tempfile
 
 class SteamVDFHandler:
     """Minimal binary VDF parser/writer for Steam's shortcuts.vdf.
@@ -21550,7 +22142,8 @@ class SteamShortcutManager:
 
         # Find the right core
         core_name, core_path = self.retroarch.suggest_core_for_platform(
-            platform_name, platform_slug, platform_slug=platform_slug)
+            platform_name, platform_slug, platform_slug=platform_slug,
+            rom_path=rom_path)
         if not core_name:
             return None, None
 

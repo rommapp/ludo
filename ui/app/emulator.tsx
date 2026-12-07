@@ -48,8 +48,28 @@ export type EmuStatus = {
   expected_paths: Record<string, string>;
   // Whether Ludo can install an emulator itself. False on Windows, without
   // flatpak, or as root — the reason is what we show instead of the button.
-  install: { available: boolean; reason: string };
+  // `name`: the emulator Ludo installs here — RetroDECK, or RetroArch on ARM
+  // where RetroDECK doesn't exist. `flatpak`: the flatpak command exists.
+  install: { available: boolean; reason: string; flatpak?: boolean; retrodeck?: boolean; name?: string };
 };
+
+/**
+ * What to tell someone with no emulator, in one place so the wizard, the Home
+ * banner and the Emulator pages cannot drift apart.
+ *
+ * Ludo supports the flatpak RetroDECK and the flatpak RetroArch, nothing else,
+ * and is RetroDECK-first: `name` is RetroDECK wherever it exists and RetroArch
+ * where it cannot (ARM), so a screen never names an emulator this machine
+ * can't have. Never point at a distro package. Keep `text` short.
+ */
+export function emulatorAdvice(status: EmuStatus | null): { name: string; text: string } {
+  const i = status?.install;
+  const name = i?.name || 'RetroDECK';
+  const need = `${name} is needed to play games.`;
+  if (!i || i.available) return { name, text: need };
+  if (i.flatpak === false) return { name, text: `To play games you'll need ${name}, which Ludo installs through Flatpak. Set up Flatpak on this device and Ludo will take it from there.` };
+  return { name, text: i.reason ? `${need} ${i.reason}.` : need };
+}
 
 export type EmuStandalone = {
   key: string; name: string; installed: boolean; executable: string;
@@ -170,13 +190,13 @@ export function _pollInstall() {
         // Cores page needs to re-read too.
         await loadEmulatorStatus(true);
         if (_wizardOpen) return;
-        if (r?.error) toaster.toast({ title: 'RetroArch', body: r.error });
+        if (r?.error) toaster.toast({ title: emulatorAdvice(_emuStatus).name, body: r.error });
         else if (r?.installed) {
           // Folders the install moved off the emulator that was removed. Worth
           // saying: it changes where saves and BIOS files land from now on.
           const fixed: string[] = r?.repaired || [];
           toaster.toast({
-            title: 'RetroArch',
+            title: emulatorAdvice(_emuStatus).name,
             body: fixed.length
               ? `Installed, and pointed ${fixed.join(' and ').toLowerCase()} at it.`
               : 'Installed',
@@ -194,7 +214,7 @@ export async function startEmulatorInstall() {
     if (!r?.success) {
       _publishInstall({ active: false, phase: '', pct: null, detail: '', error: r?.message || 'Could not start the install', bytesDone: null, bytesTotal: null });
       // The wizard's Emulator step renders install.error itself.
-      if (!_wizardOpen) toaster.toast({ title: 'RetroArch', body: r?.message || 'Could not start the install' });
+      if (!_wizardOpen) toaster.toast({ title: emulatorAdvice(_emuStatus).name, body: r?.message || 'Could not start the install' });
       return;
     }
     _pollInstall();

@@ -1654,6 +1654,13 @@ function revealRow(row: HTMLElement, el: HTMLElement) {
   let target = base;
   if (top - padTop < base) target = top - padTop;
   else if (bottom + padBot > base + sc.clientHeight) target = Math.min(top - padTop, bottom + padBot - sc.clientHeight);
+  // A cover that is fully on screen with the page at the top keeps the page
+  // there. The glow + bottom padding above can still ask for a few px on a
+  // short screen (RG556: a wrapped two-line banner made it ~20), and that
+  // slid the banners under the sticky nav bar for nothing. 42 = Steam's
+  // footer legend, which overlays the scroller's bottom.
+  const coverBottomAtTop = r.bottom - sr.top + sc.scrollTop;
+  if (target > 0 && coverBottomAtTop + 42 <= sc.clientHeight) target = 0;
   target = Math.max(0, Math.min(sc.scrollHeight - sc.clientHeight, target));
   if (target !== base || cur) springTo(sc, 'scrollTop', target);
 }

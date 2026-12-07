@@ -279,6 +279,41 @@ class ProfilesTest(unittest.TestCase):
                 self.assertIn(line, after)
         self.assertFalse((cfg_dir / ra.OVERLAY_RESTORE_FILE).exists())
 
+    def test_save_on_quit_lasts_the_session_only(self):
+        # No choice made: the overlay says nothing, RetroArch's own value rules.
+        ra, cfg_dir = self.make_ra()
+        cfg = cfg_dir / 'retroarch.cfg'
+        self.assertFalse(ra.saves_state_on_quit())
+        cfg.write_text(cfg.read_text() + 'savestate_auto_save = "false"\n'
+                       'savestate_auto_load = "false"\n')
+        text = Path(ra._launch_overlay_config(None)).read_text()
+        self.assertNotIn('savestate_auto', text)
+        self.assertFalse(ra.saves_state_on_quit())
+        cfg.write_text(cfg.read_text().replace(
+            'savestate_auto_save = "false"', 'savestate_auto_save = "true"'))
+        self.assertTrue(ra.saves_state_on_quit())
+        cfg.write_text(cfg.read_text().replace(
+            'savestate_auto_save = "true"', 'savestate_auto_save = "false"'))
+        # Chosen off in Ludo: said explicitly, over a RetroArch that saves.
+        ra.save_state_on_quit = False
+        text = Path(ra._launch_overlay_config(None)).read_text()
+        self.assertIn('savestate_auto_save = "false"', text)
+        # On: saved on quit, and loaded only by a launch that resumes into it.
+        ra.save_state_on_quit = True
+        text = Path(ra._launch_overlay_config(None)).read_text()
+        self.assertIn('savestate_auto_save = "true"', text)
+        self.assertNotIn('savestate_auto_load', text)
+        text = Path(ra._launch_overlay_config(None, load_auto_state=True)).read_text()
+        self.assertIn('savestate_auto_load = "true"', text)
+        # RetroArch writes both into retroarch.cfg on exit; they go back.
+        cfg.write_text(cfg.read_text().replace(
+            'savestate_auto_save = "false"', 'savestate_auto_save = "true"').replace(
+            'savestate_auto_load = "false"', 'savestate_auto_load = "true"'))
+        ra.restore_overlaid_settings()
+        after = cfg.read_text()
+        self.assertIn('savestate_auto_save = "false"', after)
+        self.assertIn('savestate_auto_load = "false"', after)
+
     def test_default_profile_keeps_retroarchs_own_folders(self):
         ra, cfg_dir = self.make_ra()
         self.assertEqual(ra.expected_save_dir(), str(self.home / 'Ludo/saves'))

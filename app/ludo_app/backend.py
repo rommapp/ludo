@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urljoin
 
+from romm_sync_engine.settings_file import SETTINGS_ENCODING, read_settings
 from romm_sync_engine.process_lock import ProcessLock
 from romm_sync_engine.owned_tasks import OwnedTasks
 
@@ -366,6 +367,31 @@ LOG_MAX_BYTES = 1 * 1024 * 1024
 LOG_BACKUP_COUNT = 1
 
 
+
+# How long a pairing made inside the wizard keeps the library fetch held across
+# restarts. Long enough for any real walk through the remaining steps, short
+# enough that an abandoned setup releases itself.
+SETUP_HOLD_SECONDS = 30 * 60
+
+
+def _set_setup_hold(on: bool):
+    """Persist (or clear) the wizard's library-fetch hold."""
+    ds = load_decky_settings()
+    if on:
+        ds['setup_hold_until'] = time.time() + SETUP_HOLD_SECONDS
+    elif 'setup_hold_until' not in ds:
+        return
+    else:
+        ds.pop('setup_hold_until', None)
+    save_decky_settings(ds)
+
+
+def _setup_hold_active() -> bool:
+    try:
+        return float(load_decky_settings().get('setup_hold_until') or 0) > time.time()
+    except (TypeError, ValueError):
+        return False
+
 def _make_log_handler():
     handler = logging.handlers.RotatingFileHandler(
         str(log_file), maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUP_COUNT)
@@ -573,6 +599,30 @@ class _FolderListing:
                 names = set()
             self._names[folder] = names
         return name in names
+
+
+def _downloaded_sibling(rom, download_dir, platform_slug, listing=None):
+    """A regional/disc sibling of `rom` that is on disk, as
+    (sibling_id, name, file_name, local_path), or None.
+
+    Grouping folds a game's other regions into one entry, and only the main
+    file was looked for on disk: a library whose files came from elsewhere
+    (another frontend, a copy) with the French cartridge where RomM's main
+    row is the US one showed the game as not downloaded, and offered to
+    fetch a region the user already had.
+    """
+    for key in ('_sibling_files', 'sibling_roms'):
+        for sib in (rom.get(key) or []):
+            if not isinstance(sib, dict):
+                continue
+            sid = sib.get('id') or sib.get('rom_id')
+            fs_name = sib.get('fs_name')
+            if not sid or not fs_name or sid == rom.get('id'):
+                continue
+            path, found = _resolve_download_path(download_dir, platform_slug, fs_name, listing)
+            if found:
+                return sid, sib.get('name') or Path(fs_name).stem, fs_name, path
+    return None
 
 
 def _detect_multi_disc(local_path, is_downloaded):
@@ -1153,6 +1203,13 @@ class LudoBackend:
         self._platform_slug_to_name = {}
         self._syncing_steam_collections = set()
         logging.info("Ludo starting...")
+        # A restart in the middle of the wizard (a reboot, a plugin update)
+        # would otherwise lose the in-memory hold and walk the library before
+        # the platform switches are set. The persisted mark expires, so a setup
+        # abandoned after pairing can't park the library for good.
+        if _setup_hold_active():
+            self._defer_library_fetch = True
+            logging.info("Setup was in progress at shutdown — keeping the library fetch held")
         self._start_sync()
         # After _start_sync: the settings manager it builds is what the prefs
         # are read from.
@@ -2083,6 +2140,13 @@ class LudoBackend:
                             is_downloaded = True
                     else:
                         g.pop('_variant_downloads', None)
+                if not is_downloaded:
+                    sib = _downloaded_sibling(g, download_dir, g.get('platform_slug'), listing)
+                    if sib:
+                        sid, sname, sfile, spath = sib
+                        self._record_variant_download(g, sid, name=sname,
+                                                      file_name=sfile, local_path=spath)
+                        is_downloaded = True
                 if is_downloaded:
                     found += 1
             except Exception as e:
@@ -2270,7 +2334,12 @@ class LudoBackend:
                 and not self._library_auto_update())
 
             reconciled = None
+            # The wizard's hold covers this walk too: with a library already
+            # on disk (a re-pair, or a wizard reopened), connecting re-walked
+            # every platform the switches had touched before the user had
+            # finished choosing them.
             if (not skip_fetch and not hold_for_consent
+                    and not self._defer_library_fetch
                     and self._available_games and self._snapshot_fetched_at
                     and self._library_platform_totals):
                 # Claimed for the same reason the fetch below claims it: this
@@ -2429,8 +2498,10 @@ class LudoBackend:
                 games = []
                 download_dir = Path(self._settings.get('Download', 'rom_directory',
                                                         _default_roms_dir())).expanduser()
+                # One listing per folder for the whole pass; see _FolderListing.
+                entry_listing = _FolderListing()
                 for rom in raw_games:
-                    games.append(self._game_entry(rom, download_dir))
+                    games.append(self._game_entry(rom, download_dir, entry_listing))
                 # Only a complete walk can say a game is gone. A short fetch is
                 # missing rows for reasons that have nothing to do with the
                 # server's contents, and every one of them would look deleted.
@@ -2443,6 +2514,10 @@ class LudoBackend:
                     if orphans:
                         logging.info(f"Kept {orphans} downloaded game(s) no longer on RomM")
                     self._sweep_game_steam_shortcuts(games)
+                else:
+                    self._keep_abandoned_platforms(
+                        games, self._available_games,
+                        getattr(self._romm_client, 'last_fetch_abandoned', ()))
 
                 # The swap. Everything downstream — the snapshot, BIOS
                 # tracking, the auto-sync get_games_callback — reads the
@@ -2676,7 +2751,13 @@ class LudoBackend:
         # Checked here rather than inside connect so reconnects — every wake
         # from sleep — only pay a settings read, and the one walk per week
         # starts after startup settles, off the connect path itself.
+        # Not while the setup wizard holds the library fetch: on a fresh pairing
+        # no walk has ever been stamped, so the backstop is always "due", and
+        # it walked the whole library before the user reached the platform
+        # switches that exist to trim it. finish_onboarding() runs the real
+        # fetch; the backstop gets its turn at a later connect.
         if (self._romm_client and self._romm_client.authenticated
+                and not self._defer_library_fetch
                 and self._library_auto_update()
                 and self._weekly_full_refresh_due()):
             threading.Thread(target=self._run_weekly_full_refresh, daemon=True,
@@ -3235,6 +3316,7 @@ class LudoBackend:
         check rather than re-walking.
         """
         try:
+            _set_setup_hold(False)
             if not self._defer_library_fetch:
                 return {'success': True, 'started': False}
             self._defer_library_fetch = False
@@ -3282,6 +3364,7 @@ class LudoBackend:
         # pairing, which would otherwise sit with the fetch parked until the
         # next plugin load.
         self._defer_library_fetch = False
+        _set_setup_hold(False)
 
         # One refresh at a time. Two buttons could already start concurrent
         # refreshes — the header one and the account-menu one each tracked only
@@ -3393,9 +3476,11 @@ class LudoBackend:
                         # Create a map for fast lookup by rom_id
                         existing_games_map = {g['rom_id']: g for g in self._available_games if 'rom_id' in g}
 
+                        # One listing per folder for the whole pass; see _FolderListing.
+                        entry_listing = _FolderListing()
                         for rom in new_roms:
                             rom_id = rom.get('id')
-                            game_data = self._game_entry(rom, download_dir)
+                            game_data = self._game_entry(rom, download_dir, entry_listing)
                             # Update or add the game
                             if rom_id not in existing_games_map:
                                 added_ids += 1
@@ -3536,8 +3621,10 @@ class LudoBackend:
                     download_dir = Path(self._settings.get('Download', 'rom_directory',
                                                             _default_roms_dir())).expanduser()
 
+                    # One listing per folder for the whole pass; see _FolderListing.
+                    entry_listing = _FolderListing()
                     for rom in raw_games:
-                        games.append(self._game_entry(rom, download_dir))
+                        games.append(self._game_entry(rom, download_dir, entry_listing))
                     # Same guard as _connect_to_romm: absence only means deleted
                     # if the walk that failed to return it actually finished.
                     if not refresh_incomplete:
@@ -3552,6 +3639,10 @@ class LudoBackend:
                             logging.info(
                                 f"Kept {orphans} downloaded game(s) no longer on RomM")
                         self._sweep_game_steam_shortcuts(games)
+                    else:
+                        self._keep_abandoned_platforms(
+                            games, self._available_games,
+                            getattr(self._romm_client, 'last_fetch_abandoned', ()))
                     self._available_games = games
                     logging.info(f"Full refresh: loaded {len(self._available_games)} games")
 
@@ -4172,7 +4263,7 @@ class LudoBackend:
                 return False
 
             config = configparser.ConfigParser()
-            config.read(ini_path)
+            read_settings(config, ini_path)
             if not config.has_section('Collections'):
                 config.add_section('Collections')
 
@@ -4205,7 +4296,7 @@ class LudoBackend:
             config.set('Collections', 'selected_for_sync', '|'.join(sorted(sync_set)))
             config.set('Collections', 'auto_sync_enabled', 'true' if sync_set else 'false')
 
-            with open(ini_path, 'w') as f:
+            with open(ini_path, 'w', encoding=SETTINGS_ENCODING) as f:
                 config.write(f)
 
             # Update in-memory settings so the heartbeat sees the change immediately
@@ -5682,7 +5773,8 @@ class LudoBackend:
             return {'success': False, 'message': str(e)}
 
     async def install_emulator(self):
-        """Start installing RetroArch (per-user flatpak) in the background.
+        """Start installing the emulator for this machine — RetroDECK, or
+        RetroArch on ARM — as a per-user flatpak, in the background.
 
         Returns as soon as the work is queued; the UI polls
         emulator_install_state() for progress. Blocking here instead would hold
@@ -5730,7 +5822,9 @@ class LudoBackend:
 
             def run():
                 try:
-                    r = ra.install_emulator(progress_callback=progress)
+                    # RetroDECK where it exists, RetroArch where it can't (ARM).
+                    r = ra.install_emulator(progress_callback=progress,
+                                            app_id=support.get('app_id'))
                     self._emu_install['installed'] = bool(r.get('success'))
                     self._emu_install['error'] = None if r.get('success') else r.get('message')
                     if r.get('success'):
@@ -6173,7 +6267,7 @@ class LudoBackend:
             logging.info("Reset: sync stopped")
 
             config = configparser.ConfigParser()
-            config.read(ini_path)
+            read_settings(config, ini_path)
 
             download_dir = Path(config.get('Download', 'rom_directory',
                                            fallback=_default_roms_dir())).expanduser()
@@ -6298,7 +6392,7 @@ class LudoBackend:
                 config.set('Collections', 'actively_syncing',  '')
                 config.set('Collections', 'selected_for_sync', '')
                 config.set('Collections', 'auto_sync_enabled', 'false')
-                with open(ini_path, 'w') as f:
+                with open(ini_path, 'w', encoding=SETTINGS_ENCODING) as f:
                     config.write(f)
 
             self._romm_collections = None
@@ -6311,6 +6405,7 @@ class LudoBackend:
 
             ds = load_decky_settings()
             ds['needs_onboarding'] = True
+            ds.pop('setup_hold_until', None)
             save_decky_settings(ds)
 
             logging.info(f"Reset complete: {deleted_roms} ROM(s), {deleted_bios} BIOS file(s), "
@@ -6371,6 +6466,7 @@ class LudoBackend:
 
             ds = load_decky_settings()
             ds['needs_onboarding'] = True
+            ds.pop('setup_hold_until', None)
             save_decky_settings(ds)
 
             logging.info(f"Logged out of RomM (wipe_data={wipe_data})")
@@ -6908,7 +7004,10 @@ class LudoBackend:
                 and (settings.get('RomM', 'client_token', '')
                      or (settings.get('RomM', 'username')
                          and settings.get('RomM', 'password')))
-                and not ds_before.get('needs_onboarding'))
+                and not ds_before.get('needs_onboarding')
+                # Re-pairing from inside the wizard (Back to Connect after a
+                # first pairing) is still setup: the platform step hasn't run.
+                and not (self._defer_library_fetch or _setup_hold_active()))
             # A re-pair replaces the token; the one it replaces is revoked
             # below, once sync has stopped using it, so re-pairing doesn't
             # leave a live token behind each time.
@@ -6949,6 +7048,7 @@ class LudoBackend:
             # would finish (or be minutes into) exactly the work those switches
             # exist to avoid. finish_onboarding() lifts this.
             self._defer_library_fetch = not already_set_up
+            _set_setup_hold(self._defer_library_fetch)
             self._start_sync()
             _record_activity('account', 'Signed in', url)
             # 'paired' is reported separately from 'success' because the two mean
@@ -7391,7 +7491,8 @@ class LudoBackend:
                     slug = (g.get('platform_slug')
                             or (g.get('romm_data') or {}).get('platform_slug'))
                     core, _ = ra.suggest_core_for_platform(
-                        self._platform_name_for(g), system_slug=slug)
+                        self._platform_name_for(g), system_slug=slug,
+                        rom_path=g.get('local_path'))
             except Exception:
                 pass
             auto = self._auto_sync
@@ -7402,7 +7503,8 @@ class LudoBackend:
                 # good local screenshot for the whole _STATE_MISS_TTL.
                 return None
             try:
-                _, state = auto.latest_state_slot(g, core)
+                _, state = auto.latest_state_slot(
+                    g, core, auto_state=self._save_state_on_quit_pref())
             except Exception:
                 state = None
             if state is not None and self._retroarch:
@@ -8040,13 +8142,27 @@ class LudoBackend:
             # server reports rather than re-walking all of it: the global count
             # probe still guards this refresh, and the next real change to any
             # platform will now be caught.
+            #
+            # Except a platform the last walk abandoned (a page that timed
+            # out): what is in memory for it is not what the server holds, and
+            # a baseline that says "accounted for" pins the short library until
+            # a cold connect. Left without one, it reads as changed below and
+            # is re-walked at the next reconcile. Seen on a device whose
+            # Linux platform sat at six games out of none after one ROM's
+            # page timed out, "adopted baselines" being the log's last word.
+            abandoned = set(getattr(self._romm_client, 'last_fetch_abandoned', None) or ())
+            ids = [p['id'] for p in platforms if p.get('id') is not None]
             self._library_platform_totals = {
                 p['id']: (p.get('rom_count') or 0)
-                for p in platforms if p.get('id') is not None}
+                for p in platforms if p.get('id') is not None and p['id'] not in abandoned}
             self._library_platform_marks = self._probe_platform_marks(
-                [p['id'] for p in platforms if p.get('id') is not None])
+                [pid for pid in ids if pid not in abandoned])
+            left = [p.get('name') or p['id'] for p in platforms
+                    if p.get('id') is not None and p['id'] in abandoned]
             logging.info(f"Reconcile: adopted baselines for "
-                         f"{len(self._library_platform_totals)} platforms")
+                         f"{len(self._library_platform_totals)} platforms"
+                         + (f"; none for {', '.join(map(str, left))}, abandoned by the "
+                            f"last walk, to be re-walked" if left else ''))
             stats['checked'] = len(platforms)
             return stats
 
@@ -8137,10 +8253,12 @@ class LudoBackend:
             for rid, g in list(by_id.items()):
                 if (g.get('romm_data') or {}).get('platform_id') == pid:
                     del by_id[rid]
+            # One listing per folder for the whole pass; see _FolderListing.
+            entry_listing = _FolderListing()
             for row in rows:
                 rid = row.get('id')
                 if rid is not None:
-                    by_id[rid] = self._game_entry(row, download_dir)
+                    by_id[rid] = self._game_entry(row, download_dir, entry_listing)
                     touched_ids.add(rid)
 
             self._library_platform_totals[pid] = count
@@ -8176,7 +8294,7 @@ class LudoBackend:
         return stats
 
     @staticmethod
-    def _game_entry(rom: dict, download_dir: Path) -> dict:
+    def _game_entry(rom: dict, download_dir: Path, listing=None) -> dict:
         """One library entry from one (grouped) server row.
 
         Extracted because four walks now need it — connect, full refresh, the
@@ -8191,7 +8309,18 @@ class LudoBackend:
         platform_slug = rom.get('platform_slug', 'Unknown')
         file_name = rom.get('fs_name') or f"{rom.get('name', 'unknown')}.rom"
         local_path, is_downloaded = _resolve_download_path(
-            download_dir, platform_slug, file_name)
+            download_dir, platform_slug, file_name, listing)
+        # On the device under another of its regions: that is the file to
+        # launch, recorded the way a variant download is (see
+        # _record_variant_download) so launch and delete find it.
+        variant_downloads = {}
+        if not is_downloaded:
+            sib = _downloaded_sibling(rom, download_dir, platform_slug, listing)
+            if sib:
+                sid, sname, sfile, local_path = sib
+                is_downloaded = True
+                variant_downloads = {str(sid): {'name': sname, 'file_name': sfile,
+                                                'local_path': str(local_path)}}
         local_size = 0
         if is_downloaded and local_path.exists():
             if local_path.is_dir():
@@ -8236,6 +8365,7 @@ class LudoBackend:
                                 + len(rom.get('_region_save_siblings') or [])),
             '_sibling_files':  rom.get('_sibling_files', []),
             'sibling_roms':    rom.get('sibling_roms', []),
+            **({'_variant_downloads': variant_downloads} if variant_downloads else {}),
             # Ids only — the pieces grouping dropped from sibling_roms (folder
             # members / per-region ROMs). Kept so raw server rows can be folded
             # back onto this entry; see _variant_parent_index.
@@ -8416,6 +8546,50 @@ class LudoBackend:
         except Exception:
             return cushioned
         return cushioned
+
+    @staticmethod
+    def _keep_abandoned_platforms(new_games: list, previous_games: list,
+                                  abandoned) -> int:
+        """Carry forward every game of a platform the walk gave up on.
+
+        A short walk stops a platform at its first failed page and keeps what
+        landed before it. For a platform that fits in one page that is
+        nothing, and the two full-walk paths then install the result as the
+        library: the platform has no entry left, the grid lists platforms from
+        the entries, and the snapshot writes the absence down. The platform is
+        gone from a device that never saw a deletion — one page the server
+        could not build in time (a ROM with a very long file list does it)
+        erased it. The per-platform reconcile already leaves such a platform
+        untouched; this is the same rule for the walks that rebuild the
+        library from scratch.
+
+        Only a platform that returned no row at all is carried: for one that
+        returned some, the rows it had and the rows it has would be mixed
+        with nothing to say which of the old ones still exist. Rows are
+        carried as they were, downloaded or not, so the platform looks like
+        it did after the last complete walk, until a walk completes.
+
+        Mutates `new_games` in place; returns how many were carried.
+        """
+        abandoned = set(abandoned or ())
+        if not abandoned or not previous_games:
+            return 0
+
+        def platform_of(entry):
+            return (entry.get('romm_data') or {}).get('platform_id')
+
+        landed = {platform_of(g) for g in new_games}
+        kept = 0
+        for pid in sorted(abandoned - landed, key=str):
+            rows = [g for g in previous_games if platform_of(g) == pid]
+            if not rows:
+                continue
+            new_games.extend(dict(g) for g in rows)
+            kept += len(rows)
+            name = rows[0].get('platform') or rows[0].get('platform_slug') or pid
+            logging.info(f"{name}: kept {len(rows)} game(s) from the last "
+                         f"complete walk — its pages did not all arrive")
+        return kept
 
     @staticmethod
     def _preserve_orphaned_downloads(new_games: list, previous_games: list) -> int:
@@ -8615,6 +8789,11 @@ class LudoBackend:
         startup (the stamp only happens on success).
         """
         time.sleep(10)
+        # The hold can be set during the sleep (pairing from a profile that was
+        # already set up starts the wizard's platform step afresh).
+        if self._defer_library_fetch:
+            logging.info("Weekly full refresh skipped: setup in progress")
+            return
         try:
             result = asyncio.run(self.refresh_from_romm(force_full_refresh=True))
             if result.get('success'):
@@ -12304,7 +12483,8 @@ class LudoBackend:
                 slug = (game.get('platform_slug')
                         or (game.get('romm_data') or {}).get('platform_slug'))
                 core, _ = ra.suggest_core_for_platform(
-                    self._platform_name_for(game), system_slug=slug)
+                    self._platform_name_for(game), system_slug=slug,
+                    rom_path=game.get('local_path'))
         except Exception as e:
             logging.warning(f"could not resolve launch core: {e}")
         # Tell sync what this game is called on disk. RetroArch names saves and
@@ -12360,7 +12540,7 @@ class LudoBackend:
             logging.error(f"set_resume_state_enabled error: {e}")
             return False
 
-    def _resume_entry_slot(self, game: dict, core: str = None):
+    def _resume_entry_slot(self, game: dict, core: str = None, auto_state: bool = True):
         """RetroArch slot number to boot into for this game, or None.
 
         None whenever anything is missing — no sync manager, no state on disk —
@@ -12372,7 +12552,7 @@ class LudoBackend:
         if auto is None:
             return None
         try:
-            slot, path = auto.latest_state_slot(game, core)
+            slot, path = auto.latest_state_slot(game, core, auto_state=auto_state)
             if path is None:
                 logging.info(f"resume: no save state on disk for "
                              f"{game.get('name', 'this game')} — normal launch")
@@ -12389,6 +12569,55 @@ class LudoBackend:
         except Exception as e:
             logging.warning(f"could not resolve a state to resume: {e}")
             return None
+
+    # -----------------------------------------------------------------------
+    # Save a state when a game closes
+    # -----------------------------------------------------------------------
+
+    @staticmethod
+    def _save_state_on_quit_choice():
+        """The user's own choice in Ludo, or None until they make one."""
+        try:
+            v = load_decky_settings().get('save_state_on_quit')
+            return None if v is None else bool(v)
+        except Exception as e:
+            logging.error(f"save_state_on_quit read error: {e}")
+            return None
+
+    def _save_state_on_quit_pref(self):
+        """The choice made in Ludo; until there is one, what RetroArch or
+        RetroDECK already does (off when its config doesn't say)."""
+        choice = self._save_state_on_quit_choice()
+        if choice is not None:
+            return choice
+        try:
+            return bool(self._retroarch and self._retroarch.saves_state_on_quit())
+        except Exception as e:
+            logging.error(f"savestate_auto_save read error: {e}")
+            return False
+
+    async def get_save_state_on_quit(self):
+        """Whether RetroArch saves a state each time a game closes."""
+        return self._save_state_on_quit_pref()
+
+    async def set_save_state_on_quit(self, enabled: bool):
+        try:
+            settings = load_decky_settings()
+            settings['save_state_on_quit'] = bool(enabled)
+            save_decky_settings(settings)
+            return bool(enabled)
+        except Exception as e:
+            logging.error(f"set_save_state_on_quit error: {e}")
+            return not enabled
+
+    def _resume_slot_for_launch(self, game, core, resume):
+        """The state to boot into, with the save-on-quit choice handed to the
+        launch. No choice made in Ludo: the overlay leaves RetroArch's own
+        setting alone. A state saved on quit is resumed while saving is on."""
+        if self._retroarch:
+            self._retroarch.save_state_on_quit = self._save_state_on_quit_choice()
+        on = self._save_state_on_quit_pref()
+        return self._resume_entry_slot(game, core, auto_state=on) if resume else None
 
     async def launch_game(self, rom_id: int, disc: str = None, sibling_rom_id: int = None,
                           resume: bool = False):
@@ -12537,7 +12766,7 @@ class LudoBackend:
             # Resolved AFTER the sync: the state to resume into may be the one
             # that just came down from the server, and reconcile has to have
             # filed it under the launching core first.
-            entry_slot = self._resume_entry_slot(g, core) if resume else None
+            entry_slot = self._resume_slot_for_launch(g, core, resume)
             # Off the event loop: it waits to see whether the emulator survives.
             ok, msg = await asyncio.get_event_loop().run_in_executor(
                 None, lambda: self._retroarch.launch_game(
@@ -13470,7 +13699,7 @@ class LudoBackend:
                 core = await self._pre_launch_sync(g, launch_path)
             except SaveConflictPending as c:
                 return {'success': False, 'save_conflict': c.conflict}
-            entry_slot = self._resume_entry_slot(g, core) if resume else None
+            entry_slot = self._resume_slot_for_launch(g, core, resume)
             cmd, err = self._retroarch.build_launch_command(
                 Path(launch_path), platform_name, entry_slot=entry_slot,
                 platform_slug=self._platform_slug_for(g),
@@ -13689,7 +13918,7 @@ class LudoBackend:
                 return {'success': False, 'message': 'Settings file not found'}
 
             config = configparser.ConfigParser()
-            config.read(ini_path)
+            read_settings(config, ini_path)
             if not config.has_section('Steam'):
                 config.add_section('Steam')
 
@@ -13742,7 +13971,7 @@ class LudoBackend:
                         # Clear the Steam sync collections list
                         self._steam_manager.set_steam_sync_collections(set())
 
-            with open(ini_path, 'w') as f:
+            with open(ini_path, 'w', encoding=SETTINGS_ENCODING) as f:
                 config.write(f)
 
             # Update in-memory settings

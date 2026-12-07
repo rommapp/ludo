@@ -158,7 +158,7 @@ async def test_full_and_incremental_refresh_publish_current_index(backend, monke
     monkeypatch.setattr(backend, 'get_service_status', status)
     # Only the filesystem boundary is stubbed; real _game_entry + merge run.
     monkeypatch.setattr(backend_mod, '_resolve_download_path',
-                        lambda directory, slug, name: (tmp_path / name, False))
+                        lambda directory, slug, name, listing=None: (tmp_path / name, False))
     backend._available_games = [{'rom_id': 1}]
     old = backend._games_index()
     assert (await backend.refresh_from_romm(force_full_refresh=True))['success']
@@ -379,7 +379,7 @@ async def test_real_download_worker_updates_current_library(backend, monkeypatch
 
     monkeypatch.setattr(backend_mod.threading, 'Thread', thread)
     monkeypatch.setattr(backend_mod, '_resolve_download_path',
-                        lambda directory, slug, name: (tmp_path / name, False))
+                        lambda directory, slug, name, listing=None: (tmp_path / name, False))
     monkeypatch.setattr(backend, '_maybe_unzip_download', lambda dest, rid, slug=None: dest)
     monkeypatch.setattr(backend, '_maybe_decompress_switch', lambda dest, rid, slug=None: dest)
     monkeypatch.setattr(backend, '_handle_switch_add_ons', lambda *a: None)

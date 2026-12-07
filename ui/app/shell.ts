@@ -58,6 +58,18 @@ export function setReturnFocusTarget(fn: () => any, romId: number | null, ms: nu
 }
 export function returnFocusRomId(): number | null { return _returnFocusRomId; }
 
+// The focus above scrolls the page natively to give the cover its glow and
+// bottom padding, which on a short screen (RG556) took ~20px with a wrapped
+// banner and slid the banners under the sticky nav bar. A cover that is fully
+// on screen with the page at the top keeps the page there. 42 = Steam's footer
+// legend, which overlays the bottom of the scroller.
+function keepPageTopIfFits(el: HTMLElement) {
+  const sc = el.closest?.('.romm-ui') as HTMLElement | null;
+  if (!sc || sc.scrollTop <= 0) return;
+  const bottomAtTop = el.getBoundingClientRect().bottom - sc.getBoundingClientRect().top + sc.scrollTop;
+  if (bottomAtTop + 42 <= sc.clientHeight) sc.scrollTop = 0;
+}
+
 export function useAutoFocus(ready: boolean, dep?: any) {
   const ref = useRef<any>(null);
   useEffect(() => {
@@ -72,7 +84,7 @@ export function useAutoFocus(ready: boolean, dep?: any) {
       setTimeout(() => {
         try {
           const el = _returnFocusTarget?.() || (_returnFocusRomId == null ? ref.current : null);
-          if (el) _forceGamepadFocus(el);
+          if (el) { _forceGamepadFocus(el); keepPageTopIfFits(el); }
         } catch { }
       }, d));
     return () => timers.forEach(clearTimeout);

@@ -12,6 +12,7 @@
 
 import { useEffect } from "react";
 import { Navigation, Router } from "@ludo/host";
+import { Shadow, describe, emptyShadow, exitDelta, record } from "./histExit";
 
 export type NavId = 'home' | 'platforms' | 'collections' | 'search';
 
@@ -41,6 +42,53 @@ export const _gpHistory = (): any => {
   catch { return undefined; }
 };
 
+// ── The stack as recorded ────────────────────────────────────────────────────
+// Steam's history names its current location and the action that produced
+// it, but lists no entries, so leaving the plugin cannot see what lies under
+// it. Every change is therefore recorded from the moment the plugin loads:
+// what was pushed, replaced and popped to, by the entry keys the history
+// hands out. The record is what navExitPlugin pops through (histExit.ts).
+const OWN_PREFIX = '/romm-sync';
+const isOwnPath = (p: string) => p.startsWith(OWN_PREFIX);
+let _shadow: Shadow = emptyShadow();
+let _unlisten: (() => void) | null = null;
+
+export function startHistoryRecord() {
+  stopHistoryRecord();
+  const h = _gpHistory();
+  if (!h || typeof h.listen !== 'function') return;
+  try {
+    _shadow = emptyShadow();
+    const loc = h.location;
+    if (loc?.pathname) _shadow = record(_shadow, 'PUSH', loc.key, loc.pathname);
+    // history v4 calls back (location, action); v5 ({ location, action }).
+    _unlisten = h.listen((a: any, b: any) => {
+      try {
+        const loc = a?.location ?? a;
+        const action = a?.action ?? b;
+        if (loc?.pathname) _shadow = record(_shadow, action, loc.key, loc.pathname);
+      } catch { /* ignore */ }
+    });
+  } catch { _unlisten = null; }
+}
+
+export function stopHistoryRecord() {
+  try { _unlisten?.(); } catch { /* ignore */ }
+  _unlisten = null;
+}
+
+// Pop out of the plugin: as many entries as the record says (exitDelta), one
+// when it says nothing. h.go(-n) is history's own; one pop at a time through
+// _histBack otherwise.
+function _popOut(h: any, why: string): void {
+  const n = exitDelta(_shadow, isOwnPath);
+  console.info(`[RomM] nav: ${why}; popping ${n}; recorded ${describe(_shadow)}`);
+  if (n > 1 && typeof h?.go === 'function') {
+    try { h.go(-n); return; } catch { /* one at a time */ }
+  }
+  _histBack(h);
+}
+
 // Timestamp of the last pop WE initiated. RouteGuard uses it to tell "the user
 // backed out of a plugin page" (expected — render normally) apart from "Steam's
 // own back walked into a plugin history entry" (unexpected — keep popping).
@@ -69,13 +117,16 @@ export function navBack(fallback: string) {
   }
 }
 
-// B at the library root: leave the plugin with an UNEXPECTED pop — if the
-// entry below is another plugin page (e.g. stale entries left by an earlier
-// visit or a pre-update build), its RouteGuard keeps the cascade going until
-// a real Steam page is on top.
+// B at the library root: leave the plugin, popping past every entry of ours
+// and past a Steam page repeated under them (the tile's page, put back by
+// Steam when the game ended, with our library opened over it twice: one B
+// lands on the first tile page and Steam's next B is Home). The pop is
+// UNEXPECTED on purpose: should an entry of ours still surface (stale, from a
+// pre-update build), its RouteGuard keeps the cascade going until a real
+// Steam page is on top.
 export function navExitPlugin() {
   _expectedPopAt = 0;
-  _histBack(_gpHistory());
+  _popOut(_gpHistory(), 'B at the root, leaving');
 }
 
 let _libPushView: ((v: LibView) => void) | null = null;
@@ -120,7 +171,12 @@ export function RouteGuard({ children }: { children: any }) {
       const h = _gpHistory();
       if (h?.action === 'POP') {
         if (Date.now() - _expectedPopAt < 1500) _expectedPopAt = 0;
-        else _histBack(h);
+        // A tick later: a pop issued while the router is still settling the
+        // one that brought us here was lost, and the page stayed.
+        else {
+          const where = h?.location?.pathname ?? '?';
+          setTimeout(() => _popOut(h, `Steam's pop landed on ${where}`), 0);
+        }
       }
     } catch { /* ignore */ }
   }, []);

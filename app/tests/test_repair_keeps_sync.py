@@ -21,6 +21,10 @@ DESKTOP = HostProfile("1.0.0", "-x86_64.AppImage", Path("/tmp/desk-rt"), "deskto
 @pytest.fixture
 def backend(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    ds = backend_mod.load_decky_settings()
+    ds.pop('setup_hold_until', None)
+    ds.pop('needs_onboarding', None)
+    backend_mod.save_decky_settings(ds)
     b = LudoBackend(host=DESKTOP)
     monkeypatch.setattr(b, '_stop_sync', lambda *a, **k: None)
     monkeypatch.setattr(b, '_start_sync', lambda *a, **k: None)
@@ -51,3 +55,12 @@ async def test_pairing_mid_setup_still_waits(backend):
     backend_mod.save_decky_settings(ds)
     await backend._apply_pairing('https://romm.invalid', 'tok-new')
     assert backend._defer_library_fetch is True
+
+
+async def test_pairing_again_inside_the_wizard_still_waits(backend):
+    # Back to Connect after the first pairing, then pair again (found on the
+    # RG556): the platform step still hasn't run, so the hold must stay.
+    await backend._apply_pairing('https://romm.invalid', 'tok-1')
+    await backend._apply_pairing('https://romm.invalid', 'tok-2')
+    assert backend._defer_library_fetch is True
+    assert backend_mod._setup_hold_active()

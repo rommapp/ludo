@@ -72,6 +72,17 @@ def main():
         check('flat game gets its own state, not a newer one beside it',
               m.latest_state_slot({}), (1, own))
 
+        # The state RetroArch saves on quit is resumable once it is newest.
+        auto = touch(snes / 'Biker Mice From Mars (USA).state.auto', 30)
+        touch(snes / 'Biker Mice From Mars (USA).state.auto.png', 29)
+        check('a newer state saved on quit wins, as the auto slot',
+              m.latest_state_slot({}), ('auto', auto))
+        check('and is skipped when the host leaves autoload alone',
+              m.latest_state_slot({}, auto_state=False), (1, own))
+        touch(snes / 'Biker Mice From Mars (USA).state1', 1)
+        check('a numbered slot saved after it wins again',
+              m.latest_state_slot({}), (1, own))
+
         # A game in its own folder still claims a state under another name.
         folder = Path(tmp) / 'states' / 'Grind Session (Europe)'
         folder.mkdir()

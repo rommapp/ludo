@@ -521,6 +521,80 @@ def test_session_routing():
         check('older server negotiates all', sent[0], [1, 2])
 
 
+def test_first_download_is_held():
+    """A save this device has no copy of is in no inventory. It comes from
+    its channel and lands held, so the first session on it pushes instead of
+    reading as a conflict with the save it came from."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        target = tmp / 'gba' / 'Test Game (USA).srm'
+        sent = []
+
+        class Client:
+            authenticated = True
+            server_features = {'save_snapshots': True}
+
+            def negotiate_sync(self, device_id, inv):
+                return 's1', [{'action': 'download', 'rom_id': 1, 'slot': 'autosave',
+                               'save_id': 99, 'file_name': 'x.srm'}]
+
+            def complete_sync_session(self, *a, **k):
+                return True
+
+            def download_save_by_id(self, save_id, kind, path, **k):
+                sent.append('legacy download')
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_bytes(b'legacy bytes')
+                return True
+
+        m = AutoSyncManager.__new__(AutoSyncManager)
+        m.romm_client = Client()
+        m.settings = type('S', (), {'get': lambda self, *a: 'dev-1'})()
+        m.build_sync_inventory = lambda: []
+        m.retroarch = type('R', (), {'save_dirs': {}})()
+        m.get_games = lambda: [{'rom_id': 1, 'is_downloaded': True, 'romm_data': {
+            'files': [{'id': 50, 'file_name': 'Test Game (USA).gba'}]}}]
+        m.save_download_blocked = set()
+        m._record_synced = lambda p: False
+        m.mark_all_synced = lambda exclude=None: False
+        m._save_upload_fingerprints = lambda: None
+        m._notify_sync_result = lambda *a, **k: None
+        m.log = lambda *a, **k: None
+        m._resolve_download_target = lambda op, saves_dir: target
+
+        store = ChannelStore(tmp / 's.json')
+        api = FakeApi([{'id': 'c1', 'label': 'default', 'current': _snap(4, 'theirs')}])
+        sync = ChannelSync(api, store)
+        m._channel_sync = lambda device_id: sync
+        summary = m.run_negotiated_save_sync()
+        check('taken from the channel, not negotiate', sent, [])
+        check("the channel's bytes written", target.read_bytes(), b'server bytes')
+        check('held after writing', store.get(50).held_snapshot_id, 4)
+        check('counted as a download', summary['downloaded'], 1)
+
+        # Played on: the next sync pushes on top rather than parking a conflict.
+        target.write_bytes(b'played')
+        api.pushes = [PushResult('written', snapshot=_snap(5, 'played'))]
+        out = sync.sync(50, SaveHashes('played', 'played'),
+                        lambda: SaveUnit(b'played', target.name, 'played', 'played'))
+        check('first session pushes', out.kind, 'pushed')
+
+        # An empty channel, an unpinnable file, an older server: negotiate's.
+        for label, channels, features in (
+                ('empty channel', [{'id': 'c1', 'label': 'default', 'current': None}],
+                 {'save_snapshots': True}),
+                ('older server', [{'id': 'c1', 'label': 'default',
+                                   'current': _snap(4, 'theirs')}], {})):
+            target.unlink()
+            sent.clear()
+            store2 = ChannelStore(tmp / f'{label}.json')
+            m.romm_client.server_features = features
+            m._channel_sync = lambda device_id, c=channels, st=store2: ChannelSync(FakeApi(c), st)
+            m.run_negotiated_save_sync()
+            check(f'{label}: legacy download', sent, ['legacy download'])
+            check(f'{label}: nothing held', store2.get(50), None)
+
+
 def test_indicator_and_rejects():
     import contextlib
     events = []
@@ -714,6 +788,7 @@ def main():
     test_states()
     test_state_parts()
     test_session_routing()
+    test_first_download_is_held()
     test_indicator_and_rejects()
     test_ask_on_conflict()
     test_launch_and_background()
