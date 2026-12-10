@@ -178,7 +178,7 @@ export function DownloadsPage() {
               <div style={{
                 padding: '9px 14px', fontSize: '11.5px', color: V2.fgMuted,
                 borderTop: `1px solid ${V2.border}`,
-              }}>and {queued.length - 12} more…</div>
+              }}>{t('downloads.andMore', { count: queued.length - 12 })}</div>
             )}
           </V2StatsSectionBox>
         )}
@@ -223,7 +223,7 @@ export function DownloadsPage() {
               <div style={{
                 padding: '9px 14px', fontSize: '11.5px', color: V2.fgMuted,
                 borderTop: `1px solid ${V2.border}`,
-              }}>and {pendingUploads.length - 12} more…</div>
+              }}>{t('downloads.andMore', { count: pendingUploads.length - 12 })}</div>
             )}
           </V2StatsSectionBox>
         )}

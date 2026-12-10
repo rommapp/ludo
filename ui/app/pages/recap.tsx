@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../i18n";
+import { dateLocale, t } from "../i18n";
 import { createPortal } from "react-dom";
 import { Focusable, GamepadButton, ModalRoot } from "@ludo/host";
 import { FaTrophy } from "react-icons/fa";
@@ -41,7 +41,7 @@ const card: React.CSSProperties = {
 
 function monthName(m: string, year = true) {
   const [y, mo] = m.split('-').map(Number);
-  return new Date(y, mo - 1, 1).toLocaleDateString([], year ? { month: 'long', year: 'numeric' } : { month: 'long' });
+  return new Date(y, mo - 1, 1).toLocaleDateString(dateLocale(), year ? { month: 'long', year: 'numeric' } : { month: 'long' });
 }
 
 function Heading({ title, trailing }: { title: string; trailing?: string }) {
@@ -147,8 +147,8 @@ function Achievements({ r }: { r: any }) {
   const [sel, setSel] = useState(0);
   useEffect(() => setSel(0), [r.month]);
   const u = r.unlocks[Math.min(sel, r.unlocks.length - 1)];
-  const when = (ts: number) => new Date(ts * 1000).toLocaleDateString([], { day: 'numeric', month: 'long' })
-    + ', ' + new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const when = (ts: number) => new Date(ts * 1000).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long' })
+    + ', ' + new Date(ts * 1000).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
   return (
     <div style={{ ...card, padding: '16px 18px' }}>
       {u && (
@@ -169,8 +169,8 @@ function Achievements({ r }: { r: any }) {
               </div>
             </div>
             <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-              {u.points > 0 && <div style={{ fontSize: '15px', fontWeight: 800 }}>{u.points} pts</div>}
-              <div style={{ fontSize: '12px', color: V2.fgMuted }}>{sel + 1} of {r.unlocks.length}</div>
+              {u.points > 0 && <div style={{ fontSize: '15px', fontWeight: 800 }}>{t('game.points', { points: u.points })}</div>}
+              <div style={{ fontSize: '12px', color: V2.fgMuted }}>{t('recap.unlockPosition', { position: sel + 1, total: r.unlocks.length })}</div>
             </div>
           </div>
         </>
@@ -324,7 +324,7 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
   });
   const nav = r && <MonthCarousel months={strip} month={month} onMonth={onMonth} />;
   if (!r) {
-    return <div style={{ color: V2.fgMuted, fontSize: '13px', padding: '40px 2px' }}>Putting {monthName(month, false)} together…</div>;
+    return <div style={{ color: V2.fgMuted, fontSize: '13px', padding: '40px 2px' }}>{t('recap.puttingTogether', { month: monthName(month, false) })}</div>;
   }
   // What's on screen: the month that has arrived, which can trail `month` by a fetch.
   const shown = r.month;
@@ -332,9 +332,9 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
   const empty = !r.sessions && !r.unlocks.length && !r.awards.length;
   const masteries = r.awards.filter((a: any) => a.kind === 'mastered').length;
   const trailing = [
-    `${r.unlocks.length} unlocked`,
-    r.points ? `${r.points} points` : '',
-    masteries ? `${masteries} ${masteries === 1 ? 'mastery' : 'masteries'}` : '',
+    t('recap.unlocked', { count: r.unlocks.length }),
+    r.points ? t('recap.points', { count: r.points }) : '',
+    masteries ? t('recap.masteries', { count: masteries }) : '',
   ].filter(Boolean).join(' · ');
   const bandParts = [
     ...r.top_games.slice(0, 3).map((g: any, i: number) => ({ key: g.rom_id, share: g.share, color: TOP_COLORS[i] })),
@@ -347,7 +347,7 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
       <div ref={bodyRef}>
       {empty ? (
         <div style={{ ...card, padding: '28px', marginTop: '14px' }}>
-          <div style={{ fontSize: '16px', fontWeight: 700 }}>Nothing played in {monthName(shown, false)}</div>
+          <div style={{ fontSize: '16px', fontWeight: 700 }}>{t('recap.nothingPlayed', { month: monthName(shown, false) })}</div>
           <div style={{ fontSize: '13px', color: V2.fgMuted, marginTop: '6px' }}>{t('recap.empty')}</div>
         </div>
       ) : (
@@ -366,7 +366,7 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
                   )}
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: '40px', fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.05 }}>{fmtPlayTime(r.total_ms)}</div>
-                    <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>played in {monthName(shown, false)}</div>
+                    <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>{t('recap.playedIn', { month: monthName(shown, false) })}</div>
                     {top && (
                       <div style={{ fontSize: '13px', marginTop: '12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         <span style={{ color: V2.fgMuted }}>{t('recap.mostPlayed')} </span>
@@ -385,8 +385,11 @@ export function MonthlyRecap({ month, onMonth, navSlot, onOpenGame }: {
                 <MonthGrid month={shown} days={r.days} busiest={r.busiest_day?.day ?? null} />
                 {r.busiest_day && (
                   <div style={{ fontSize: '12px', color: V2.fg2, marginTop: '8px' }}>
-                    Busiest day: {new Date(Number(shown.slice(0, 4)), Number(shown.slice(5)) - 1, r.busiest_day.day)
-                      .toLocaleDateString([], { day: 'numeric', month: 'short' })} · {fmtPlayTime(r.busiest_day.ms)}
+                    {t('recap.busiestDay', {
+                      date: new Date(Number(shown.slice(0, 4)), Number(shown.slice(5)) - 1, r.busiest_day.day)
+                        .toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' }),
+                      time: fmtPlayTime(r.busiest_day.ms),
+                    })}
                   </div>
                 )}
               </div>

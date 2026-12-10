@@ -37,12 +37,12 @@ function biosChip(row: any, chevron?: boolean) {
       <span style={{
         fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em',
         color, border: `1px solid ${color}`, borderRadius: V2.radiusChip, padding: '1px 6px',
-      }}>{ok ? 'complete'
+      }}>{ok ? t('bios.complete')
             // Switch names what is missing instead of counting files: the
             // platform has exactly two things worth having, and "2 missing"
             // is a number you must open the panel to decode.
-            : row.missing_label ? `${row.missing_label} missing`
-            : `${row.missing_count} missing`}</span>
+            : row.missing_label ? t('bios.labelMissing', { label: row.missing_label })
+            : t('bios.countMissing', { count: row.missing_count })}</span>
       {chevron && <FaChevronRight size={12} style={{ color: V2.fgFaint }} />}
     </div>
   );
@@ -117,10 +117,10 @@ export function BiosPage() {
             icon={<PlatformIcon slug={row.slug} size={28} />}
             title={row.platform_name || row.name}
             subtitle={row.missing_label
-              ? `${row.missing_label} missing — A to review`
+              ? t('bios.labelMissingReview', { label: row.missing_label })
               : row.missing_count === 0
-                ? `${(row.files || []).length} file${(row.files || []).length === 1 ? '' : 's'} in place`
-                : `${(row.files || []).length} file${(row.files || []).length === 1 ? '' : 's'} — A to review`}
+                ? t('bios.filesInPlace', { count: (row.files || []).length })
+                : t('bios.filesReview', { count: (row.files || []).length })}
             onClick={() => openDetail(row)}
             right={biosChip(row, true)} />
         ))}
@@ -142,8 +142,8 @@ export function BiosPage() {
 function keysNote(fw: any): string {
   if (!fw?.keys_installed) return '';
   const missing: string[] = fw.keys_missing || [];
-  if (missing.length) return ` · ${missing.join(', ')} missing`;
-  return fw.keys_outdated ? ' · Keys update available' : ' · Keys installed';
+  if (missing.length) return ' · ' + t('bios.labelMissing', { label: missing.join(', ') });
+  return ' · ' + (fw.keys_outdated ? t('bios.keysUpdateAvailable') : t('bios.keysInstalled'));
 }
 
 export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModal }: {
@@ -201,7 +201,7 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
         // with an ordinary Switch pass.
         const avail = await switchFirmwareStatus();
         if (avail?.available) {
-          const mb = avail.size ? `${(avail.size / 1048576).toFixed(0)} MB` : 'a large download';
+          const mb = avail.size ? `${(avail.size / 1048576).toFixed(0)} MB` : t('common.largeDownload');
           const ok = await new Promise<boolean>((resolve) => {
             showModal(
               <SwitchFirmwareConfirm
@@ -320,7 +320,7 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
                     : f.present
                       ? <FaCheckCircle size={13} style={{ color: V2.success }} />
                       : <FaTimesCircle size={13} style={{ color: row.severity === 'required' ? V2.danger : V2.warning }} />}
-                  label={`${f.name}  ·  ${fmtBytes(f.size)}${f.superseded ? '  ·  superseded' : ''}`}
+                  label={`${f.name}  ·  ${fmtBytes(f.size)}${f.superseded ? `  ·  ${t('bios.superseded')}` : ''}`}
                   disabled onSelect={() => {}} />
               ))}
               {fwLine && (

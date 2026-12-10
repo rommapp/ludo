@@ -72,14 +72,14 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
   const coreRow = (core: string) => (
     <UserMenuRow key={core}
       icon={current === core ? <FaCheck size={13} /> : <FaPuzzlePiece size={13} />}
-      label={core + (row?.retrodeck_default === core ? '  · RetroDECK default' : (rdSet.has(core) ? '  · RetroDECK' : ''))}
+      label={core + (row?.retrodeck_default === core ? `  · ${t('cores.retrodeckDefault')}` : (rdSet.has(core) ? '  · RetroDECK' : ''))}
       onSelect={() => pick(core)} />
   );
 
   const downloadRow = (core: string) => (
     <UserMenuRow key={`dl-${core}`}
       icon={<FaDownload size={13} />}
-      label={`${core}  ·  download`}
+      label={t('cores.downloadShort', { core })}
       onSelect={() => grab(core)} />
   );
 
@@ -105,7 +105,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           <div style={{
             fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em',
             color: V2.fgMuted, padding: '6px 8px 10px',
-          }}>Core · {row?.platform_name || ''}</div>
+          }}>{t('cores.coreOf', { platform: row?.platform_name || '' })}</div>
           <div style={{ padding: '0 4px 8px' }}>
             <V2SearchField value={query} onChange={setQuery} />
           </div>
@@ -299,7 +299,7 @@ export function CoresPage() {
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         <span style={{ fontSize: '13px', fontWeight: 600, color: row.resolved_core ? V2.fg : V2.danger }}>
-          {row.resolved_core || (row.standalone ? 'not found' : 'no core')}
+          {row.resolved_core || (row.standalone ? t('cores.notFound') : t('cores.none'))}
         </span>
         <span style={{
           fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em',
@@ -347,8 +347,8 @@ export function CoresPage() {
               ? t('cores.downloadingCoreShort')
               : row.standalone
                 ? (row.standalone.installed
-                  ? `${row.standalone.name} runs this platform on its own — no core needed`
-                  : `${row.standalone.name} not found on this device`)
+                  ? t('cores.standaloneOnItsOwn', { name: row.standalone.name })
+                  : t('cores.standaloneNotInstalled', { name: row.standalone.name }))
               : row.source === 'none'
                 ? ((row.download_candidates || []).length
                   ? t('cores.noneDownload', { core: row.download_candidates[0] })

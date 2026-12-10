@@ -33,7 +33,9 @@ export const ackLibraryAnnouncement = callable<[], any>("ack_library_announcemen
 export const notifyNetworkState = callable<[boolean], any>("notify_network_state");
 // rom_id/has_cover are set on events about one specific game (save/state
 // uploads) and absent on collection-wide ones.
-export const drainNotifications = callable<[], { events: Array<{ kind: string, title: string, body: string, timestamp: number, rom_id?: number | null, has_cover?: boolean, critical?: boolean, action?: { kind: string, platform?: string } | null }> }>("drain_notifications");
+/** Locale key + values the engine sends beside an English field (i18n_msg.py). */
+type EngineText<F extends string> = { [K in `${F}_key`]?: string } & { [K in `${F}_vars`]?: Record<string, string | number> };
+export const drainNotifications = callable<[], { events: Array<{ kind: string, title: string, body: string, timestamp: number, rom_id?: number | null, has_cover?: boolean, critical?: boolean, action?: { kind: string, platform?: string } | null } & EngineText<'title' | 'body'>> }>("drain_notifications");
 export const refreshFromRomm = callable<[boolean], any>("refresh_from_romm");
 export const getRegionOrder = callable<[], any>("get_region_order");
 export const setRegionOrder = callable<[string[]], any>("set_region_order");
@@ -75,7 +77,7 @@ export const setNotificationPrefsRpc =
 export const setSyncIndicatorRpc = callable<[boolean], any>("set_sync_indicator");
 // `rom_id` is present only on entries that name a single rom (downloads), and
 // only on entries written since it was added — older persisted logs lack it.
-export const getRecentActivity = callable<[number], { events: Array<{ kind: string, title: string, detail: string, timestamp: number, rom_id?: number }> }>("get_recent_activity");
+export const getRecentActivity = callable<[number], { events: Array<{ kind: string, title: string, detail: string, timestamp: number, rom_id?: number } & EngineText<'title' | 'detail'>> }>("get_recent_activity");
 export const clearRecentActivity = callable<[], any>("clear_recent_activity");
 export const getLoggingEnabled = callable<[], boolean>("get_logging_enabled");
 export const updateLoggingEnabled = callable<[boolean], boolean>("set_logging_enabled");

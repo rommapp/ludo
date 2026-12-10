@@ -15,6 +15,7 @@ import threading
 import time
 from collections import deque
 from .paths import config_dir
+from .i18n_msg import msg_fields
 
 MAX_ENTRIES = 10
 
@@ -76,6 +77,10 @@ def record(kind, title, detail='', rom_id=None, action=None):
             'detail': str(detail or ''),
             'timestamp': time.time(),
         }
+        # A Msg title/detail also carries its locale key, so the UI can show
+        # the row in the player's language (see i18n_msg).
+        entry.update(msg_fields('title', title))
+        entry.update(msg_fields('detail', detail))
         if rom_id is not None:
             try:
                 entry['rom_id'] = int(rom_id)

@@ -139,8 +139,8 @@ function PlatformActionsModal({ label, slug, count, downloaded, resyncing, onSyn
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => { const t = setTimeout(() => { if (panelRef.current) _forceGamepadFocus(panelRef.current); }, 60); return () => clearTimeout(t); }, []);
   const sub = [
-    count != null ? `${count.toLocaleString()} ${count === 1 ? 'game' : 'games'}` : '',
-    downloaded ? `${downloaded.toLocaleString()} downloaded` : '',
+    count != null ? t('grid.games', { count }) : '',
+    downloaded ? `${downloaded.toLocaleString()}${t('grid.downloadedSuffix')}` : '',
   ].filter(Boolean).join('  ·  ');
   return (
     <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
@@ -348,7 +348,7 @@ export function openRegionPicker(
       </span>
     );
   };
-  const statusOf = (id: number) => (noFile(id) ? 'no file' : !onDisk(id) ? 'not downloaded' : '');
+  const statusOf = (id: number) => (noFile(id) ? t('tile.noFileShort') : !onDisk(id) ? t('tile.notDownloaded') : '');
 
   const onDisk = (id: number) => (id === romId ? !!mainDownloaded : downloadedIds.has(id));
 
@@ -1311,7 +1311,7 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
   // translucent dark chip so it stays readable over any cover, like RomM's
   // colored-on-dark kind badges.
   const badge = group.kind === 'smart' ? { icon: <MdFlashOn size={10} />, label: '', bg: 'rgba(16,16,20,0.65)', fg: '#e1a38d' }
-    : group.kind === 'virtual' ? { label: 'VIRTUAL', bg: 'rgba(16,16,20,0.65)', fg: '#8b74e8' }
+    : group.kind === 'virtual' ? { label: t('tile.virtual'), bg: 'rgba(16,16,20,0.65)', fg: '#8b74e8' }
       : group.kind === 'favorite' ? { label: '★', bg: 'rgba(16,16,20,0.65)', fg: '#ff4f6b' }
         : null;
   // Terse footer labels — the long "Open · Hold: Actions" + "Sync collection"
@@ -1332,7 +1332,7 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
       onButtonDown={onBtnDown}
       onOKActionDescription={t('tile.open')}
       onOptionsButton={toggleSync}
-      onOptionsActionDescription={synced ? 'Sync off' : 'Sync'}
+      onOptionsActionDescription={synced ? t('tile.syncOff') : t('tile.sync')}
       onFocus={() => { setFocused(true); _tileFocusScrub(selfRef.current, group.label); }} onBlur={() => setFocused(false)}
       onMouseEnter={() => setFocused(true)} onMouseLeave={() => setFocused(false)}
       style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '8px' }}
@@ -1532,7 +1532,7 @@ export const PlatformTile = memo(function PlatformTile({ group, onOpen, focusRef
               fontSize: '9px', fontWeight: 700, letterSpacing: '0.02em',
               boxShadow: '0 1px 3px rgba(0,0,0,0.5)', pointerEvents: 'auto',
             }}>
-            <FaEllipsisH size={9} /><span>{resyncing ? 'SYNCING' : 'HOLD'}</span>
+            <FaEllipsisH size={9} /><span>{resyncing ? t('tile.syncingChip') : t('tile.hold')}</span>
           </div>
         )}
         <div className="romm-ptile-ic" style={{
@@ -1931,7 +1931,7 @@ export function openDiscPicker(romId: number, gameName: string, discs: LocalDisc
   showModal(
     <PickerModal title={t('kit.selectDisc')} items={[
       {
-        key: '__all__', label: m3u ? 'Play (all discs, in-game swap)' : 'Play (disc 1)',
+        key: '__all__', label: m3u ? t('tile.playAllDiscs') : t('tile.playDiscOne'),
         active: m3uActive,
         onSelect: () => runLaunch(romId, gameName, m3u ? m3u.name : null,
           m3u ? t('discs.all') : undefined, setBusy, onLaunched),

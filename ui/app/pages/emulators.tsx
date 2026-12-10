@@ -69,11 +69,11 @@ export function EmulatorsPage() {
                 : 'RetroArch'}
         subtitle={status.installed ? (
           <span style={{ wordBreak: 'break-all' }}>
-            {status.executable || 'detected'}
+            {status.executable || t('emulators.detected')}
             <span style={{ color: V2.fgFaint }}>
               {'  ·  '}{status.core_count
-                ? `${status.core_count} core${status.core_count === 1 ? '' : 's'}`
-                : 'no cores installed'}
+                ? t('emulators.coresInstalled', { count: status.core_count })
+                : t('emulators.noCoresInstalled')}
             </span>
           </span>
         ) : t('emulators.installToPlay', { name: emulatorAdvice(status).name })}
@@ -88,9 +88,9 @@ export function EmulatorsPage() {
         <V2CardRow key={e.key} icon={<FaGamepad size={15} />} title={e.name}
           subtitle={e.installed ? (
             <span style={{ wordBreak: 'break-all' }}>
-              {showPath(inUse || 'detected')}
+              {showPath(inUse || t('emulators.detected'))}
               <span style={{ color: V2.fgFaint }}>
-                {'  ·  '}{chosen ? 'chosen by you' : 'detected automatically'}
+                {'  ·  '}{chosen ? t('emulators.chosenByYou') : t('folders.detected')}
               </span>
             </span>
           ) : t('emulators.notInstalled')}
@@ -174,7 +174,7 @@ export function EmulatorBuildModal({ builds, selected, name, onPick, closeModal 
             <div style={{ fontSize: '14px', fontWeight: 700, lineHeight: 1.3 }}>{name}</div>
             <div style={{ fontSize: '11px', color: V2.fgMuted, marginTop: '3px', lineHeight: 1.4 }}>
               {/* The one question anybody actually has before switching. */}
-              Every build shares the same saves, firmware and settings.
+              {t('emulators.buildsShareSaves')}
             </div>
           </div>
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />

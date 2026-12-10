@@ -2,6 +2,7 @@
 // the file picker. The widget kit is next door in kit.tsx.
 import { useState } from "react";
 import { pushToast, pushModal, type ToastOpts } from "./overlays";
+import { t } from "../../../ui/app/i18n";
 
 export { routerHook } from "./router";
 
@@ -141,13 +142,13 @@ function FolderPicker({
       </div>
       <div className="desk-picker-actions">
         <button type="button" onClick={() => done(null)}>
-          Cancel
+          {t('common.cancel')}
         </button>
         <button
           type="button"
           onClick={() => done({ path: cwd, realpath: cwd })}
         >
-          Select this folder
+          {t('services.selectThisFolder')}
         </button>
       </div>
     </div>

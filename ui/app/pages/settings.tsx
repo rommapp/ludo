@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { applyAppImageUpdate, getPlayTime, setMostPlayedHome, checkForUpdate, clearRecentActivity, downloadUpdate, enablePlatform, refreshFromRomm, deleteOrphanGame, getAccountUsername, getCheckOnStartup, getConfig, getFetchBenchmark, getLibraryAutoUpdate, getLoggingEnabled, getOrphanGames, getPlatformSync, getPluginVersion, getRecentActivity, getResumeStateEnabled, getSaveStateOnQuit, setSaveStateOnQuit, getRetrodeckButtonEnabled, getSteamTileStatus, getUpdateChannel, getVirtualCollectionsVisible, getScreenshotMode, setScreenshotModeRpc, isDebugMode, logout, rebuildLibrary, setCheckOnStartup, setLibraryAutoUpdate, setResumeStateEnabled, setRetrodeckButtonEnabled, setSteamTile, setSyncIndicatorRpc, setUpdateChannel, setVirtualCollectionsVisibleRpc, timeColdFetch, updateLoggingEnabled, getSyncIndicator} from "../rpc";
 import { cachedRegionOrder, loadRegionOrder } from "../regionOrder";
-import { LOCALES, detectedLocale, getLocaleSetting, t, tLanguage } from "../i18n";
+import { LOCALES, detectedLocale, getLocaleSetting, t, tLanguage, tMsg } from "../i18n";
 import { EMOJI_FONT } from "../tiles";
 import { GameActionButton, UpdateActionBtn, V2Button, V2Segment, V2SettingsRow, V2SettingsSection, V2Switch, _gameLabel, V2CardRow, RSwitchTrack} from "../kit";
 import { V2, fmtAgo, fmtBytes, fmtPlayTime } from "../theme";
@@ -252,8 +252,11 @@ function _platformSummaryFrom(r: any): string | null {
   if (!r?.success || !rows.length) return null;
   const on = r?.enabled_count ?? rows.length;
   return on === rows.length ? ''
-    : `${on} of ${rows.length} platforms syncing · `
-      + `${(r.enabled_roms || 0).toLocaleString()} games`;
+    : t('settings.platformSummary', {
+        on,
+        total: rows.length,
+        games: (r.enabled_roms || 0).toLocaleString(),
+      });
 }
 
 let _platformSummaryRequest: Promise<string | null> | null = null;
@@ -364,7 +367,9 @@ export function RemovedFromRomMSection() {
   );
 }
 
-type ActivityEvent = { kind: string, title: string, detail: string, timestamp: number, action?: { kind: string, label: string, platform?: string, done?: boolean } };
+type ActivityEvent = { kind: string, title: string, detail: string, timestamp: number,
+  title_key?: string, title_vars?: Record<string, string | number>, detail_key?: string, detail_vars?: Record<string, string | number>,
+  action?: { kind: string, label: string, platform?: string, done?: boolean } };
 // Last list seen. The page is rebuilt each time it is uncovered (backing out of
 // Emulators, say), and a list that starts empty and fills a moment later pushes
 // every section below it down — a visible redraw. Start from this instead.
@@ -435,17 +440,17 @@ export function RecentActivitySection() {
                 <div style={{
                   fontSize: '12px', fontWeight: 600, color: err ? V2.danger : V2.fg,
                   whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                }}>{_gameLabel(e.title)}</div>
+                }}>{_gameLabel(tMsg(e.title_key, e.title_vars, e.title))}</div>
                 {e.detail && <div style={{
                   fontSize: '11px', color: V2.fgMuted,
                   whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                }}>{_gameLabel(e.detail)}</div>}
+                }}>{_gameLabel(tMsg(e.detail_key, e.detail_vars, e.detail))}</div>}
               </div>
               {e.action?.kind === 'enable_platform' && (e.action.done ? (
                 <div style={{ flexShrink: 0, fontSize: '11px', color: V2.fgMuted }}>{t('activity.turnedOn')}</div>
               ) : (
                 <V2Button variant="tonal" onClick={() => turnOnPlatform(e.action!.platform || '')}>
-                  <span>{e.action.label}</span>
+                  <span>{t('activity.turnOn')}</span>
                 </V2Button>
               ))}
               <div style={{ flexShrink: 0, fontSize: '10px', color: V2.fgMuted, whiteSpace: 'nowrap' }}>

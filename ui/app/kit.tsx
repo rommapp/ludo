@@ -402,9 +402,9 @@ export function CollectionSyncStatusRow({ col, onStop }: { col: any; onStop?: ()
         <span style={{
           fontSize: '13px', fontWeight: 600, color: V2.fg, minWidth: 0,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        }}>Collection · {col.name}</span>
+        }}>{t('kit.syncingCollectionName', { name: col.name })}</span>
         <span style={{ fontSize: '11.5px', fontWeight: 600, color: V2.fgMuted, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-          {col.speed > 0 ? `${formatSpeed(col.speed)} · ` : ''}{col.downloaded || 0}/{col.total || 0} games
+          {col.speed > 0 ? `${formatSpeed(col.speed)} · ` : ''}{t('kit.collectionGames', { downloaded: col.downloaded || 0, total: col.total || 0 })}
         </span>
       </div>
       <div style={{ height: '4px', borderRadius: '2px', background: V2.surface, marginTop: '7px', overflow: 'hidden' }}>

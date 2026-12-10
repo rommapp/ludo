@@ -3,7 +3,7 @@ import { toaster } from "../toast";
 import { V2, DEVICE_COLORS, fmtBytes, fmtPlayTime, fmtReleaseDate, formatEta, formatSpeed } from "../theme";
 import { FaBan, FaWrench, FaChevronDown, FaChevronRight, FaBookmark, FaBoxOpen, FaCheckCircle, FaClock, FaClone, FaCloudUploadAlt, FaCopy, FaDownload, FaFolder, FaLayerGroup, FaPlay, FaPuzzlePiece, FaRedo, FaSync, FaTimes, FaTrash, FaUndo, FaUnlink, FaExclamationTriangle, FaExternalLinkAlt, FaLink, FaMicrochip, FaUsers, FaBook, FaImages, FaSteam, FaCheck, FaEllipsisH} from "react-icons/fa";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { t, tLanguage } from "../i18n";
+import { dateLocale, t, tLanguage } from "../i18n";
 import { V2Focus, V2_FOCUS_STYLE, v2Page } from "../focus";
 import { peekDetail, storeDetail } from "../detailcache";
 import { deleteGame, downloadGame, getGameDetail, refreshGameMetadata, getLocalDiscs, getRaEarned, getSaveHistory, getSaveScreenshot, restoreSaveVersion, getLocalSiblings, getRegionOrder, getDefaultVersion, setDefaultVersion, getSwitchAddOns, setSwitchAddOnEnabled, setSwitchDlc, setSwitchUpdate, fetchSwitchAddOn, getGamePlayTime } from "../rpc";
@@ -378,7 +378,7 @@ function HLTBStrip({ hltb }: { hltb: any }) {
         }}>
           <div style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.07em', textTransform: 'uppercase', color: V2.fgFaint, textAlign: 'center' }}>{e.label}</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: V2.fg }}>{e.value}</div>
-          {e.count ? <div style={{ fontSize: '10px', color: V2.fgFaint }}>{e.count.toLocaleString()} players</div> : null}
+          {e.count ? <div style={{ fontSize: '10px', color: V2.fgFaint }}>{t('game.players', { value: e.count.toLocaleString() })}</div> : null}
         </div>
       ))}
     </div>
@@ -886,7 +886,7 @@ function fmtHistTs(iso: string | null): string {
   try {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return iso;
-    return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleString(dateLocale(), { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   } catch { return iso; }
 }
 
@@ -1079,10 +1079,10 @@ export function FilesTab({ detail }: { detail: any }) {
           }}>{detail?.fs_name || detail?.name || '—'}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: V2.fgMuted, fontSize: '11.5px' }}>
-          <span>{count} file{count === 1 ? '' : 's'}</span>
+          <span>{t('files.count', { count })}</span>
           {total > 0 && <><span>·</span><span>{fmtBytes(total)}</span></>}
           {ordered.some((f: any) => f?.on_disk === true) && (
-            <><span>·</span><span>{ordered.filter((f: any) => f?.on_disk === true).length} on this device</span></>
+            <><span>·</span><span>{t('game.onThisDevice', { count: ordered.filter((f: any) => f?.on_disk === true).length })}</span></>
           )}
         </div>
         <HashChipRow crc={hashes.crc} md5={hashes.md5} sha1={hashes.sha1} />
@@ -1244,7 +1244,7 @@ export function AchievementsTab({ achievements }: { achievements: Achievement[] 
                 <div style={{ fontSize: '11.5px', color: V2.fgMuted, marginTop: '2px', lineHeight: 1.4 }}>{a.description}</div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', whiteSpace: 'nowrap', opacity: dim }}>
-                <div style={{ fontSize: '12px', fontWeight: 700, color: V2.fg2, fontVariantNumeric: 'tabular-nums' }}>{a.points} pts</div>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: V2.fg2, fontVariantNumeric: 'tabular-nums' }}>{t('game.points', { points: a.points })}</div>
                 {a.type && <span style={typeTagStyle(a.type)}>{typeLabel(a.type)}</span>}
               </div>
             </Focusable>
@@ -1339,7 +1339,7 @@ export function RestoreModal({ romId, entry, shotUri, onDone, closeModal }: {
         }}>
           <div>
             <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.07em', textTransform: 'uppercase', color: V2.brand }}>
-              Restore {isState ? 'state' : 'save'}
+              {isState ? t('restore.state') : t('restore.save')}
             </div>
             <div style={{ fontSize: '20px', fontWeight: 800, marginTop: '4px' }}>{fmtHistTs(entry.updated_at)}</div>
             {meta && <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>{meta}</div>}
@@ -1545,9 +1545,9 @@ export function SaveDataTab({ romId }: { romId: number }) {
 
   const slotHeader = (slot: string, count: number) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '2px 0' }}>
-      <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: V2.fgMuted, whiteSpace: 'nowrap' }}>Slot: {slot}</span>
+      <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: V2.fgMuted, whiteSpace: 'nowrap' }}>{t('game.slot', { slot })}</span>
       <span style={{ flex: 1, height: '1px', background: V2.border }} />
-      <span style={{ fontSize: '10px', color: V2.fgMuted, whiteSpace: 'nowrap' }}>{count} version{count === 1 ? '' : 's'}</span>
+      <span style={{ fontSize: '10px', color: V2.fgMuted, whiteSpace: 'nowrap' }}>{t('game.versions', { count })}</span>
     </div>
   );
 
@@ -1634,7 +1634,7 @@ export function SaveDataTab({ romId }: { romId: number }) {
               return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: V2.fgMuted }}>
                   <FaSync size={11} style={{ animation: 'spin 1s linear infinite' }} />
-                  <span>Loading previews {loaded}/{states.length}…</span>
+                  <span>{t('game.loadingPreviews', { loaded, total: states.length })}</span>
                 </div>
               );
             })()}
@@ -2457,7 +2457,7 @@ export function GameDetailPage() {
                 <span style={{ opacity: 0.3 }}>·</span>
                 {dlProg.speed > 0 && <span>{formatSpeed(dlProg.speed)}</span>}
                 {dlProg.speed > 0 && formatEta(dlProg.eta) && <span style={{ opacity: 0.3 }}>·</span>}
-                {formatEta(dlProg.eta) && <span>{formatEta(dlProg.eta)} left</span>}
+                {formatEta(dlProg.eta) && <span>{t('game.timeLeft', { eta: formatEta(dlProg.eta) })}</span>}
               </span>
             )}
           </Focusable>
@@ -2485,7 +2485,7 @@ export function GameDetailPage() {
                     (RomM OverviewTab __facts). */}
                 {(() => {
                   const lp = detail?.last_played ? new Date(detail.last_played) : null;
-                  const lpStr = lp && !isNaN(lp.getTime()) ? lp.toLocaleString() : null;
+                  const lpStr = lp && !isNaN(lp.getTime()) ? lp.toLocaleString(dateLocale()) : null;
                   const rows: { label: string; field: any }[] = [];
                   if (lpStr) rows.push({ label: t('tile.lastPlayed'), field: <span style={{ fontSize: '13px', color: V2.fg2 }}>{lpStr}</span> });
                   // Play time across every device (engine play_sessions). The
@@ -2513,7 +2513,7 @@ export function GameDetailPage() {
                         .map((d: any) => ({ ...d, color: DEVICE_COLORS[d.rank] || 'rgba(255,255,255,0.3)' }));
                       const rest = devs.slice(shown.length);
                       if (rest.length) shown.push({
-                        id: 'others', name: `${rest.length} other devices`, color: 'rgba(255,255,255,0.3)',
+                        id: 'others', name: t('game.otherDevices', { count: rest.length }), color: 'rgba(255,255,255,0.3)',
                         ms: rest.reduce((a: number, d: any) => a + d.ms, 0),
                         share: rest.reduce((a: number, d: any) => a + d.share, 0),
                       });

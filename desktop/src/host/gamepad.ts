@@ -18,6 +18,7 @@
 // focused subtree; focus *targets* are found by DOM query so native buttons and
 // inputs participate too.
 
+import { t } from "../../../ui/app/i18n";
 import { profileSpan } from "./profiler";
 import { GamepadButtonId } from "./gamepad-buttons";
 import { playSound } from "./sound";
@@ -89,7 +90,7 @@ export function computeLegend(target: HTMLElement | null): Legend {
       if (out.ok == null && d.ok) out.ok = d.ok;
       if (out.secondary == null && d.secondary) out.secondary = d.secondary;
       if (out.options == null && d.options) out.options = d.options;
-      if (out.cancel == null && (d.cancel || d.canCancel)) out.cancel = d.cancel || "Back";
+      if (out.cancel == null && (d.cancel || d.canCancel)) out.cancel = d.cancel || t("common.back");
       if (out.select == null && d.select) out.select = d.select;
       if (out.start == null && d.start) out.start = d.start;
       if (d.activatable) anyActivatable = true;

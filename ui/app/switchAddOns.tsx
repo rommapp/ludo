@@ -98,7 +98,7 @@ export function openUpdatePicker({ updates, server, choice, onPick, onFetch }: {
         const value = u.mode === 'extcontent' ? u.version : 'nand';
         return {
           key: `${value}:${u.file_name}`,
-          label: [addOnLabel(u.file_name), i === 0 ? '(newest)' : '', u.mode !== 'extcontent' ? '· NAND' : '']
+          label: [addOnLabel(u.file_name), i === 0 ? t('addons.newest') : '', u.mode !== 'extcontent' ? `· ${t('addons.nand')}` : '']
             .filter(Boolean).join(' '),
           active: choice === value,
           onSelect: () => onPick(value),

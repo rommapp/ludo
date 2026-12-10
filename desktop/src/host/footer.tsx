@@ -10,6 +10,7 @@
 // the connected pad's own set (Xbox / PlayStation / Switch / neutral) once the
 // pad takes over. See inputMode() for why that is not the same as "a pad is
 // plugged in".
+import { t, useLocale } from "../../../ui/app/i18n";
 import { Fragment, useEffect, useState } from "react";
 import {
   computeLegend,
@@ -118,6 +119,7 @@ function pickSet(): GlyphSet {
 }
 
 export function FooterLegend() {
+  useLocale(); // re-render the fixed labels on a language switch
   const [legend, setLegend] = useState<Legend>({});
   const [set, setSet] = useState<GlyphSet>(() => pickSet());
 
@@ -144,7 +146,7 @@ export function FooterLegend() {
   return (
     <div className="desk-legend">
       <div className="desk-legend-group">
-        <Hint set={set} slot="navigate" label="Navigate" />
+        <Hint set={set} slot="navigate" label={t("footer.navigate")} />
         <Hint set={set} slot="select" label={legend.select} />
         <Hint set={set} slot="start" label={legend.start} />
       </div>

@@ -87,11 +87,11 @@ export async function maybePromptSwitchFirmware(romId: number): Promise<void> {
     if (!info.available) {
       toaster.toast({
         title: t('firmware.switchFirmware'),
-        body: 'prod.keys is missing — Switch games won’t boot until it’s uploaded to RomM',
+        body: t('firmware.keysMissingBody'),
       });
       return;
     }
-    const mb = info.size ? `${(info.size / 1048576).toFixed(0)} MB` : 'a large download';
+    const mb = info.size ? `${(info.size / 1048576).toFixed(0)} MB` : t('common.largeDownload');
     const ok = await new Promise<boolean>((resolve) => {
       showModal(
         <SwitchFirmwareConfirm

@@ -1,7 +1,7 @@
 import { LibGame, LibGroup } from "../types";
 import { viewerOpen } from "../glass";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from "react";
-import { t, tLanguage, useLocale } from "../i18n";
+import { dateLocale, t, tLanguage, useLocale } from "../i18n";
 import { deleteCollectionRoms, getConfig, getMostPlayed, getRecapDue, dismissRecap, playTimeSyncIfDue, getHomeData, getLibraryGames, getLibraryGroups, getResumeStateEnabled, getServiceStatus, repairEmulatorPaths, searchGames, toggleCollectionSync, checkLibraryStale, refreshFromRomm} from "../rpc";
 import { CardRow, CollectionTile, GameTile, PlatformTile, _resumeStatesPref, _setResumeStatesPref, _stateThumbListeners, _stateThumbs, loadStateThumbs, tileElFor} from "../tiles";
 import { _autoFocusFirstRef, _forceGamepadFocus, _gpFocusEl, playSteamSound, returnFocusRomId, setReturnFocusTarget, useAutoFocus } from "../shell";
@@ -532,14 +532,13 @@ function RecapBanner() {
   const [r, setR] = useState(_recapBanner);
   useEffect(() => { const f = () => setR(_recapBanner); _recapBannerSubs.add(f); return () => { _recapBannerSubs.delete(f); }; }, []);
   if (!r) return null;
-  const name = new Date(`${r.month}-01T00:00`).toLocaleString(undefined, { month: 'long' });
+  const name = new Date(`${r.month}-01T00:00`).toLocaleString(dateLocale(), { month: 'long' });
   const done = () => { dismissRecap(r.month).catch(() => { }); setRecapBanner(null); };
   const open = () => { done(); openRecapNext(r.month); libNavigate('/romm-sync-playtime'); };
   return <RecapBannerStrip r={r} name={name} open={open} done={done} />;
 }
 
 type BannerProps = { r: RecapDue; name: string; open: () => void; done: () => void };
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 // A strip led by the month's most played game, its art bleeding in from the right.
 function RecapBannerStrip({ r, name, open, done }: BannerProps) {
@@ -563,12 +562,12 @@ function RecapBannerStrip({ r, name, open, done }: BannerProps) {
         </div>
         <div style={{ position: 'relative', flex: '1 1 auto', minWidth: 0 }}>
           <div style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: V2.brandHover }}>
-            Your {name} recap
+            {t('home.recapTitle', { month: name })}
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '2px' }}>
             <span style={{ fontSize: '24px', fontWeight: 800 }}>{fmtPlayTime(r.total_ms)}</span>
             <span style={{ fontSize: '13px', color: V2.fgMuted }}>
-              {plural(r.sessions, 'session')} · {plural(r.games, 'game')}{top?.name ? ` · mostly ${top.name}` : ''}
+              {t('home.recapSessions', { count: r.sessions })} · {t('home.recapGames', { count: r.games })}{top?.name ? ` · ${t('home.recapMostly', { name: top.name })}` : ''}
             </span>
           </div>
         </div>

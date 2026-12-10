@@ -36,15 +36,15 @@ export type ConflictAnswer = 'local' | 'server' | 'later';
 function gap(a: string, b: string): string | null {
   const s = Math.round(Math.abs(new Date(a).getTime() - new Date(b).getTime()) / 1000);
   if (isNaN(s) || when(a) !== when(b)) return null;
-  return s < 60 ? `${Math.max(s, 1)} s newer` : `${Math.round(s / 60)} min newer`;
+  return s < 60 ? t('conflict.secondsNewer', { count: Math.max(s, 1) }) : t('conflict.minutesNewer', { count: Math.round(s / 60) });
 }
 
 function when(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
   const mins = Math.round((Date.now() - d.getTime()) / 60000);
-  const rel = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago`
-    : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`;
+  const rel = mins < 1 ? t('time.justNow') : mins < 60 ? t('time.minAgo', { count: mins })
+    : mins < 1440 ? t('time.hoursAgo', { count: Math.round(mins / 60) }) : t('time.daysAgoShort', { count: Math.round(mins / 1440) });
   return rel;
 }
 
@@ -132,7 +132,7 @@ export function SaveConflictPrompt({ conflict, onAnswer, closeModal }: {
             </div>
             <div style={{ fontSize: '20px', fontWeight: 800, marginTop: '4px' }}>{conflict.game}</div>
             <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>
-              Changed here and on {other} since they last matched. Either way, the other save is kept.
+              {t('conflict.changedBoth', { other })}
             </div>
           </div>
 

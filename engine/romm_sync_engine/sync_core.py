@@ -27,6 +27,7 @@ from .owned_tasks import OwnedTasks
 from .save_channels import snapshots_supported
 from . import events as _events
 from . import proc_watch
+from .i18n_msg import Msg, msg_fields
 from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
@@ -280,6 +281,9 @@ def push_notification(kind, title, body, rom_id=None, has_cover=False,
             'critical':   bool(critical),
             'action':     action,
             'timestamp':  time.time(),
+            # Locale keys for a Msg title/body (see i18n_msg).
+            **msg_fields('title', title),
+            **msg_fields('body', body),
         })
     _events.publish('notifications')
     if activity_kind:
@@ -322,6 +326,15 @@ _pending_toasts = {}          # rom_id -> pending entry
 _pending_toasts_lock = threading.Lock()
 
 
+def _save_counts_msg(up, down, english):
+    """'2 saves uploaded, 1 save downloaded' as a Msg, keyed on which moved."""
+    which = 'both' if up and down else 'up' if up else 'down'
+    values = {'up': up, 'down': down}
+    if which != 'both':
+        values['count'] = up or down
+    return Msg(f'engine.activity.savesCount_{which}', english, **values)
+
+
 def _toast_title(counts):
     """Title for a merged toast: what moved, and which way.
 
@@ -334,7 +347,7 @@ def _toast_title(counts):
     if counts['states_up'] or counts['states_down']:
         nouns.append('state' if (counts['states_up'] + counts['states_down']) == 1 else 'states')
     if not nouns:
-        return 'Synced'
+        return Msg('engine.toast.synced', 'Synced')
     # Nouns are written for the trailing slot ("Save & state"); when the state
     # stands alone it starts the title and has to be capitalised.
     noun = ' & '.join(nouns)
@@ -342,7 +355,14 @@ def _toast_title(counts):
     up = counts['saves_up'] + counts['states_up']
     down = counts['saves_down'] + counts['states_down']
     verb = 'uploaded' if up and not down else 'downloaded' if down and not up else 'synced'
-    return f"{noun} {verb}"
+    # The locale key: what moved (save / state / both) and which way, with the
+    # count for the plural when only one kind moved.
+    saves = counts['saves_up'] + counts['saves_down']
+    states = counts['states_up'] + counts['states_down']
+    what = 'both' if saves and states else 'save' if saves else 'state'
+    way = {'uploaded': 'up', 'downloaded': 'down', 'synced': 'sync'}[verb]
+    values = {} if what == 'both' else {'count': saves or states}
+    return Msg(f"engine.toast.{what}_{way}", f"{noun} {verb}", **values)
 
 
 # One RetroArchInterface for the "is a game on screen right now?" question.
@@ -15104,8 +15124,12 @@ class AutoSyncManager:
                 except Exception:
                     pass
                 _kind_label = save_type.rstrip('s').capitalize()
-                _title = (f"{_kind_label} uploaded — {display_game_name(_gname)}"
-                          if _gname else f"{_kind_label} uploaded")
+                _kind_key = 'state' if save_type == 'states' else 'save'
+                _title = (Msg(f'engine.activity.{_kind_key}UploadedGame',
+                              f"{_kind_label} uploaded — {display_game_name(_gname)}",
+                              name=display_game_name(_gname))
+                          if _gname else
+                          Msg(f'engine.activity.{_kind_key}Uploaded', f"{_kind_label} uploaded"))
                 # The game, not the file. A save's filename is RetroArch's
                 # spelling of the content at best and a bare title ID at worst
                 # ("010093801237C000.srm"), neither of which names the game the
@@ -15130,7 +15154,8 @@ class AutoSyncManager:
             else:
                 self.log(f"❌ Server rejected {file_path.name} — upload failed")
                 self.retroarch.send_notification(f"Upload failed: {file_path.name}")
-                _record_activity('error', 'Upload failed', file_path.name)
+                _record_activity('error', Msg('engine.activity.uploadFailed', 'Upload failed'),
+                                 file_path.name)
                 
         except Exception as e:
             self.log(f"❌ Upload error for {file_path}: {e}")
@@ -17877,8 +17902,10 @@ class AutoSyncManager:
                 self._note_upload_rejected(path)
                 self.log(f"⚠️ RomM refused {path.name} ({out.reason}) — not "
                          f"retrying until it changes")
-                _record_activity('save', 'Save not uploaded',
-                                 f"RomM refused {path.name}: {out.reason}")
+                _record_activity('save', Msg('engine.activity.saveNotUploaded', 'Save not uploaded'),
+                                 Msg('engine.activity.rommRefused',
+                                     f"RomM refused {path.name}: {out.reason}",
+                                     file=path.name, reason=out.reason))
                 # Out of the pending queue: nothing will send it.
             elif out.kind == 'hardcore':
                 self.log(f"⚠️ Not replacing the hardcore save of {path.name} with "
@@ -18327,10 +18354,12 @@ class AutoSyncManager:
                                      f"(name too long or file too large) — not retrying "
                                      f"until it changes")
                             _record_activity(
-                                'save', 'Save not uploaded',
-                                f"RomM refused {Path(entry['_path']).name}: its name is "
-                                f"too long or the file too large. Rename the game's "
-                                f"files to sync it.")
+                                'save', Msg('engine.activity.saveNotUploaded', 'Save not uploaded'),
+                                Msg('engine.activity.rommRefusedTooLong',
+                                    f"RomM refused {Path(entry['_path']).name}: its name is "
+                                    f"too long or the file too large. Rename the game's "
+                                    f"files to sync it.",
+                                    file=Path(entry['_path']).name))
                             # Out of the pending queue: nothing will send it.
                             if self._record_synced(entry['_path']):
                                 _fp_dirty = True
@@ -18558,8 +18587,10 @@ class AutoSyncManager:
                     g = games.get(rid) or {}
                     name = g.get('name') or f'ROM {rid}'
                     _record_activity('save',
-                                     f"Save sync — {display_game_name(name)}",
-                                     ', '.join(parts))
+                                     Msg('engine.activity.saveSyncGame',
+                                         f"Save sync — {display_game_name(name)}",
+                                         name=display_game_name(name)),
+                                     _save_counts_msg(c['up'], c['down'], ', '.join(parts)))
                     # Toast it as well. Saves used to get nothing on screen, only
                     # this feed row — so a save uploaded (or, worse, one pulled
                     # DOWN over the local file) happened silently. Merged with
@@ -18576,7 +18607,17 @@ class AutoSyncManager:
                     parts.append(f"{len(summary['conflicts'])} conflict(s)")
                 if summary['errors']:
                     parts.append(f"{summary['errors']} error(s)")
-                _record_activity('error', 'Save conflict' if summary.get('conflicts') and not summary.get('errors') else 'Save sync issues', ', '.join(parts))
+                _nconf = len(summary['conflicts']) if summary['conflicts'] else 0
+                _nerr = summary['errors'] or 0
+                _record_activity(
+                    'error',
+                    Msg('engine.activity.saveConflict', 'Save conflict')
+                    if summary.get('conflicts') and not summary.get('errors')
+                    else Msg('engine.activity.saveSyncIssues', 'Save sync issues'),
+                    Msg('engine.activity.conflictsErrors_' + ('both' if _nconf and _nerr
+                                                              else 'conflicts' if _nconf else 'errors'),
+                        ', '.join(parts), conflicts=_nconf, errors=_nerr,
+                        count=_nconf or _nerr if not (_nconf and _nerr) else None))
         return summary
 
     # Titles whose server save could not be restored because the game had never
@@ -21199,8 +21240,13 @@ class CollectionSyncManager:
         # touched nothing on the device and the user didn't ask, so stay silent;
         # last_removals above still records it for any UI that wants to surface it.
         if deleted_count > 0:
-            body = f"{deleted_count} game{'s' if deleted_count != 1 else ''} removed locally"
-            self.push_notification('removal', f"🗑️ {collection_name} — Updated", body)
+            body = Msg('engine.toast.gamesRemovedLocally',
+                       f"{deleted_count} game{'s' if deleted_count != 1 else ''} removed locally",
+                       count=deleted_count)
+            self.push_notification('removal',
+                                   Msg('engine.toast.collectionUpdated',
+                                       f"🗑️ {collection_name} — Updated", name=collection_name),
+                                   body)
 
     def update_collections(self, new_collections):
         """Update the collection list without restarting - just add/remove caches"""
@@ -21532,8 +21578,12 @@ class CollectionSyncManager:
             synced_total = existing_roms_count + downloaded_count
             self.push_notification(
                 'sync',
-                f"✅ {collection_name} — Sync Complete",
-                f"{synced_total}/{total_collection_size} ROMs synced",
+                Msg('engine.toast.collectionSynced',
+                    f"✅ {collection_name} — Sync Complete", name=collection_name),
+                Msg('engine.toast.romsSynced',
+                    f"{synced_total}/{total_collection_size} ROMs synced",
+                    done=synced_total, total=total_collection_size,
+                    count=total_collection_size),
             )
 
         # Sync Steam shortcuts if enabled for this collection

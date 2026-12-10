@@ -9,6 +9,8 @@
 // presentation with no state and no dependencies — and because putting them
 // here is what lets a module render a size or an ETA without importing a page.
 
+import { dateLocale, t } from "./i18n";
+
 // ---------------------------------------------------------------------------
 // RomM v2 visual language (from rommapp/romm frontend/src/v2/styles/tokens.css).
 // The Game Browser renders custom divs styled with these tokens instead of the
@@ -78,19 +80,19 @@ export function fmtReleaseDate(ts: number | null | undefined): string {
     // formats it directly (new Date(ms)); match that exactly.
     const d = new Date(Number(ts));
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return d.toLocaleDateString(dateLocale(), { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
   } catch { return ''; }
 }
 
 export function fmtAgo(ts: number): string {
   const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-  if (s < 60) return 'just now';
+  if (s < 60) return t('time.justNow');
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min ago`;
+  if (m < 60) return t('time.minAgo', { count: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
+  if (h < 24) return t('time.hoursAgoShort', { count: h });
   const d = Math.floor(h / 24);
-  return d === 1 ? 'yesterday' : `${d} days ago`;
+  return d === 1 ? t('time.yesterday') : t('time.daysAgo', { count: d });
 }
 
 // "1m 23s" / "45s" — compact ETA from a seconds count (0 / unknown → '').

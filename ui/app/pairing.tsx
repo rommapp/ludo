@@ -32,7 +32,7 @@ export function QrCode({ matrix, size = 200 }: { matrix: boolean[][]; size?: num
   return (
     <div style={{ background: '#ffffff', borderRadius: V2.radiusMd, padding: '8px', lineHeight: 0 }}>
       <svg width={size} height={size} viewBox={`0 0 ${span} ${span}`} shapeRendering="crispEdges"
-        role="img" aria-label="Pairing QR code">
+        role="img" aria-label={t('pairing.qrLabel')}>
         <rect width={span} height={span} fill="#ffffff" />
         {matrix.map((row, y) => row.map((on, x) => on
           ? <rect key={`${x}-${y}`} x={x + quiet} y={y + quiet} width={1} height={1} fill="#000000" />

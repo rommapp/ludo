@@ -100,6 +100,30 @@ export function t(key: string, vars?: Record<string, string | number | undefined
   return vars ? text.replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] == null ? '' : String(vars[k]))) : text;
 }
 
+/** The locale dates and times are written in: the system's own when it speaks
+ *  the interface's language (keeps fr-CA's date order, en-GB's 24h clock),
+ *  else the interface's language. A French UI on an en-US Deck writes
+ *  "décembre 2026", not "December 2026". */
+export function dateLocale(): string {
+  let sys = '';
+  try { sys = navigator.language || ''; } catch { /* no navigator */ }
+  return sys.toLowerCase().split('-')[0] === _current.toLowerCase().split('-')[0] ? sys : _current;
+}
+
+/** An engine message in the interface's language: the locale string for `key`
+ *  when one exists, else `english` as the engine wrote it. Toasts and Recent
+ *  Activity rows carry both (see engine/romm_sync_engine/i18n_msg.py), so an
+ *  engine key this UI doesn't know yet still shows its English text. */
+export function tMsg(key: string | null | undefined, vars: Record<string, string | number> | null | undefined, english: string): string {
+  if (!key) return english;
+  const dict = RESOURCES[_current] || RESOURCES[FALLBACK];
+  const en = RESOURCES[FALLBACK];
+  const has = (k: string) => k in dict || k in en;
+  const plural = vars && typeof vars.count === 'number';
+  if (!has(key) && !(plural && has(`${key}_other`))) return english;
+  return t(key, vars || undefined);
+}
+
 /** A language's name in the interface's language ("French" / "français"),
  *  from the "lang.<code>" keys; the code itself when no locale names it. */
 export function tLanguage(code: string): string {

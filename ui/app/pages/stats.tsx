@@ -60,13 +60,13 @@ export function PlatformStatRow({ p, total }: { p: PlatStat; total: number }) {
           marginTop: '4px', display: 'flex', flexWrap: 'wrap', alignItems: 'center',
           gap: '6px', fontSize: '12px', color: V2.fgMuted,
         }}>
-          <span style={{ fontWeight: 500, color: V2.fg2 }}>{p.rom_count} game{p.rom_count === 1 ? '' : 's'}</span>
+          <span style={{ fontWeight: 500, color: V2.fg2 }}>{t('grid.games', { count: p.rom_count })}</span>
           <span style={{ color: V2.fgFaint }}>·</span>
           <span style={{
             display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '1px 6px',
             borderRadius: V2.radiusSm, background: V2.surface, border: `1px solid ${V2.border}`,
             fontSize: '11px', fontWeight: 500, color: V2.fg2,
-          }}>{p.downloaded} downloaded</span>
+          }}>{p.downloaded}{t('grid.downloadedSuffix')}</span>
         </div>
       </div>
       <div style={{ textAlign: 'right', flexShrink: 0 }}>

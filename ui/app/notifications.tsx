@@ -4,7 +4,7 @@ import { Navigation } from "@ludo/host";
 import { toaster } from "./toast";
 import { _pushSaveActivity, useSaveActivity, useServiceStatus} from "./status";
 import { useRef } from "react";
-import { t } from "./i18n";
+import { t, tMsg } from "./i18n";
 import { FaCloudUploadAlt, FaExclamationTriangle } from "react-icons/fa";
 import { V2 } from "./theme";
 import { PlatformIcon, ToastCover, _gameLabel} from "./kit";
@@ -88,7 +88,7 @@ function LibraryFetchToastBody({ snapshot }: { snapshot?: any }) {
     </>);
   }
   if (prog?.total > 0) {
-    return box(line(`${(prog.loaded ?? 0).toLocaleString()} of ${prog.total.toLocaleString()} games`));
+    return box(line(t('notif.gamesProgress', { loaded: (prog.loaded ?? 0).toLocaleString(), total: prog.total.toLocaleString() })));
   }
   // Before the first page lands there's no total to divide by, and the fetch is
   // dismissed the instant progress clears — so this covers the opening seconds
@@ -497,6 +497,9 @@ const drainToasts = async () => {
       // Slight stagger so the toaster doesn't dedupe a burst into one.
       if (i > 0) await new Promise(resolve => setTimeout(resolve, 300));
       const ev = events[i];
+      // The engine writes English and adds a locale key when it has one.
+      const title = tMsg(ev.title_key, ev.title_vars, ev.title);
+      const body = tMsg(ev.body_key, ev.body_vars, ev.body);
       // Events carrying a rom_id are about one specific game (a save/state
       // upload). Give those the download toast's treatment — that game's box
       // art as the logo, and a click that opens it — so a burst of them is
@@ -507,15 +510,15 @@ const drainToasts = async () => {
       // toast, so the Recent Activity row carries the real Turn on button.
       if (ev.action?.kind === 'enable_platform') {
         toaster.toast({
-          title: ev.title, body: ev.body, duration: 8000, critical: !!ev.critical,
+          title, body, duration: 8000, critical: !!ev.critical,
           logo: <FaExclamationTriangle size={26} style={{ color: V2.danger, margin: '0 4px' }} />,
           onClick: () => { try { Navigation.Navigate('/romm-sync-platforms'); } catch { /* ignore */ } },
         });
         continue;
       }
       toaster.toast({
-        title: ev.title,
-        body: ev.body,
+        title,
+        body,
         duration: 5000,
         critical: !!ev.critical,
         ...(romId !== null ? {

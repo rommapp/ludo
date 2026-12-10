@@ -539,7 +539,7 @@ function ProfileManageModal({ profile, accounts, profiles, onChanged, onPick, on
                 <UserMenuRow key={a.id} icon={<FaSteam size={14} />} label={t('profiles.linkSteam', { name: a.name })} onSelect={() => link(a)}
                   trailing={a.linked_to && ownerName(a.linked_to) ? (
                     <span style={{ marginLeft: 'auto', fontSize: '11px', color: V2.fgMuted, whiteSpace: 'nowrap' }}>
-                      from {ownerName(a.linked_to)}
+                      {t('profiles.fromOwner', { owner: ownerName(a.linked_to) })}
                     </span>
                   ) : undefined} />
               ))}

@@ -592,7 +592,7 @@ export function DocumentViewer({ romId, file, closeModal }:
               <div style={{
                 fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em',
                 color: V2.fgMuted, padding: '6px 10px 10px',
-              }}>Sections · {sections.length}</div>
+              }}>{t('reader.sections')} · {sections.length}</div>
               <div style={{ height: '1px', background: V2.border, margin: '0 4px 6px', flexShrink: 0 }} />
               {sections.map((s, i) => (
                 <TocRow key={i} label={s} current={i === cur}
@@ -610,10 +610,10 @@ export function DocumentViewer({ romId, file, closeModal }:
             {/* Only what the header cannot show. Its buttons carry their own pad
                 glyphs (A / X / Y / B / menu); the d-pad, bumpers and triggers
                 have no on-screen control to wear them. */}
-            {hint('↑↓', 'Scroll')}
-            {hint('←→', !loaded || sections.length ? 'Section' : 'Page')}
-            {hint('L1 R1', 'Page')}
-            {hint('L2 R2', 'Start / end')}
+            {hint('↑↓', t('reader.hintScroll'))}
+            {hint('←→', !loaded || sections.length ? t('reader.hintSection') : t('reader.hintPage'))}
+            {hint('L1 R1', t('reader.hintPage'))}
+            {hint('L2 R2', t('reader.hintStartEnd'))}
             <span style={{ marginLeft: 'auto', fontVariantNumeric: 'tabular-nums', color: V2.fgFaint, opacity: loaded ? 1 : 0, transition: 'opacity 0.35s ease' }}>{pct}%</span>
           </div>
         )}

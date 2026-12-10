@@ -255,9 +255,7 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
           ) : !gap.candidates.length ? (
             <>
               <div style={{ padding: '4px 12px 10px', fontSize: '12px', color: V2.fgMuted, lineHeight: 1.45 }}>
-                No core for {gap.platform_name} is available from the libretro
-                buildbot for this system. You can install one inside RetroArch and
-                pick it in Settings ▸ Emulator Cores.
+                {t('launch.noCoreForPlatform', { platform: gap.platform_name })}
               </div>
               <CoreDeadEndActions closeModal={closeModal} />
             </>

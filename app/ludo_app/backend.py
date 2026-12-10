@@ -36,6 +36,7 @@ from urllib.parse import quote, urljoin
 from romm_sync_engine.settings_file import SETTINGS_ENCODING, read_settings
 from romm_sync_engine.process_lock import ProcessLock
 from romm_sync_engine.owned_tasks import OwnedTasks
+from romm_sync_engine.i18n_msg import Msg
 
 from .host import HostProfile
 from .install_socket import InstallSocket, ScanSocket
@@ -3464,7 +3465,8 @@ class LudoBackend:
 
             threading.Thread(target=_run, daemon=True,
                              name="ludo-library-rebuild").start()
-            _record_activity('sync', 'Library rebuild started', 'Library')
+            _record_activity('sync', Msg('engine.activity.libraryRebuildStarted', 'Library rebuild started'),
+                             Msg('engine.activity.library', 'Library'))
             return {'success': True, 'started': True,
                     'message': 'Rebuilding the library from RomM'}
         except Exception as e:
@@ -4974,7 +4976,7 @@ class LudoBackend:
             # /api/users/me answer so the next read reflects whoever connects.
             self._invalidate_account_user_cache()
             self._start_sync()
-            _record_activity('account', 'Signed in', url)
+            _record_activity('account', Msg('engine.activity.signedIn', 'Signed in'), url)
             return {'success': True}
         except Exception as e:
             logging.error(f"save_config error: {e}", exc_info=True)
@@ -6785,9 +6787,10 @@ class LudoBackend:
             save_decky_settings(ds)
 
             logging.info(f"Logged out of RomM (wipe_data={wipe_data})")
-            _record_activity('account', 'Logged out',
-                             'Downloads and saves deleted' if wipe_data
-                             else 'Downloads kept')
+            _record_activity('account', Msg('engine.activity.loggedOut', 'Logged out'),
+                             Msg('engine.activity.downloadsSavesDeleted', 'Downloads and saves deleted')
+                             if wipe_data
+                             else Msg('engine.activity.downloadsKept', 'Downloads kept'))
             result['success'] = True
             return result
         except Exception as e:
@@ -6997,7 +7000,8 @@ class LudoBackend:
                 return  # cancelled before it started; RomM has already ended it
             # Its own kind: the Downloads page lists every 'download' entry under
             # "Recently completed", so this one showed there while still running.
-            _record_activity('install', 'Install requested from RomM', name, rom_id=rom_id)
+            _record_activity('install', Msg('engine.activity.installRequested', 'Install requested from RomM'),
+                             name, rom_id=rom_id)
             started = asyncio.run(self.download_game(rom_id))
             if not started.get('success'):
                 client.report_install(device_id, rid, 'failed',
@@ -7018,7 +7022,7 @@ class LudoBackend:
                 # RomM ended the request when it was cancelled; there is
                 # nothing to report. Past the transfer the game is kept.
                 if prog.get('state') == 'cancelled':
-                    _record_activity('delete', 'Install cancelled from RomM', name,
+                    _record_activity('delete', Msg('engine.activity.installCancelled', 'Install cancelled from RomM'), name,
                                      rom_id=rom_id)
                 logging.info(f"[INSTALL] {name}: cancelled from RomM "
                              f"({prog.get('state')})")
@@ -7052,10 +7056,10 @@ class LudoBackend:
         has_cover = bool(g and (g.get('cover_path') or g.get('path_cover_small')))
         try:
             if state == 'done':
-                _push_notification('install', 'Installed from RomM', name,
+                _push_notification('install', Msg('engine.toast.installedFromRomm', 'Installed from RomM'), name,
                                    rom_id=rom_id, has_cover=has_cover)
             elif state == 'error':
-                _push_notification('install', 'Install from RomM failed',
+                _push_notification('install', Msg('engine.toast.installFailed', 'Install from RomM failed'),
                                    f"{name} — {prog.get('message') or 'download failed'}",
                                    rom_id=rom_id, has_cover=has_cover, critical=True)
         except Exception as e:
@@ -7143,19 +7147,28 @@ class LudoBackend:
             except Exception:
                 pass
         total = earlier + len(names)
-        title = (f'Install from RomM declined — {names[0]}' if total == 1
-                 else f'{total} installs from RomM declined')
-        detail = f'{platform} is switched off in Ludo.'
+        title = (Msg('engine.activity.installDeclinedGame',
+                     f'Install from RomM declined — {names[0]}', name=names[0])
+                 if total == 1 else
+                 Msg('engine.activity.installsDeclined',
+                     f'{total} installs from RomM declined', count=total))
+        detail = Msg('engine.activity.platformSwitchedOff',
+                     f'{platform} is switched off in Ludo.', platform=platform)
         action = {'kind': 'enable_platform', 'label': 'Turn on', 'platform': slug,
                   'count': total}
         _record_activity('error', title, detail, action=action)
         if SYNC_CORE_AVAILABLE:
             try:
-                toast = (f'Install declined — {names[0]}' if len(names) == 1
-                         else f'{len(names)} installs declined')
+                toast = (Msg('engine.toast.installDeclinedGame',
+                             f'Install declined — {names[0]}', name=names[0])
+                         if len(names) == 1 else
+                         Msg('engine.toast.installsDeclined',
+                             f'{len(names)} installs declined', count=len(names)))
                 _push_notification(
                     'install_declined', toast,
-                    f'{detail[:-1]}. Turn it on in Settings ▸ Platforms.',
+                    Msg('engine.toast.platformSwitchedOff',
+                        f'{platform} is switched off in Ludo. Turn it on in Settings ▸ Platforms.',
+                        platform=platform),
                     critical=True, action=action)
             except Exception as e:
                 logging.debug(f"declined-install toast failed: {e}")
@@ -7365,7 +7378,7 @@ class LudoBackend:
             self._defer_library_fetch = not already_set_up
             _set_setup_hold(self._defer_library_fetch)
             self._start_sync()
-            _record_activity('account', 'Signed in', url)
+            _record_activity('account', Msg('engine.activity.signedIn', 'Signed in'), url)
             # 'paired' is reported separately from 'success' because the two mean
             # different things to a caller deciding whether to retry: the code is
             # single-use and is spent by the time we get here, so a retry after a
@@ -7937,7 +7950,8 @@ class LudoBackend:
                     ok = await asyncio.to_thread(
                         auto._restore_standalone_save, op, device_id, None)
                     if ok:
-                        _record_activity('save', 'Save restored', entry.get('file_name') or '')
+                        _record_activity('save', Msg('engine.activity.saveRestored', 'Save restored'),
+                                         entry.get('file_name') or '')
                     return {'success': bool(ok),
                             'message': 'Restored' if ok else
                                        'Could not restore it now -- is the emulator open? '
@@ -7971,7 +7985,9 @@ class LudoBackend:
                 default_dir=default_dir)
             if result.get('success'):
                 _record_activity('save',
-                                 'State restored' if save_type == 'states' else 'Save restored',
+                                 Msg('engine.activity.stateRestored', 'State restored')
+                                 if save_type == 'states'
+                                 else Msg('engine.activity.saveRestored', 'Save restored'),
                                  result.get('tgt_name') or '')
             return {
                 'success':  result.get('success', False),
@@ -9008,9 +9024,11 @@ class LudoBackend:
                     g['is_orphan'] = True
                     logging.info(f"[ORPHAN] rom {rom_id} marked removed-on-server "
                                  f"after upload 404; local data kept")
-                    _record_activity('sync', 'Removed from RomM',
-                                     f"{g.get('display_name') or g.get('name')} — "
-                                     "kept on this device; save-sync stopped",
+                    _record_activity('sync', Msg('engine.activity.removedFromRomm', 'Removed from RomM'),
+                                     Msg('engine.activity.keptOnDevice',
+                                         f"{g.get('display_name') or g.get('name')} — "
+                                         "kept on this device; save-sync stopped",
+                                         name=g.get('display_name') or g.get('name')),
                                      rom_id=rom_id)
                     self._persist_snapshot()
                     break
@@ -9091,9 +9109,12 @@ class LudoBackend:
             self._persist_snapshot()
             self._forget_steam_shortcuts([rom_id])
             name = g.get('display_name') or g.get('name') or str(rom_id)
-            _record_activity('delete', 'Removed from RomM, deleted local data',
-                             f"{name} — {len(moved)} item(s) moved to "
-                             f"{trash_dir}", rom_id=rom_id)
+            _record_activity('delete', Msg('engine.activity.removedDeletedLocal',
+                                           'Removed from RomM, deleted local data'),
+                             Msg('engine.activity.itemsMovedTo',
+                                 f"{name} — {len(moved)} item(s) moved to {trash_dir}",
+                                 name=name, count=len(moved), dir=str(trash_dir)),
+                             rom_id=rom_id)
             logging.info(f"[ORPHAN] deleted local data for rom {rom_id} "
                          f"({len(moved)} item(s) to {trash_dir})")
             return {'success': True, 'message': 'Deleted', 'moved': len(moved),
@@ -12478,7 +12499,8 @@ class LudoBackend:
                     warning = None
                     game_fail = self._decompress_failures.pop(rom_id, None)
                     if ok and game_fail:
-                        warning = {'title': "Downloaded, but can't be played yet",
+                        warning = {'title': Msg('engine.activity.downloadedNotPlayable',
+                                                "Downloaded, but can't be played yet"),
                                    'body': game_fail}
                     elif ok and sweep and sweep.get('decompress_failures'):
                         noun, why = sweep['decompress_failures'][0]
@@ -12499,8 +12521,10 @@ class LudoBackend:
                         _record_activity('error', warning['title'], warning['body'],
                                          rom_id=rom_id)
                     _record_activity('error' if (not ok or base_missing) else 'download',
-                                     'Base game not downloaded' if base_missing
-                                     else ('Downloaded' if ok else 'Download failed'),
+                                     Msg('engine.activity.baseNotDownloaded', 'Base game not downloaded')
+                                     if base_missing
+                                     else (Msg('engine.activity.downloaded', 'Downloaded') if ok
+                                           else Msg('engine.activity.downloadFailed', 'Download failed')),
                                      (base_note or display_name or name
                                       or file_name or f'ROM {rom_id}'),
                                      rom_id=rom_id)
@@ -12674,8 +12698,10 @@ class LudoBackend:
                 g['is_downloaded'] = False; g['local_path'] = None
             name = ((g or {}).get('display_name')
                     or (g or {}).get('name') or target.name)
-            _record_activity('delete', 'Deleted from device',
-                             f"{name} — {removed_saves} save(s) removed"
+            _record_activity('delete', Msg('engine.activity.deletedFromDevice', 'Deleted from device'),
+                             Msg('engine.activity.savesRemoved',
+                                 f"{name} — {removed_saves} save(s) removed",
+                                 name=name, count=removed_saves)
                              if removed_saves else name)
             return {'success': True, 'message': 'Deleted',
                     'deleted_saves': removed_saves}

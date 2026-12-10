@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { t } from "../i18n";
+import { dateLocale, t } from "../i18n";
 import { _forceGamepadFocus } from "../shell";
 import { Focusable, GamepadButton } from "@ludo/host";
 import { FaCalendarAlt, FaChevronLeft, FaChevronRight, FaCloudDownloadAlt, FaCloudUploadAlt, FaGamepad, FaLayerGroup, FaTrophy } from "react-icons/fa";
@@ -20,7 +20,7 @@ import { MonthlyRecap, clearReturnToRecap, recapBumper, takeReturnToRecap } from
 // sections and their wording follow Argosy's Play Time screen; the layout uses
 // the width a TV or desktop has, where Argosy stacks for a phone.
 
-const DAY_NAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => t(`day.${d}`));
+const dayNames = () => ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => t(`day.${d}`));
 const PLATFORM_COLORS = ['#ef4444', '#22c55e', '#eab308', '#38bdf8', '#f472b6', '#a78bfa'];
 const OTHERS = 'rgba(255,255,255,0.3)';
 
@@ -29,23 +29,23 @@ const card: React.CSSProperties = {
 };
 
 function hourLabel(h: number) {
-  return new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return new Date(2000, 0, 1, h).toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' });
 }
 
 function ago(ts: number | null | undefined) {
   if (!ts) return t('time.never');
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 60) return t('time.justNow');
-  if (s < 3600) return `${Math.floor(s / 60)} minutes ago`;
+  if (s < 3600) return t('time.minutesAgo', { count: Math.floor(s / 60) });
   const d = new Date(ts * 1000);
   const today = new Date();
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = d.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
   if (d.toDateString() === today.toDateString()) return t('time.todayAt', { time });
-  return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + `, ${time}`;
+  return d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' }) + `, ${time}`;
 }
 
 function shortDate(iso: string) {
-  return new Date(iso + 'T00:00:00').toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return new Date(iso + 'T00:00:00').toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' });
 }
 
 function Section({ title, children, style }: { title: string; children: any; style?: React.CSSProperties }) {
@@ -77,7 +77,7 @@ function Calendar({ days }: { days: Record<string, [number, number]> }) {
   const max = useMemo(() => Math.max(1, ...Object.values(days).map((v) => v[0])), [days]);
   const lead = (month.getDay() + 6) % 7;   // Monday first
   const count = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const cells: any[] = DAY_NAMES.map((d) => (
+  const cells: any[] = dayNames().map((d) => (
     <div key={d} style={{ fontSize: '10px', color: V2.fgMuted, textAlign: 'center' }}>{d}</div>
   ));
   for (let i = 0; i < lead; i++) cells.push(<div key={`l${i}`} />);
@@ -104,7 +104,7 @@ function Calendar({ days }: { days: Record<string, [number, number]> }) {
       <Focusable flow-children="horizontal" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
         <GameActionButton icon={<FaChevronLeft size={11} />} onClick={() => shift(-1)} />
         <span style={{ flex: 1, textAlign: 'center', fontSize: '13px', fontWeight: 700 }}>
-          {month.toLocaleDateString([], { month: 'long', year: 'numeric' })}
+          {month.toLocaleDateString(dateLocale(), { month: 'long', year: 'numeric' })}
         </span>
         <GameActionButton icon={<FaChevronRight size={11} />} onClick={() => shift(1)} disabled={isCurrent} />
       </Focusable>
@@ -117,7 +117,7 @@ function Calendar({ days }: { days: Record<string, [number, number]> }) {
 // Each day starts at its own boundary with hour ticks under it, evenings are
 // shaded, and a time scale sits on the left. The peak is labelled; hovering
 // with the mouse moves the label (no pad focus: it would be a trap to cross).
-const shortHour = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
+const shortHour = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString(dateLocale(), { hour: 'numeric' });
 const WAVE_STEPS = [15, 30, 60, 120, 300, 600, 1200, 3000].map((m) => m * 60000);
 
 function Waveform({ wave }: { wave: number[] }) {
@@ -135,7 +135,7 @@ function Waveform({ wave }: { wave: number[] }) {
   const peak = wave.indexOf(max);
   const at = hover ?? peak;
   const [px, py] = pts[at];
-  const tip = `${DAY_NAMES[Math.floor(at / 24)]} ${shortHour(at % 24)} · ${fmtPlayTime(wave[at])}`;
+  const tip = `${dayNames()[Math.floor(at / 24)]} ${shortHour(at % 24)} · ${fmtPlayTime(wave[at])}`;
   const tipW = tip.length * 6.4 + 20;
   const tipX = Math.min(Math.max(px - tipW / 2, -L + 4), W - tipW);
   const dw = W / 7;
@@ -149,7 +149,7 @@ function Waveform({ wave }: { wave: number[] }) {
       <div style={{ display: 'flex', fontSize: '12px', color: V2.fgMuted, marginBottom: '6px' }}>
         <span>{t('play.byHourOfWeek')}</span>
         <span style={{ marginLeft: 'auto', color: V2.brandHover, fontWeight: 700 }}>
-          Peak {DAY_NAMES[Math.floor(peak / 24)]} {hourLabel(peak % 24)}
+          {t('playtime.peak', { day: dayNames()[Math.floor(peak / 24)], time: hourLabel(peak % 24) })}
         </span>
       </div>
       <svg width="100%" viewBox={`${-L} ${-T} ${W + L + 4} ${H + T + B}`} style={{ display: 'block' }}
@@ -166,7 +166,7 @@ function Waveform({ wave }: { wave: number[] }) {
             <text x={-8} y={y(v) + 4} fill={V2.fgMuted} fontSize="10" textAnchor="end">{fmtPlayTime(v)}</text>
           </g>
         ))}
-        {DAY_NAMES.map((d, i) => {
+        {dayNames().map((d, i) => {
           const x0 = i * dw;
           return (
             <g key={d}>
@@ -328,7 +328,7 @@ function GameRow({ g, index, first, last, maxMs, onDeleted }: { g: any; index: n
         <div style={{ fontSize: '12px', color: armed ? V2.danger : V2.fgMuted }}>
           {armed
             ? t('play.deleteArmed')
-            : `${g.platform || t('removed.unknownPlatform')} · ${t('play.sessions', { count: g.sessions })} · ${t('play.lastPlayedOn', { date: new Date(g.last * 1000).toLocaleDateString() })}`}
+            : `${g.platform || t('removed.unknownPlatform')} · ${t('play.sessions', { count: g.sessions })} · ${t('play.lastPlayedOn', { date: new Date(g.last * 1000).toLocaleDateString(dateLocale()) })}`}
         </div>
         <ShareBar share={g.ms / maxMs} color={V2.brand} />
       </div>
@@ -366,7 +366,7 @@ function ListView({ kind, data, onDeleted }: { kind: 'platforms' | 'devices' | '
           icon={kind === 'platforms' ? <FaLayerGroup size={14} /> : <FaGamepad size={14} />}
           title={r.name}
           subtitle={<>
-            {kind === 'platforms' ? `${r.games} ${r.games === 1 ? 'game' : 'games'} · ` : ''}{Math.round(r.share * 100)}%
+            {kind === 'platforms' ? `${t('grid.games', { count: r.games })} · ` : ''}{Math.round(r.share * 100)}%
             <ShareBar share={r.share} color={colors[r.rank ?? i] || OTHERS} />
           </>}
           right={<span style={{ fontSize: '14px', fontWeight: 700 }}>{fmtPlayTime(r.ms)}</span>} />
@@ -495,7 +495,7 @@ export function PlayTimePage() {
           <div style={{ width: '260px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px 14px', alignContent: 'start' }}>
             <Fact label={t('play.played')} value={fmtPlayTime(s.total_ms)} sub={t('play.acrossDays', { count: s.window_days })} />
             <Fact label={t('home.platforms')} value={s.platforms} />
-            <Fact label={t('play.busiestHour')} value={bh ? `${DAY_NAMES[bh.weekday]} ${hourLabel(bh.hour)}` : '—'} />
+            <Fact label={t('play.busiestHour')} value={bh ? `${dayNames()[bh.weekday]} ${hourLabel(bh.hour)}` : '—'} />
             <Fact label={t('play.mostPlayedOn')} value={s.most_played_on || '—'} />
             <Fact label={t('play.currentStreak')} value={t('play.days', { count: s.current_streak })} />
             <Fact label={t('play.longestStreak')} value={t('play.days', { count: s.longest_streak })}
@@ -514,7 +514,7 @@ export function PlayTimePage() {
           <div style={bandCard}>
             <Band parts={topWithOthers(data.platforms, 3, PLATFORM_COLORS, t('play.otherPlatforms'))} />
             <V2CardRow divider last icon={<FaLayerGroup size={14} />} title={t('play.byPlatform')}
-              subtitle={`${data.platforms.length} ${data.platforms.length === 1 ? 'platform' : 'platforms'}`}
+              subtitle={t('playtime.platforms', { count: data.platforms.length })}
               onClick={() => setList('platforms')} right={chevron} />
           </div>
         </Section>
@@ -522,7 +522,7 @@ export function PlayTimePage() {
           <div style={bandCard}>
             <Band parts={topWithOthers(data.devices, 4, DEVICE_COLORS, t('play.otherDevices'))} />
             <V2CardRow divider last icon={<FaGamepad size={14} />} title={t('play.byDevice')}
-              subtitle={`${data.devices.length} ${data.devices.length === 1 ? 'device' : 'devices'}`}
+              subtitle={t('playtime.devices', { count: data.devices.length })}
               onClick={() => setList('devices')} right={chevron} />
           </div>
         </Section>
@@ -532,7 +532,7 @@ export function PlayTimePage() {
         <div style={card}>
           <Mosaic games={data.games} />
           <V2CardRow divider last icon={<FaTrophy size={14} />} title={t('play.topGames')}
-            subtitle={`${data.games.length} ${data.games.length === 1 ? 'game' : 'games'}`}
+            subtitle={t('grid.games', { count: data.games.length })}
             onClick={() => setList('games')} right={chevron} />
         </div>
       </Section>
@@ -558,7 +558,7 @@ export function PlayTimePage() {
         <Section title={t('play.lastMonth')} style={{ flex: 1 }}>
           <LastMonthCard onOpen={() => openRecap(lm.month.slice(0, 7))}>
             <div style={{ fontSize: '15px', fontWeight: 800 }}>
-              {new Date(lm.month + 'T00:00:00').toLocaleDateString([], { month: 'long', year: 'numeric' })}
+              {new Date(lm.month + 'T00:00:00').toLocaleDateString(dateLocale(), { month: 'long', year: 'numeric' })}
             </div>
             <div style={{ fontSize: '12px', color: V2.fg2, marginTop: '4px' }}>
               {lm.sessions ? t('play.overSessions', { time: fmtPlayTime(lm.total_ms), count: lm.sessions }) : t('play.nothingPlayed')}
@@ -571,7 +571,7 @@ export function PlayTimePage() {
               ))}
             </div>
             <div style={{ fontSize: '12px', fontWeight: 700, color: V2.fg2, marginTop: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              See the recap {chevron}
+              {t('playtime.seeRecap')} {chevron}
             </div>
           </LastMonthCard>
         </Section>

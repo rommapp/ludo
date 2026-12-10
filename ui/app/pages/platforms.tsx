@@ -18,8 +18,13 @@ export function PlatformsPage() {
   const sync = usePlatformSync();
   const { rows, enabledCount, enabledRoms, totalRoms, loading } = sync;
   const summary = loading || !rows.length
-    ? 'Platforms'
-    : `${enabledCount} of ${rows.length} syncing · ${enabledRoms.toLocaleString()} of ${totalRoms.toLocaleString()} games`;
+    ? t('home.platforms')
+    : t('platforms.syncingSummary', {
+        enabled: enabledCount,
+        total: rows.length,
+        games: enabledRoms.toLocaleString(),
+        allGames: totalRoms.toLocaleString(),
+      });
   return v2Page(
     <Focusable noFocusRing
       onCancelButton={() => libBack("/romm-sync-settings")}
