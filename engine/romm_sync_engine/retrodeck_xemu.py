@@ -20,18 +20,19 @@ def covers(platform_name, platform_slug=None):
                for x in (platform_slug, platform_name))
 
 
-def _component(home):
-    """RetroDECK's xemu folder as seen from outside the flatpak, or None."""
-    rel = f'app/{APP_ID}/current/active/files/retrodeck/components/xemu'
+def component(name, home=None):
+    """One RetroDECK emulator's folder as seen from outside the flatpak, or None."""
+    home = Path(home or Path.home())
+    rel = f'app/{APP_ID}/current/active/files/retrodeck/components/{name}'
     for root in (home / '.local/share/flatpak', Path('/var/lib/flatpak'),
                  Path('/run/host/var/lib/flatpak')):
-        if (root / rel / 'bin' / 'xemu').is_file():
+        if (root / rel / 'bin' / name).is_file():
             return root / rel
     return None
 
 
 def installed(home=None):
-    return _component(Path(home or Path.home())) is not None
+    return component('xemu', home) is not None
 
 
 def command(rom_path):
@@ -82,7 +83,7 @@ def prepare(home=None):
     if eeprom:
         eeprom.parent.mkdir(parents=True, exist_ok=True)   # xemu makes the file
     if hdd and not hdd.is_file():
-        blank = _component(home)
+        blank = component('xemu', home)
         blank = blank / 'rd_extras' / 'xbox_hdd.qcow2' if blank else None
         if blank and blank.is_file():
             hdd.parent.mkdir(parents=True, exist_ok=True)

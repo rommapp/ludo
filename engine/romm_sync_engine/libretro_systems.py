@@ -92,6 +92,7 @@ LIBRETRO_DB_BY_FOLDER = {
     'plus4': ['Commodore - Plus-4'],
     'pokemini': ['Nintendo - Pokemon Mini'],
     'ps2': ['Sony - PlayStation 2'],
+    'ps3': ['Sony - PlayStation 3'],
     'psp': ['Sony - PlayStation Portable'],
     'psx': ['Sony - PlayStation'],
     'satellaview': ['Nintendo - Satellaview'],
@@ -150,14 +151,14 @@ LIBRETRO_DB_BY_FOLDER = {
 }
 
 # Folders Ludo knows that no libretro database names: standalone emulators
-# (switch, ps3, vita, …), MAME-only computers, or systems with no core.
+# (switch, vita, …), MAME-only computers, or systems with no core.
 # test_core_info_lookup fails when a folder is in neither table, so a new
 # platform can't silently miss the .info lookup.
 NO_LIBRETRO_DB = frozenset([
     'adam', 'android', 'apple2gs', 'archimedes', 'astrocde', 'atarijaguarcd',
     'bbcmicro', 'c128', 'casioloopy', 'coco', 'crvision', 'daphne', 'dragon32',
     'electron', 'fm7', 'fmtowns', 'gamate', 'gamecom', 'gmaster', 'gp32',
-    'hyperneogeo64', 'jaguarcd', 'mac', 'model2', 'playdate', 'playdia', 'ps3',
+    'hyperneogeo64', 'jaguarcd', 'mac', 'model2', 'playdate', 'playdia',
     'ps4', 'pv1000', 'supracan', 'switch', 'switch2', 'ti83', 'ti99', 'vita',
     'windows', 'xbox360', 'zxnext',
 ])

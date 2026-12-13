@@ -31,7 +31,8 @@ from .i18n_msg import Msg, msg_fields
 from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
-               retrodeck_xemu, sigil_saves, switch_nsz, title_ids, xbox_saves)
+               ps3_games, retrodeck_rpcs3, retrodeck_xemu, sigil_saves, switch_nsz,
+               title_ids, xbox_saves)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -2770,19 +2771,28 @@ _ARCHIVE_COMPANION_SUFFIXES = ('.m3u', '.nfo', '.sfv', '.md5', '.sha1',
                                '.diz', '.url', '.jpg', '.jpeg')
 
 
-def _extract_wiiu_archive(archive_path, on_progress=None):
-    """Unpack a Wii U .zip/.7z into a folder named after it. (ok, message).
+def always_unpacked(platform_slug):
+    """Platforms whose emulator opens no archive at all (PS3 as in Argosy too)."""
+    slug = str(platform_slug or '').lower()
+    return slug in WIIU_SLUGS or ps3_games.is_ps3(slug)
+
+
+def _unpack_download(archive_path, platform_slug, on_progress=None):
+    """Unpack a Wii U or PS3 .zip/.7z into a folder named after it. (ok, message).
 
     The folder is <archive stem> next to the archive; the archive is removed
     only once it has unpacked, so a failure leaves the download in place.
-    resolve_wiiu_rom then picks the launch file inside the folder.
+    resolve_wiiu_rom / ps3_games.resolve_rom then pick the launch file inside it.
     """
     archive_path = Path(archive_path)
     dest = archive_path.parent / archive_path.stem
     if not _extract_archive(archive_path, dest, on_progress):
         return False, (f"Downloaded {archive_path.name} but could not unpack it "
-                       "(a .7z needs 7z or py7zr); Cemu cannot open an archive")
-    for f in dest.rglob('*'):
+                       "(a .7z needs 7z or py7zr); "
+                       f"{'RPCS3' if ps3_games.is_ps3(platform_slug) else 'Cemu'} "
+                       "cannot open an archive")
+    # A PS3 dump has .jpg files of its own further down.
+    for f in (dest.iterdir() if ps3_games.is_ps3(platform_slug) else dest.rglob('*')):
         if f.is_file() and f.suffix.lower() in _ARCHIVE_COMPANION_SUFFIXES:
             try:
                 f.unlink()
@@ -6262,15 +6272,15 @@ class RomMClient:
                 # single-file archives: .zip or .7z). Console ROM archives are left
                 # as-is (RetroArch loads them natively); only directory-based PC games
                 # are extracted.
-                wiiu_archive = (download_path.suffix.lower() in ('.zip', '.7z')
-                                and actual_downloaded > 0
-                                and str(rom_details.get('platform_slug') or '').lower()
-                                in WIIU_SLUGS)
-                if wiiu_archive:
+                must_unpack = (download_path.suffix.lower() in ('.zip', '.7z')
+                               and actual_downloaded > 0
+                               and always_unpacked(rom_details.get('platform_slug')))
+                if must_unpack:
                     def _unpack_pct(pct):
                         if progress_callback:
                             progress_callback({'extracting': pct})
-                    unpacked, why = _extract_wiiu_archive(download_path, _unpack_pct)
+                    unpacked, why = _unpack_download(
+                        download_path, rom_details.get('platform_slug'), _unpack_pct)
                     if not unpacked:
                         return False, why
                 elif download_path.suffix.lower() in ('.zip', '.7z') and actual_downloaded > 0:
@@ -8051,6 +8061,10 @@ class RetroArchInterface:
             'Microsoft Xbox': ['xemu'],
             'Microsoft - Xbox': ['xemu'],
             'xbox': ['xemu'],
+            'PlayStation 3': ['rpcs3'],
+            'Sony PlayStation 3': ['rpcs3'],
+            'Sony - PlayStation 3': ['rpcs3'],
+            'ps3': ['rpcs3'],
         }
         
         # Mapping from RomM emulator names to RetroArch save directory names
@@ -9637,9 +9651,9 @@ class RetroArchInterface:
         rd_choices = self._retrodeck_core_map().get(system_slug, []) if system_slug else []
         rd_default = self._retrodeck_core_for_slug(system_slug, available_cores) if system_slug else None
         own = self.standalone_emulator_status(platform_name, system_slug)
-        if own.get('key') == 'xemu' and own['installed']:
+        if own.get('key') in ('xemu', 'rpcs3') and own['installed']:
             # The same emulator as the core, so the core's BIOS needs apply.
-            resolved, source = 'xemu', 'standalone'
+            resolved, source = own['key'], 'standalone'
         elif override and override in available_cores:
             resolved, source = override, 'override'
         elif rd_default:
@@ -9973,10 +9987,10 @@ class RetroArchInterface:
             'msx': ['bluemsx', 'fmsx'],
             'pc engine': ['beetle_pce_fast', 'mednafen_pce_fast', 'beetle_pce', 'mednafen_pce'],
             'turbografx': ['beetle_pce_fast', 'mednafen_pce_fast', 'beetle_pce', 'mednafen_pce'],
-            # No libretro PS3 core. Listed so the longer keyword wins and
-            # "PlayStation 3" no longer falls through to the PS1 cores.
-            'playstation 3': [],
-            'ps3': [],
+            # The longer keyword wins, so "PlayStation 3" doesn't fall
+            # through to the PS1 cores.
+            'playstation 3': ['rpcs3'],
+            'ps3': ['rpcs3'],
     }
 
     def standalone_emulator_status(self, platform_name, platform_slug=None):
@@ -9987,13 +10001,15 @@ class RetroArchInterface:
         """
         match = standalone_emulator_for_platform(platform_name, platform_slug)
         if not match:
-            # Xbox runs on a core everywhere but RetroDECK, whose core set is
-            # fixed and lacks it; RetroDECK has standalone xemu instead.
-            if ('retrodeck' in (self.retroarch_executable or '').lower()
-                    and retrodeck_xemu.covers(platform_name, platform_slug)):
-                found = retrodeck_xemu.installed()
-                return {'key': 'xemu', 'name': 'xemu', 'installed': found,
-                        'executable': retrodeck_xemu.EXECUTABLE if found else ''}
+            # Xbox and PS3 run on a core everywhere but RetroDECK, whose core
+            # set is fixed and lacks them; it has the emulators instead.
+            if 'retrodeck' in (self.retroarch_executable or '').lower():
+                for key, name, own in (('xemu', 'xemu', retrodeck_xemu),
+                                       ('rpcs3', 'RPCS3', retrodeck_rpcs3)):
+                    if own.covers(platform_name, platform_slug):
+                        found = own.installed()
+                        return {'key': key, 'name': name, 'installed': found,
+                                'executable': own.EXECUTABLE if found else ''}
             return {}
         key, spec = match
         exe = find_standalone_executable(key, spec, self.settings)
@@ -10081,6 +10097,11 @@ class RetroArchInterface:
         # RetroArch to exist at all: a Switch ROM is playable on a machine that
         # has only Eden installed, and every RetroArch-shaped step below (core
         # resolution, the config overlay, --entryslot) is meaningless for it.
+        ps3 = retrodeck_rpcs3.covers(platform_name, platform_slug)
+        if ps3:
+            rom_path = ps3_games.resolve_rom(rom_path) or rom_path
+            if Path(rom_path).suffix.lower() == '.pkg':
+                return None, ps3_games.PKG_MESSAGE
         standalone = self.standalone_emulator_status(platform_name, platform_slug)
         if standalone:
             if not standalone['installed']:
@@ -10090,6 +10111,12 @@ class RetroArchInterface:
             if key == 'xemu':
                 err = retrodeck_xemu.prepare()
                 return (None, err) if err else (retrodeck_xemu.command(rom_path), None)
+            if key == 'rpcs3':
+                err = retrodeck_rpcs3.prepare(
+                    getattr(getattr(self, 'bios_manager', None), 'system_dir', None),
+                    env=self._host_subprocess_env())
+                return (None, err) if err else (
+                    retrodeck_rpcs3.command(ps3_games.game_root(rom_path)), None)
             return self.build_standalone_launch_command(
                 rom_path, key, STANDALONE_EMULATORS[key],
                 standalone['executable']), None
@@ -14282,6 +14309,7 @@ class AutoSyncManager:
             eden_was_running = False
             cemu_was_running = False
             xemu_was_running = False
+            rpcs3_was_running = False
             last_network_state = False  # Local variable, not self._last_network_state
             startup_grace_period = True
             network_retry_count = 0
@@ -14291,9 +14319,9 @@ class AutoSyncManager:
                     current_time = time.time()
 
                     # 1. Which emulators are up: one /proc pass for all
-                    # (RetroArch, Eden, Cemu, xemu), or just the PIDs already known.
+                    # (RetroArch, Eden, Cemu, xemu, RPCS3), or just the PIDs already known.
                     (retroarch_running, eden_running, cemu_running,
-                     xemu_running) = self._emulators_running()
+                     xemu_running, rpcs3_running) = self._emulators_running()
 
                     # 2. Check if RetroArch network is responding (also returns content path).
                     # With no RetroArch process there is nothing to answer, and
@@ -14327,7 +14355,8 @@ class AutoSyncManager:
                     # on the next app start. Closing the emulator is the moment
                     # the save is both final and worth confirming to the user.
                     now_running = bool(retroarch_running or eden_running
-                                       or cemu_running or xemu_running)
+                                       or cemu_running or xemu_running
+                                       or rpcs3_running)
                     if now_running != self.game_running:
                         self.game_running = now_running
                         _events.publish('game')
@@ -14352,6 +14381,13 @@ class AutoSyncManager:
                             self.log("🎮 xemu closed")
                             self.trigger_session_save_sync("xemu closed")
                         xemu_was_running = xemu_running
+                    if rpcs3_running != rpcs3_was_running:
+                        if rpcs3_running:
+                            self.log("🎮 RPCS3 launched")
+                        else:
+                            self.log("🎮 RPCS3 closed")
+                            self.trigger_session_save_sync("RPCS3 closed")
+                        rpcs3_was_running = rpcs3_running
                     if eden_running != eden_was_running:
                         if eden_running:
                             self.log("🎮 Eden launched")
@@ -14460,13 +14496,16 @@ class AutoSyncManager:
         self._play_watch.start()
 
     def _emulators_running(self):
-        """(retroarch, eden, cemu, xemu) running, for the monitor and the play watch."""
+        """(retroarch, eden, cemu, xemu, rpcs3) running, for the monitor and the
+        play watch."""
+        a_game = not retrodeck_rpcs3.installing.is_set()
         watch = getattr(self, '_proc_watch', None)
         if watch is not None:
             up = watch.poll()
-            return up['retroarch'], up['eden'], up['cemu'], up['xemu']
+            return up['retroarch'], up['eden'], up['cemu'], up['xemu'], up['rpcs3'] and a_game
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
-                emulator_saves.cemu_is_running(), xbox_saves.is_running())
+                emulator_saves.cemu_is_running(), xbox_saves.is_running(),
+                a_game and ps3_games.is_running())
 
     def _monitor_interval(self, running):
         watch = getattr(self, '_proc_watch', None)
@@ -16421,6 +16460,7 @@ class AutoSyncManager:
                                   [unit['data'], unit['extdata']]))
         units.extend(self._wii_units())
         units.extend(self._xbox_units())
+        units.extend(self._ps3_units())
         return units
 
     # ── Wii saves: Dolphin's title folders, through Sigil ────────────────────
@@ -16442,7 +16482,10 @@ class AutoSyncManager:
         per disc."""
         game = self._game_for_rom(rom_id) or {}
         local = Path(game.get('local_path') or '')
-        if local.is_dir():
+        if platform == 'ps3':
+            found = ps3_games.game_root(local) if local.exists() else None
+            discs = [found] if found else []
+        elif local.is_dir():
             discs = sorted((f for f in local.rglob('*') if f.is_file()),
                            key=lambda f: f.stat().st_size, reverse=True)[:1]
         else:
@@ -16656,6 +16699,92 @@ class AutoSyncManager:
         out.write_bytes(got[1])
         return out
 
+    # ── PS3 saves: RPCS3's savedata folders, through Sigil ───────────────────
+
+    def _ps3_bases(self):
+        bios = getattr(self.retroarch, 'bios_manager', None)
+        has_core = ps3_games.CORE in (self.retroarch.get_available_cores() or {})
+        return ps3_games.save_bases(getattr(bios, 'system_dir', None), has_core)
+
+    def _ps3_collect(self, rom_id, base):
+        """(unit bytes, when it was saved) for this game under one base, or None."""
+        found = self._disc_game(rom_id, 'ps3')
+        folders = ps3_games.save_folders(base, found[0].title_id) if found else []
+        if not folders:
+            return None
+        game, disc = found
+        result = sigil_saves.collect(game, ps3_games.LAYOUT, str(disc), str(base),
+                                     game_ids=[game.title_id], profile=ps3_games.USER)
+        return (result.data, folder_saves.unit_newest(folders)) if result.data else None
+
+    def _ps3_units(self):
+        """Folder-save units for every downloaded PS3 game with a save here.
+
+        Nothing while RPCS3 runs: a game writes its folder file by file. The
+        sync that follows the close picks the save up.
+        """
+        units = []
+        games = [g for g in (self.get_games() or [])
+                 if g.get('is_downloaded') and _platform_of(g) == 'ps3']
+        if not games or not sigil_saves.available():
+            return units
+        bases = self._ps3_bases()
+        if not bases or self.is_retroarch_running() or ps3_games.is_running():
+            return units
+        for g in games:
+            rom_id = g.get('rom_id')
+            best = None
+            for base in bases:
+                try:
+                    got = self._ps3_collect(rom_id, base)
+                except (sigil_saves.SigilError, OSError) as e:
+                    logging.warning(f"[PS3] could not read the save under {base} "
+                                    f"for rom {rom_id}: {e}")
+                    continue
+                if got and (best is None or got[1] > best[1]):
+                    best = got
+            if not best:
+                continue
+            data, when = best
+
+            def pack(dest, data=data):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                return dest
+            title_id = self._disc_game(rom_id, 'ps3')[0].title_id
+            units.append(('ps3', rom_id, title_id.lower(), pack, float(when)))
+        return units
+
+    def _restore_ps3_save(self, rom_id, data, backups):
+        """Write a server save into every RPCS3 here; what was restored."""
+        found = self._disc_game(rom_id, 'ps3')
+        if not found:
+            raise ValueError('the game is not here to identify it')
+        game, disc = found
+        bases = self._ps3_bases()
+        if not bases:
+            raise ValueError('no PS3 emulator here yet')
+        failure, done = None, 0
+        for n, base in enumerate(bases):
+            try:
+                here = self._ps3_collect(rom_id, base)
+                if here:
+                    out = (Path(backups) / 'ps3' / str(n)
+                           / f"{game.title_id.lower()}-{int(time.time())}.zip")
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_bytes(here[0])
+                base.mkdir(parents=True, exist_ok=True)
+                sigil_saves.restore(data, game, ps3_games.LAYOUT, str(disc), str(base),
+                                    game_ids=[game.title_id], profile=ps3_games.USER,
+                                    overwrite_local=True)
+                done += 1
+            except (sigil_saves.SigilError, OSError) as e:
+                self.log(f"⚠️ Save-sync: could not write the PS3 save to {base}: {e}")
+                failure = e
+        if not done:
+            raise failure
+        return f"the PS3 save for {game.title_id}"
+
     def _folder_inventory_entries(self):
         """Inventory rows for PSP and 3DS saves, one zip per game.
 
@@ -16682,9 +16811,10 @@ class AutoSyncManager:
                 'file_name': packed.name,
                 'slot': 'autosave',
                 'emulator': {'psp': 'ppsspp', 'wii': 'dolphin',
-                             'xbox': xbox_saves.EMULATOR}.get(kind, 'citra'),
+                             'xbox': xbox_saves.EMULATOR,
+                             'ps3': ps3_games.EMULATOR}.get(kind, 'citra'),
                 'content_hash': RomMClient.compute_content_hash(packed),
-                # An Xbox drive holds every game, so its unit brings its own time.
+                # Xbox and PS3 units bring their own time.
                 'updated_at': datetime.datetime.fromtimestamp(
                     folders if isinstance(folders, float)
                     else folder_saves.unit_newest(folders), tz=datetime.timezone.utc).isoformat(),
@@ -16706,7 +16836,7 @@ class AutoSyncManager:
     def _is_folder_op(self, op):
         """A server save that is a PSP or 3DS game's save folders."""
         return (str(op.get('file_name') or '').lower().endswith('.zip')
-                and _platform_of(self._game_for_rom(op.get('rom_id'))) in ('psp', '3ds', 'wii', 'xbox'))
+                and _platform_of(self._game_for_rom(op.get('rom_id'))) in ('psp', '3ds', 'wii', 'xbox', 'ps3'))
 
     def _rom_save_id(self, rom_id, platform):
         """The game's own save id: RomM's scan of it, else Sigil reading the ROM."""
@@ -16845,6 +16975,10 @@ class AutoSyncManager:
             self.log("ℹ️ Save-sync: xemu is running; the save will restore "
                      "once it is closed.")
             return False
+        if platform == 'ps3' and ps3_games.is_running():
+            self.log("ℹ️ Save-sync: RPCS3 is running; the save will restore "
+                     "once it is closed.")
+            return False
         file_name = Path(op.get('file_name') or 'save.zip').name
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
@@ -16856,7 +16990,9 @@ class AutoSyncManager:
         try:
             if not _zipfile.is_zipfile(staged):
                 raise ValueError('not a zip')
-            if platform == 'xbox':
+            if platform == 'ps3':
+                what = self._restore_ps3_save(rom_id, staged.read_bytes(), backups)
+            elif platform == 'xbox':
                 what = self._restore_xbox_save(rom_id, staged.read_bytes(), backups)
             elif platform == 'psp':
                 serial = (folder_saves.psp_serial_of_zip(staged)
@@ -20469,7 +20605,7 @@ class AutoSyncManager:
                 # Same for GameCube: a game's GCIs are one save, whether a
                 # client uploaded them zipped, as one raw GCI, or (Ludo before
                 # it packed them) one row per GCI.
-                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', 'psp', '3ds', 'wii', 'xbox'):
+                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', 'psp', '3ds', 'wii', 'xbox', 'ps3'):
                     saves_to_process = [get_latest_file(
                         [x for x in user_saves if isinstance(x, dict)], "save")]
                 saves_to_process = [s for s in saves_to_process if s]
@@ -20550,7 +20686,7 @@ class AutoSyncManager:
                                 downloads_successful += 1
                         continue
 
-                    if (_platform_of(game) in ('psp', '3ds', 'wii', 'xbox')
+                    if (_platform_of(game) in ('psp', '3ds', 'wii', 'xbox', 'ps3')
                             and original_filename.lower().endswith('.zip')):
                         device_id = self.settings.get('Device', 'device_id', '') or None
                         op = {'rom_id': rom_id, 'file_name': original_filename,

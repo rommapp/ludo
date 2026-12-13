@@ -1,0 +1,145 @@
+"""PS3 saves sync as Argosy's unit: the game's savedata folders, in one zip.
+
+Run with `python3 engine/tests/test_ps3_saves.py`.
+"""
+import sys
+import tempfile
+import struct
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from romm_sync_engine import ps3_games, sigil_saves, sync_core  # noqa: E402
+import test_wii_saves as wii  # noqa: E402
+
+check, write, FAILURES = wii.check, wii.write, wii.FAILURES
+GAME = 'BLUS31426'
+
+
+def param_sfo(**values):
+    keys = data = index = b''
+    for key, value in sorted(values.items()):
+        raw = value.encode() + b'\0'
+        room = (len(raw) + 3) & ~3
+        index += struct.pack('<HHIII', len(keys), 0x0204, len(raw), room, len(data))
+        keys += key.encode() + b'\0'
+        data += raw.ljust(room, b'\0')
+    keys = keys.ljust((len(keys) + 3) & ~3, b'\0')
+    start = 20 + len(index)
+    return (struct.pack('<4sIIII', b'\0PSF', 0x101, start, start + len(keys), len(values))
+            + index + keys + data)
+
+
+def manager(tmp, game, system, cores=('rpcs3',)):
+    m = wii.manager(tmp / 'saves', game)
+    m.get_games = lambda: [{'rom_id': 7, 'platform_slug': 'ps3', 'is_downloaded': True,
+                            'local_path': str(game)}]
+    m.retroarch.bios_manager = type('B', (), {'system_dir': system})()
+    m.retroarch.get_available_cores = lambda: {c: c for c in cores}
+    return m
+
+
+def savedata(base):
+    return Path(base) / 'dev_hdd0/home/00000001/savedata'
+
+
+def resolve(tmp):
+    def made(name, *files):
+        root = tmp / 'roms' / name
+        for i, f in enumerate(files):
+            write(root / f, b'x' * (i + 1))
+        got, whole = ps3_games.resolve_rom(root), ps3_games.game_root(root)
+        rel = [str(p.relative_to(root)) if p else None for p in (got, whole)]
+        return tuple(rel)
+    check('an unpacked image', made('iso', "Vimm's Lair.txt", 'G.dec.iso'),
+          ('G.dec.iso', 'G.dec.iso'))
+    check('a disc dump', made('dump', 'PS3_DISC.SFB', 'PS3_GAME/PARAM.SFO',
+                              'PS3_GAME/USRDIR/EBOOT.BIN', 'PS3_GAME/USRDIR/big.iso'),
+          ('PS3_DISC.SFB', '.'))
+    check('a dump one folder down, without the marker',
+          made('nested', 'BLUS/PS3_GAME/PARAM.SFO', 'BLUS/PS3_GAME/USRDIR/EBOOT.BIN'),
+          ('BLUS/PS3_GAME/PARAM.SFO', 'BLUS'))
+    check('an installed title', made('hdd', 'PARAM.SFO', 'USRDIR/EBOOT.BIN'),
+          ('PARAM.SFO', '.'))
+    check('only its program', made('eboot', 'PS3_GAME/USRDIR/EBOOT.BIN'),
+          ('PS3_GAME/USRDIR/EBOOT.BIN', '.'))
+    check('a package is found, to be refused', made('pkg', 'G.pkg'), ('G.pkg', 'G.pkg'))
+    check('nothing to start', made('none', 'readme.txt'), (None, None))
+
+
+def main():
+    if not sigil_saves.available():
+        print("SKIP: sigil library not loaded")
+        return 0
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        resolve(tmp)
+        sync_core.cache_dir = lambda: tmp / 'cache'
+        ps3_games.is_running = lambda: False
+        rd = tmp / 'retrodeck'
+        ps3_games.retrodeck_rpcs3.installed = lambda home=None: rd.is_dir()
+        ps3_games.retrodeck_rpcs3.data_dir = lambda home=None: rd
+        game = tmp / 'roms' / 'ps3' / 'Game'
+        write(game / 'PS3_GAME' / 'PARAM.SFO', param_sfo(TITLE_ID=GAME, TITLE='x'))
+        write(game / 'PS3_GAME' / 'USRDIR' / 'EBOOT.BIN', b'x' * 999)
+        system = tmp / 'system'
+        core = savedata(system / 'rpcs3')
+
+        check('no save, nothing to upload',
+              manager(tmp, game, system)._folder_inventory_entries(), [])
+        write(core / f'{GAME}-SAVE1' / 'DATA', b'one')
+        write(core / f'{GAME}GD' / 'DATA', b'two')
+        write(core / 'BCES00001X' / 'DATA', b'other game')
+        rows = manager(tmp, game, system)._folder_inventory_entries()
+        check('one autosave.zip for the game',
+              [(r['rom_id'], r['slot'], r['_upload_name'], r['emulator']) for r in rows],
+              [(7, 'autosave', 'autosave.zip', 'rpcs3')])
+        check('its folders at the root, no other game',
+              sorted(zipfile.ZipFile(rows[0]['_path']).namelist()) if rows else None,
+              [f'{GAME}-SAVE1/DATA', f'{GAME}GD/DATA'])
+        m = manager(tmp, game, system)
+        m.is_retroarch_running = lambda: True
+        check('nothing is read while it plays', m._folder_inventory_entries(), [])
+
+        # ── restore through the real background sync, to both emulators ──
+        rd.mkdir()
+        server = tmp / 'server.zip'
+        with zipfile.ZipFile(server, 'w') as z:
+            z.writestr(f'{GAME}-SAVE1/DATA', b'newer')
+        ps3_games.is_running = lambda: True
+        check('waits while RPCS3 runs',
+              wii.run_download(manager(tmp, game, system), 7, server).get('downloaded'), 0)
+        ps3_games.is_running = lambda: False
+        check('restored',
+              wii.run_download(manager(tmp, game, system), 7, server).get('downloaded'), 1)
+        for where, base in (('core', core), ('RetroDECK', savedata(rd))):
+            check(f"the {where} has the server's save",
+                  (base / f'{GAME}-SAVE1' / 'DATA').read_bytes(), b'newer')
+        check('another game is untouched', (core / 'BCES00001X/DATA').read_bytes(), b'other game')
+        check('the replaced save is kept',
+              len(list((tmp / 'cache/save_backups/ps3').rglob('*.zip'))), 1)
+        check('what came down reads back as the same save',
+              [r['content_hash'] for r in manager(tmp, game, system)._folder_inventory_entries()],
+              [sync_core.RomMClient.compute_content_hash(server)])
+        write(savedata(rd) / f'{GAME}-SAVE1' / 'DATA', b'played on RetroDECK')
+        import os
+        os.utime(savedata(rd) / f'{GAME}-SAVE1' / 'DATA', (4e9, 4e9))
+        rows = manager(tmp, game, system)._folder_inventory_entries()
+        check('the newest of the two is the save',
+              zipfile.ZipFile(rows[0]['_path']).read(f'{GAME}-SAVE1/DATA'),
+              b'played on RetroDECK')
+        bare = tmp / 'bare'
+        rd.rename(tmp / 'gone')
+        check('no emulator: nothing is claimed',
+              wii.run_download(manager(tmp, game, bare, ()), 7, server).get('downloaded'), 0)
+        wii.run_download(manager(tmp, game, bare), 7, server)
+        check('a save before the core has ever run',
+              (savedata(bare / 'rpcs3') / f'{GAME}-SAVE1/DATA').read_bytes(), b'newer')
+    print(f"\nFAILED: {', '.join(FAILURES)}" if FAILURES else '\nall passed')
+    return 1 if FAILURES else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

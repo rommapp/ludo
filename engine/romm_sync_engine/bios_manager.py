@@ -66,6 +66,8 @@ class BiosManager:
             'psx': 'Sony - PlayStation',
             'playstation-2': 'Sony - PlayStation 2',
             'ps2': 'Sony - PlayStation 2',
+            'playstation-3': 'Sony - PlayStation 3',
+            'ps3': 'Sony - PlayStation 3',
             'sega-saturn': 'Sega - Saturn',
             'saturn': 'Sega - Saturn',
             'sega-cd': 'Sega - Mega-CD - Sega CD',
@@ -418,6 +420,7 @@ class BiosManager:
             platform_mappings = {
                 'Sony - PlayStation': ['PlayStation', 'Sony PlayStation', 'PS1', 'PSX'],
                 'Sony - PlayStation 2': ['PlayStation 2', 'Sony PlayStation 2', 'PS2'],
+                'Sony - PlayStation 3': ['PlayStation 3', 'Sony PlayStation 3', 'PS3'],
                 'Nintendo - Game Boy Advance': ['Game Boy Advance', 'GBA', 'Nintendo Game Boy Advance'],
                 'Nintendo - Game Boy': ['Game Boy', 'GB', 'Nintendo Game Boy'],
                 'Nintendo - Game Boy Color': ['Game Boy Color', 'GBC', 'Nintendo Game Boy Color'],
@@ -606,9 +609,17 @@ class BiosManager:
                     download_path = self.bios_target_path(
                         platform_name, bios_filename)
 
-                    with open(download_path, 'wb') as f:
-                        for chunk in file_response.iter_content(chunk_size=8192):
-                            f.write(chunk)
+                    # Under its own name only once it is whole: the PS3
+                    # firmware is 200 MB, and an emulator installs what it finds.
+                    partial = download_path.with_name(
+                        f'.{download_path.name}.{threading.get_ident()}.part')
+                    try:
+                        with open(partial, 'wb') as f:
+                            for chunk in file_response.iter_content(chunk_size=1 << 16):
+                                f.write(chunk)
+                        os.replace(partial, download_path)
+                    finally:
+                        partial.unlink(missing_ok=True)
 
                     logging.debug(f"[BIOS] Downloaded {bios_filename}")
                     return True

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from romm_sync_engine import sync_core  # noqa: E402
 from romm_sync_engine.sync_core import (  # noqa: E402
     RetroArchInterface, STANDALONE_EMULATORS, find_standalone_builds,
-    _extract_wiiu_archive, _find_7z, find_standalone_executable,
+    _unpack_download, _find_7z, find_standalone_executable,
     resolve_wiiu_rom,
     standalone_emulator_for_platform)
 
@@ -177,7 +177,7 @@ def main():
         else:
             print('skip  .7z case: no 7z binary on this machine')
         for arc in archives:
-            ok, why = _extract_wiiu_archive(arc)
+            ok, why = _unpack_download(arc, 'wiiu')
             folder = arc.parent / arc.stem
             check(f'{arc.suffix} unpacked ok', (ok, why), (True, ''))
             check(f'{arc.suffix} archive removed', arc.exists(), False)
@@ -189,7 +189,7 @@ def main():
         sync_core.shutil.which, os.environ['HOME'] = stub_which, stub_home
         bad = game_dir / 'Broken.zip'
         bad.write_bytes(b'not an archive')
-        ok, _ = _extract_wiiu_archive(bad)
+        ok, _ = _unpack_download(bad, 'wiiu')
         check('corrupt archive reports failure', ok, False)
         check('corrupt archive left in place', bad.exists(), True)
 

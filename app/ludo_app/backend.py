@@ -100,6 +100,7 @@ try:
         flatpak_app_installed,
         STANDALONE_EMULATORS, find_standalone_builds,
         _extract_archive, _archive_member_names, arcade_romset_stays_zipped, WIIU_SLUGS, resolve_wiiu_rom,
+        always_unpacked,
         get_desktop_tile_status, add_desktop_tile, remove_desktop_tile,
         drain_notifications as _drain_notifications,
         push_notification as _push_notification,
@@ -108,6 +109,7 @@ try:
         qr_matrix,
         romm_io_cancellation,
     )
+    from romm_sync_engine import ps3_games
     SYNC_CORE_AVAILABLE = True
 except ImportError as e:
     logging.warning(f"sync_core not available: {e}")
@@ -5903,6 +5905,8 @@ class LudoBackend:
         """True when this archive is launched as-is rather than unpacked."""
         if arcade_romset_stays_zipped(platform_slug, _archive_member_names(archive)):
             return True
+        if always_unpacked(platform_slug):
+            return False
         return not self._archive_needs_extract(archive)
 
     def _maybe_unzip_download(self, dest: Path, rom_id: int = None,
@@ -9452,6 +9456,10 @@ class LudoBackend:
         if p.is_dir() and str(platform_slug or '').lower() in WIIU_SLUGS:
             target, _root = resolve_wiiu_rom(p)
             return str(target) if target.is_file() else None
+        # A PS3 dump likewise: hundreds of files, one of which starts it.
+        if p.is_dir() and ps3_games.is_ps3(platform_slug):
+            target = ps3_games.resolve_rom(p)
+            return str(target) if target else None
         discs = self._list_local_discs(local_path, platform_slug)
         if not discs:
             return None
@@ -9540,8 +9548,8 @@ class LudoBackend:
             g = self._games_index().get(rom_id)
             if not g or not g.get('is_downloaded') or not g.get('local_path'):
                 return {'success': True, 'discs': [], 'last': ''}
-            if str(g.get('platform_slug') or '').lower() in WIIU_SLUGS:
-                # One launch file per Wii U title; there is nothing to pick.
+            if always_unpacked(g.get('platform_slug')):
+                # One launch file per Wii U or PS3 title; there is nothing to pick.
                 return {'success': True, 'discs': [], 'last': ''}
             discs = self._list_local_discs(g['local_path'], g.get('platform_slug'))
             last = self._get_last_disc(rom_id)
@@ -13657,6 +13665,18 @@ class LudoBackend:
     # on timeout we fall through to the old warn-and-launch, and the download
     # thread keeps going, so the files are usually there for the next attempt.
     _BIOS_FETCH_TIMEOUT = 25.0
+    # The exception is a file of hundreds of MB that nothing starts without
+    # (the PS3's firmware is 200): time for it at 2 MB/s, up to three minutes.
+    _BIOS_FETCH_TIMEOUT_MAX = 180.0
+
+    def _bios_fetch_timeout(self, gap: dict) -> float:
+        entry = (self._server_firmware_cache or {}).get(
+            (gap.get('platform_slug') or '').lower()) or {}
+        missing = set(gap.get('missing_bios') or [])
+        size = sum(f.get('size') or 0 for f in entry.get('files') or []
+                   if f.get('file_name') in missing)
+        return min(self._BIOS_FETCH_TIMEOUT_MAX,
+                   max(self._BIOS_FETCH_TIMEOUT, size / 2_000_000))
 
     def _download_missing_bios_blocking(self, gap: dict) -> list:
         """Download the firmware named in a _bios_gap result. Returns what
@@ -13698,13 +13718,14 @@ class LudoBackend:
         """
         if not gap:
             return gap, []
+        timeout = self._bios_fetch_timeout(gap)
         try:
             fetched = await asyncio.wait_for(
                 asyncio.to_thread(self._download_missing_bios_blocking, gap),
-                timeout=self._BIOS_FETCH_TIMEOUT)
+                timeout=timeout)
         except asyncio.TimeoutError:
             logging.warning(f"[BIOS] pre-launch fetch for {platform_name} timed "
-                            f"out after {self._BIOS_FETCH_TIMEOUT}s — launching "
+                            f"out after {timeout}s — launching "
                             f"with the warning instead")
             return gap, []
         except Exception as e:
@@ -14123,7 +14144,9 @@ class LudoBackend:
             except SaveConflictPending as c:
                 return {'success': False, 'save_conflict': c.conflict}
             entry_slot = self._resume_slot_for_launch(g, core, resume)
-            cmd, err = self._retroarch.build_launch_command(
+            # Off the loop: RetroDECK's PS3 firmware may install first.
+            cmd, err = await asyncio.to_thread(
+                self._retroarch.build_launch_command,
                 Path(launch_path), platform_name, entry_slot=entry_slot,
                 platform_slug=self._platform_slug_for(g),
                 # RomM identified this dump against a DAT, so its regions beat

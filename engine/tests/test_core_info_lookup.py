@@ -201,6 +201,9 @@ def main():
         idx = libretro_systems.build_index([real])
         missing = sorted({db for dbs in libretro_systems.LIBRETRO_DB_BY_FOLDER.values()
                           for db in dbs if db not in idx})
+        # rpcs3's .info is newer than a RetroArch that hasn't updated its own.
+        if not (real / 'rpcs3_libretro.info').is_file():
+            missing = [db for db in missing if db != 'Sony - PlayStation 3']
         check('table names match the installed .info files', missing, [])
 
     if FAILURES:
