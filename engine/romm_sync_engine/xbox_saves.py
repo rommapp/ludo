@@ -2,10 +2,12 @@
 
 Every game's saves sit on one drive image, so a game's save is the part of it
 Sigil reads and writes (layout ``xemu``): a zip of ``UDATA/<title id>/`` and
-``TDATA/<title id>/``, the tree X1 BOX and Argosy use too. This module holds
-what Sigil leaves to its caller: which image an emulator uses, a first image
-for a device that has never run the core, and whether a unit holds a save at
-all rather than the icons a game files the first time it starts.
+``TDATA/<title id>/``. On the server a save is ``<title id>/``, the UDATA
+folder alone: Argosy uploads that and refuses any other root. This module
+converts between the two, and holds what Sigil leaves to its caller: which
+image an emulator uses, a first image for a device that has never run the
+core, and whether a unit holds a save at all rather than the icons a game
+files the first time it starts.
 """
 import io
 import mmap
@@ -67,16 +69,65 @@ def standalone_hdds(home=None):
 
 
 def has_save(unit):
-    """Does this unit (a zip's bytes or path) hold more than title icons?"""
-    src = io.BytesIO(unit) if isinstance(unit, (bytes, bytearray)) else unit
-    with zipfile.ZipFile(src) as z:
+    """Does this unit (Sigil's zip, as bytes) hold a save, not just title icons?"""
+    with zipfile.ZipFile(io.BytesIO(unit)) as z:
         for info in z.infolist():
-            if info.is_dir():
-                continue
             parts = info.filename.lower().split('/')
-            if not (len(parts) == 3 and parts[0] == 'udata' and parts[2] in _TITLE_FILES):
+            if not info.is_dir() and parts[0] == 'udata' and not (
+                    len(parts) == 3 and parts[2] in _TITLE_FILES):
                 return True
     return False
+
+
+def _rezip(unit, rename):
+    """``unit`` with each file under ``rename(name)``; None leaves it out."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(unit)) as src, zipfile.ZipFile(out, 'w') as dst:
+        for info in src.infolist():
+            name = None if info.is_dir() else rename(info.filename)
+            if name:
+                new = zipfile.ZipInfo(name, info.date_time)
+                new.compress_type = zipfile.ZIP_DEFLATED
+                new.external_attr = info.external_attr
+                dst.writestr(new, src.read(info))
+    return out.getvalue()
+
+
+def to_server(unit):
+    """Sigil's unit as the server's: ``<title id>/``, without TDATA."""
+    return _rezip(unit, lambda n: n[6:] if n.lower().startswith('udata/') else None)
+
+
+def from_server(data, title_id):
+    """A server save as Sigil's unit. One already rooted at UDATA/ is kept.
+
+    Raises ValueError when it holds nothing of ``title_id``: Sigil only refuses
+    a zip with no file of the game at all, and the TDATA added to this one
+    would pass for one while the game's save was cleared.
+    """
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = [n.lower() for n in z.namelist()]
+    if not {n.split('/', 1)[0] for n in names} & {'udata', 'tdata'}:
+        data = _rezip(data, lambda n: f'UDATA/{n}')
+        names = [f'udata/{n}' for n in names]
+    if not any(n.startswith(f'udata/{title_id.lower()}/') and not n.endswith('/')
+               for n in names):
+        raise ValueError(f'the save on the server is not for game {title_id}')
+    return data
+
+
+def keep_title_data(unit, here):
+    """``unit`` with the TDATA files of ``here``, this drive's own unit, unless
+    it brings some itself."""
+    with zipfile.ZipFile(io.BytesIO(unit)) as z:
+        if any(n.lower().startswith('tdata/') for n in z.namelist()):
+            return unit
+    out = io.BytesIO(unit)
+    with zipfile.ZipFile(io.BytesIO(here)) as src, zipfile.ZipFile(out, 'a') as dst:
+        for info in src.infolist():
+            if not info.is_dir() and info.filename.lower().startswith('tdata/'):
+                dst.writestr(info, src.read(info))
+    return out.getvalue()
 
 
 def bundled_hdd(core_path):

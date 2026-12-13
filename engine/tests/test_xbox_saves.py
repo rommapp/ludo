@@ -5,7 +5,9 @@ Run with `python3 engine/tests/test_xbox_saves.py`.
 xemu keeps every game's saves on one hard-disk image, so nothing in RetroArch's
 save folder belongs to a game. Asserted here, on a real FATX drive:
 
-  * a game's save uploads as UDATA/<id>/ and TDATA/<id>/, without other games';
+  * a game's save uploads as <id>/, the only root Argosy takes, without other
+    games', and a zip rooted at <id>/ or at UDATA/<id>/ restores;
+  * TDATA never leaves the device, and a restore leaves it alone;
   * the icons a game files on its first start are not a save, so they never
     replace the player's real one on the server;
   * nothing is read while an emulator has the drive open;
@@ -155,8 +157,8 @@ def main():
               [r['updated_at'][:16] for r in rows], ['2026-01-02T03:04'])
         names = sorted(zipfile.ZipFile(rows[0]['_path']).namelist()) if rows else []
         check('the unit is this game only', names,
-              sorted([f'UDATA/{GAME}/{n}' for n in ICONS]
-                     + [f'UDATA/{GAME}/ABCDEF012345/save.dat']))
+              sorted([f'{GAME}/{n}' for n in ICONS]
+                     + [f'{GAME}/ABCDEF012345/save.dat']))
         check('an Xbox zip is a packed save',
               m.is_packed_save_op({'rom_id': 7, 'file_name': 'autosave.zip'}), True)
         m = manager(tmp, system, disc)
@@ -177,6 +179,31 @@ def main():
         check('the replaced save is kept as a backup',
               len(list((tmp / 'cache' / 'save_backups' / 'xbox').rglob(f'{GAME}-*.zip'))), 1)
         standalone.clear()
+
+        # ── a zip from Argosy, on a drive that also holds title data ──
+        both = io.BytesIO(unit(GAME, {'ABCDEF012345/save.dat': b'old'}))
+        with zipfile.ZipFile(both, 'a') as z:
+            z.writestr(f'TDATA/{GAME}/dlc.bin', b'title data')
+        put(image, GAME, both.getvalue())
+        rows = manager(tmp, system, disc)._folder_inventory_entries()
+        check('title data is not uploaded', sorted(
+            {n.split('/')[0] for n in zipfile.ZipFile(rows[0]['_path']).namelist()}), [GAME])
+        argosy = tmp / 'argosy.zip'
+        argosy.write_bytes(xbox_saves.to_server(
+            unit(GAME, {'ABCDEF012345/save.dat': b'from Argosy'})))
+        m = manager(tmp, system, disc)
+        check('restored from Argosy', wii.run_download(m, 7, argosy).get('downloaded'), 1)
+        on_drive = files(image, GAME)
+        check('its save is on the drive', on_drive.get('ABCDEF012345/save.dat'), b'from Argosy')
+        check('title data is still there', on_drive.get('dlc.bin'), b'title data')
+        check('what came down reads back as the same save',
+              [r['content_hash'] for r in manager(tmp, system, disc)._folder_inventory_entries()],
+              [sync_core.RomMClient.compute_content_hash(argosy)])
+        other = tmp / 'other.zip'
+        other.write_bytes(xbox_saves.to_server(unit(OTHER, {'0001/save.bin': b'wrong'})))
+        check('another game\'s zip is refused',
+              wii.run_download(manager(tmp, system, disc), 7, other).get('downloaded'), 0)
+        check('and changes nothing', files(image, OTHER).get('0001/save.bin'), b'other game')
 
         # ── a device that has never run the core ──────────────────────
         core = tmp / 'cores' / 'xemu_libretro.so'

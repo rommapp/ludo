@@ -16511,8 +16511,10 @@ class AutoSyncManager:
         """Is an emulator that holds an Xbox drive open running?"""
         return bool(self.is_retroarch_running() or xbox_saves.is_running())
 
-    def _xbox_collect(self, rom_id, image):
+    def _xbox_collect(self, rom_id, image, title_data=False):
         """(Sigil game, unit bytes) for this game's saves on one drive, or None.
+
+        ``title_data``: also when the game has no save there, only other files.
 
         Cached until the image changes: each read walks the drive's tables.
         """
@@ -16531,10 +16533,10 @@ class AutoSyncManager:
                                          game_ids=[game.save_id])
             # A game files its icons on its first start. Those are not a save,
             # and uploading them would replace the player's real one.
-            data = result.data if result.data and xbox_saves.has_save(result.data) else None
-            cache[key] = (mark, data)
-        data = cache[key][1]
-        return (game, data) if data else None
+            data = result.data or None
+            cache[key] = (mark, data, bool(data) and xbox_saves.has_save(data))
+        _, data, saved = cache[key]
+        return (game, data) if saved or (title_data and data) else None
 
     def _xbox_units(self):
         """Folder-save units for every downloaded Xbox game with a save here.
@@ -16574,7 +16576,7 @@ class AutoSyncManager:
 
             def pack(dest, data=data):
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
+                dest.write_bytes(xbox_saves.to_server(data))
                 return dest
             units.append(('xbox', rom_id, game.save_id.lower(), pack, when))
         return units
@@ -16596,11 +16598,16 @@ class AutoSyncManager:
                 images.insert(0, core_image)
         if not images:
             raise ValueError('no Xbox drive here yet; start the game once to make it')
+        data = xbox_saves.from_server(data, game.save_id)
         failure, done = None, 0
         for n, image in enumerate(images):
             try:
                 self._backup_xbox_save(rom_id, image, Path(backups) / 'xbox' / str(n))
-                sigil_saves.restore(data, game, xbox_saves.LAYOUT, str(disc),
+                # Sigil replaces all of the game's folders, so what the server
+                # doesn't hold has to come from this drive.
+                here = self._xbox_collect(rom_id, image, title_data=True)
+                unit = xbox_saves.keep_title_data(data, here[1]) if here else data
+                sigil_saves.restore(unit, game, xbox_saves.LAYOUT, str(disc),
                                     str(image.parent), options={'hdd_path': str(image)},
                                     game_ids=[game.save_id], overwrite_local=True)
                 done += 1
