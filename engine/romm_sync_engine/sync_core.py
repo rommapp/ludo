@@ -31,7 +31,7 @@ from .i18n_msg import Msg, msg_fields
 from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
-               sigil_saves, switch_nsz, title_ids)
+               sigil_saves, switch_nsz, title_ids, xbox_saves)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -8039,16 +8039,18 @@ class RetroArchInterface:
             'Microsoft - MSX': ['bluemsx', 'fmsx'],
             'Commodore - Amiga': ['puae', 'fsuae'],
             # RomM's own names and slugs for these, which none of the entries above
-            # spell and the keyword map below does not cover. No Xbox here
-            # although the buildbot ships xemu: it needs a boot ROM, a flash BIOS
-            # and a disk image Ludo can't provide, and its saves live inside that
-            # image, so it waits for full support rather than launch-only.
+            # spell and the keyword map below does not cover.
             'Nintendo 3DS': ['citra'],
             '3ds': ['citra'],
             'n3ds': ['citra'],
             'Nintendo Wii U': ['cemu'],
             'Wii U': ['cemu'],
             'wiiu': ['cemu'],
+            # Original Xbox only; no core runs the later ones.
+            'Xbox': ['xemu'],
+            'Microsoft Xbox': ['xemu'],
+            'Microsoft - Xbox': ['xemu'],
+            'xbox': ['xemu'],
         }
         
         # Mapping from RomM emulator names to RetroArch save directory names
@@ -16393,6 +16395,7 @@ class AutoSyncManager:
                                   lambda d, u=unit: folder_saves.n3ds_pack(u, d),
                                   [unit['data'], unit['extdata']]))
         units.extend(self._wii_units())
+        units.extend(self._xbox_units())
         return units
 
     # ── Wii saves: Dolphin's title folders, through Sigil ────────────────────
@@ -16403,10 +16406,15 @@ class AutoSyncManager:
     def _wii_game(self, rom_id):
         """(Sigil game, disc path) for a downloaded Wii game, or None.
 
-        Read once per disc: the identity is in the disc header and the
-        partition's ticket, which carries the title's category (a disc that
-        installs a channel files its save under 00010004, not 00010000).
+        The identity is in the disc header and the partition's ticket, which
+        carries the title's category (a disc that installs a channel files its
+        save under 00010004, not 00010000).
         """
+        return self._disc_game(rom_id, 'wii')
+
+    def _disc_game(self, rom_id, platform):
+        """(Sigil game, disc path) for a downloaded game, or None. Read once
+        per disc."""
         game = self._game_for_rom(rom_id) or {}
         local = Path(game.get('local_path') or '')
         if local.is_dir():
@@ -16417,11 +16425,11 @@ class AutoSyncManager:
         if not discs:
             return None
         disc = discs[0]
-        cache = self.__dict__.setdefault('_wii_games', {})
-        key = (str(disc), disc.stat().st_mtime)
+        cache = self.__dict__.setdefault('_disc_games', {})
+        key = (platform, str(disc), disc.stat().st_mtime)
         if key not in cache:
-            result = title_ids._Sigil.get().extract(disc, platform='wii')
-            found = sigil_saves.Game.from_result('wii', result)
+            result = title_ids._Sigil.get().extract(disc, platform=platform)
+            found = sigil_saves.Game.from_result(platform, result)
             if not found.title_id:
                 cache[key] = None
             else:
@@ -16479,6 +16487,143 @@ class AutoSyncManager:
             units.append(('wii', rom_id, game.title_id.lower(), pack, [data_dir]))
         return units
 
+    # ── Xbox saves: folders on xemu's drive image, through Sigil ─────────────
+
+    def _xbox_system_dir(self):
+        """RetroArch's system directory, where the xemu core keeps its drive."""
+        bios = getattr(self.retroarch, 'bios_manager', None)
+        found = getattr(bios, 'system_dir', None) if bios else None
+        return Path(found) if found else None
+
+    def _xbox_images(self):
+        """Every Xbox drive image here: the libretro core's, then standalone xemu's."""
+        system_dir = self._xbox_system_dir()
+        images = [xbox_saves.core_hdd(system_dir)] if system_dir else []
+        # RetroDECK points both at one drive, and a path can reach it through a
+        # link (/home on Bazzite), so compare the files, not the spelling.
+        by_file = {}
+        for p in images + xbox_saves.standalone_hdds():
+            if p.is_file():
+                by_file.setdefault(p.resolve(), p)
+        return list(by_file.values())
+
+    def _xbox_running(self):
+        """Is an emulator that holds an Xbox drive open running?"""
+        return bool(self.is_retroarch_running() or xbox_saves.is_running())
+
+    def _xbox_collect(self, rom_id, image):
+        """(Sigil game, unit bytes) for this game's saves on one drive, or None.
+
+        Cached until the image changes: each read walks the drive's tables.
+        """
+        found = self._disc_game(rom_id, 'xbox')
+        if not found or not Path(image).is_file():
+            return None
+        game, disc = found
+        st = Path(image).stat()
+        cache = self.__dict__.setdefault('_xbox_collected', {})
+        mark = (st.st_mtime_ns, st.st_size, str(disc))
+        key = (rom_id, str(image))
+        if key not in cache or cache[key][0] != mark:
+            result = sigil_saves.collect(game, xbox_saves.LAYOUT, str(disc),
+                                         str(Path(image).parent),
+                                         options={'hdd_path': str(image)},
+                                         game_ids=[game.save_id])
+            # A game files its icons on its first start. Those are not a save,
+            # and uploading them would replace the player's real one.
+            data = result.data if result.data and xbox_saves.has_save(result.data) else None
+            cache[key] = (mark, data)
+        data = cache[key][1]
+        return (game, data) if data else None
+
+    def _xbox_units(self):
+        """Folder-save units for every downloaded Xbox game with a save here.
+
+        None while an emulator has the drive open: it writes to the image as
+        the game saves, so what is on disk then is a partial picture. The sync
+        that follows the close picks the save up.
+        """
+        units = []
+        games = [g for g in (self.get_games() or [])
+                 if g.get('is_downloaded') and _platform_of(g) == 'xbox']
+        if not games or not sigil_saves.available():
+            return units
+        images = self._xbox_images()
+        if not images or self._xbox_running():
+            return units
+        for g in games:
+            rom_id = g.get('rom_id')
+            best = None
+            for image in images:
+                try:
+                    got = self._xbox_collect(rom_id, image)
+                except (sigil_saves.SigilError, OSError) as e:
+                    # Not "no save" (that is an empty unit): a drive Sigil
+                    # refuses, e.g. one holding qemu snapshots.
+                    logging.warning(f"[Xbox] could not read the drive {image} "
+                                    f"for rom {rom_id}: {e}")
+                    continue
+                if not got:
+                    continue
+                when = xbox_saves.saved_at(got[1], image)
+                if best is None or when > best[0]:
+                    best = (when, *got)
+            if not best:
+                continue
+            when, game, data = best
+
+            def pack(dest, data=data):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                return dest
+            units.append(('xbox', rom_id, game.save_id.lower(), pack, when))
+        return units
+
+    def _restore_xbox_save(self, rom_id, data, backups):
+        """Write a server save onto every Xbox drive here; what was restored."""
+        found = self._disc_game(rom_id, 'xbox')
+        if not found:
+            raise ValueError('the disc is not here to identify it')
+        game, disc = found
+        images = self._xbox_images()
+        system_dir = self._xbox_system_dir()
+        core_image = xbox_saves.core_hdd(system_dir) if system_dir else None
+        if core_image and core_image not in images:
+            # The core makes its drive on its first start, and a save for that
+            # first start has to be on it already.
+            core = (self.retroarch.get_available_cores() or {}).get('xemu')
+            if core and xbox_saves.create_core_hdd(core_image, core):
+                images.insert(0, core_image)
+        if not images:
+            raise ValueError('no Xbox drive here yet; start the game once to make it')
+        failure, done = None, 0
+        for n, image in enumerate(images):
+            try:
+                self._backup_xbox_save(rom_id, image, Path(backups) / 'xbox' / str(n))
+                sigil_saves.restore(data, game, xbox_saves.LAYOUT, str(disc),
+                                    str(image.parent), options={'hdd_path': str(image)},
+                                    game_ids=[game.save_id], overwrite_local=True)
+                done += 1
+            except (sigil_saves.SigilError, OSError) as e:
+                self.log(f"⚠️ Save-sync: could not write the Xbox save to {image}: {e}")
+                failure = e
+        if not done:
+            raise failure
+        return f"the Xbox save for {game.title_id or game.save_id}"
+
+    def _backup_xbox_save(self, rom_id, image, backups):
+        """Zip the Xbox save a restore is about to replace into ``backups``."""
+        try:
+            got = self._xbox_collect(rom_id, image)
+        except sigil_saves.SigilError:
+            return None
+        if not got:
+            return None
+        out = Path(backups) / f"{got[0].save_id.lower()}-{int(time.time())}.zip"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(got[1])
+        return out
+
     def _folder_inventory_entries(self):
         """Inventory rows for PSP and 3DS saves, one zip per game.
 
@@ -16504,10 +16649,13 @@ class AutoSyncManager:
                 'rom_id': rom_id,
                 'file_name': packed.name,
                 'slot': 'autosave',
-                'emulator': {'psp': 'ppsspp', 'wii': 'dolphin'}.get(kind, 'citra'),
+                'emulator': {'psp': 'ppsspp', 'wii': 'dolphin',
+                             'xbox': xbox_saves.EMULATOR}.get(kind, 'citra'),
                 'content_hash': RomMClient.compute_content_hash(packed),
+                # An Xbox drive holds every game, so its unit brings its own time.
                 'updated_at': datetime.datetime.fromtimestamp(
-                    folder_saves.unit_newest(folders), tz=datetime.timezone.utc).isoformat(),
+                    folders if isinstance(folders, float)
+                    else folder_saves.unit_newest(folders), tz=datetime.timezone.utc).isoformat(),
                 'file_size_bytes': packed.stat().st_size,
                 '_path': str(packed),
                 '_upload_name': f'{AUTOSAVE_UPLOAD_STEM}.zip',
@@ -16526,7 +16674,7 @@ class AutoSyncManager:
     def _is_folder_op(self, op):
         """A server save that is a PSP or 3DS game's save folders."""
         return (str(op.get('file_name') or '').lower().endswith('.zip')
-                and _platform_of(self._game_for_rom(op.get('rom_id'))) in ('psp', '3ds', 'wii'))
+                and _platform_of(self._game_for_rom(op.get('rom_id'))) in ('psp', '3ds', 'wii', 'xbox'))
 
     def _rom_save_id(self, rom_id, platform):
         """The game's own save id: RomM's scan of it, else Sigil reading the ROM."""
@@ -16661,6 +16809,10 @@ class AutoSyncManager:
             self.log("ℹ️ Save-sync: PPSSPP is running; the save will restore "
                      "once it is closed.")
             return False
+        if platform == 'xbox' and xbox_saves.is_running():
+            self.log("ℹ️ Save-sync: xemu is running; the save will restore "
+                     "once it is closed.")
+            return False
         file_name = Path(op.get('file_name') or 'save.zip').name
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
@@ -16672,7 +16824,9 @@ class AutoSyncManager:
         try:
             if not _zipfile.is_zipfile(staged):
                 raise ValueError('not a zip')
-            if platform == 'psp':
+            if platform == 'xbox':
+                what = self._restore_xbox_save(rom_id, staged.read_bytes(), backups)
+            elif platform == 'psp':
                 serial = (folder_saves.psp_serial_of_zip(staged)
                           or (self._rom_save_id(rom_id, 'psp') or '')[:9])
                 targets = self._psp_restore_targets(rom_id, serial) if serial else []
@@ -20283,7 +20437,7 @@ class AutoSyncManager:
                 # Same for GameCube: a game's GCIs are one save, whether a
                 # client uploaded them zipped, as one raw GCI, or (Ludo before
                 # it packed them) one row per GCI.
-                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', 'psp', '3ds', 'wii'):
+                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', 'psp', '3ds', 'wii', 'xbox'):
                     saves_to_process = [get_latest_file(
                         [x for x in user_saves if isinstance(x, dict)], "save")]
                 saves_to_process = [s for s in saves_to_process if s]
@@ -20364,7 +20518,7 @@ class AutoSyncManager:
                                 downloads_successful += 1
                         continue
 
-                    if (_platform_of(game) in ('psp', '3ds', 'wii')
+                    if (_platform_of(game) in ('psp', '3ds', 'wii', 'xbox')
                             and original_filename.lower().endswith('.zip')):
                         device_id = self.settings.get('Device', 'device_id', '') or None
                         op = {'rom_id': rom_id, 'file_name': original_filename,

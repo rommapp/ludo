@@ -33,7 +33,7 @@ LAYOUT_OPTIONS = 16
 
 RESULT_V4 = 4
 SAVE_REQUEST_V1 = 1
-SYNC_REQUEST_V1 = 1
+SYNC_REQUEST_V2 = 2
 
 SYNC_MANAGED = 0
 SYNC_UNMANAGED = 1
@@ -54,6 +54,8 @@ _u8p = ctypes.POINTER(ctypes.c_uint8)
 _OPEN_FN = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, _c_p)
 _WRITE_FN = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, _c_p, _u8p, _size)
 _REMOVE_FN = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, _c_p)
+_WRITE_AT_FN = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, _c_p, ctypes.c_uint64,
+                                _u8p, _size)
 
 
 class _SaveOption(ctypes.Structure):
@@ -120,7 +122,8 @@ class _SyncRequest(ctypes.Structure):
                 ('remove', _REMOVE_FN),
                 ('companions', ctypes.POINTER(_SyncCompanion)),
                 ('companion_count', _size),
-                ('repair', ctypes.c_int)]
+                ('repair', ctypes.c_int),
+                ('write_at', _WRITE_AT_FN)]
 
 
 class _SyncResult(ctypes.Structure):
@@ -150,7 +153,8 @@ class _SyncResult(ctypes.Structure):
                 ('alternates', ctypes.POINTER(_SaveAlternate)),
                 ('alternate_count', _size),
                 ('hardcore_marker', ctypes.c_int),
-                ('unowned_changed', _size)]
+                ('unowned_changed', _size),
+                ('maker_profile', ctypes.c_char * PROFILE_ID_MAX)]
 
 
 class _LayoutOption(ctypes.Structure):
@@ -514,7 +518,7 @@ def _sync(unit, game, layout, content_path, save_root, *, listing, options, game
     res.n64_md5_n64 = game.n64_md5_n64.encode('utf-8')
     keep.append(res)
 
-    req = _SyncRequest(struct_version=SYNC_REQUEST_V1)
+    req = _SyncRequest(struct_version=SYNC_REQUEST_V2)
     s = req.save
     s.struct_version = SAVE_REQUEST_V1
     s.layout = c(layout)
@@ -562,6 +566,19 @@ def _sync(unit, game, layout, content_path, save_root, *, listing, options, game
             return -1
         return 0
 
+    def write_member_at(_ctx, rel, offset, data, length):
+        # Stored before returning: sigil orders these writes so a stop between
+        # two of them leaves the image whole.
+        try:
+            with open(os.path.join(root_b, rel), 'r+b') as f:
+                f.seek(offset)
+                f.write(ctypes.string_at(data, length) if length else b'')
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            return -1
+        return 0
+
     def remove_member(_ctx, rel):
         try:
             if rel.endswith(b'/'):
@@ -572,9 +589,10 @@ def _sync(unit, game, layout, content_path, save_root, *, listing, options, game
             return -1
         return 0
 
-    callbacks = (_OPEN_FN(open_member), _WRITE_FN(write_member), _REMOVE_FN(remove_member))
+    callbacks = (_OPEN_FN(open_member), _WRITE_FN(write_member), _REMOVE_FN(remove_member),
+                 _WRITE_AT_FN(write_member_at))
     keep.extend(callbacks)
-    s.open, req.write, req.remove = callbacks
+    s.open, req.write, req.remove, req.write_at = callbacks
 
     out = ctypes.POINTER(_SyncResult)()
     if unit is None:

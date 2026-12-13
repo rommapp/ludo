@@ -13409,6 +13409,10 @@ class LudoBackend:
         """`_core_display_name`, falling back to the core's own filename."""
         return self._core_display_name(core_name) or core_name
 
+    # Files a core's .info calls required although the core writes its own when
+    # they are missing: xemu carries an empty Xbox drive and makes the EEPROM.
+    _CORE_MAKES_FIRMWARE = {'xemu': ('xbox_hdd.qcow2', 'xbox_eeprom.bin', 'eeprom.bin')}
+
     def _required_firmware_for_core(self, core_name: str):
         """Required firmware for an installed core, or [] if none/unknown.
 
@@ -13439,6 +13443,9 @@ class LudoBackend:
                                 z.read(member).decode('utf-8', 'replace'))
         except Exception as e:
             logging.debug(f"could not read firmware info for {core_name}: {e}")
+        made = self._CORE_MAKES_FIRMWARE.get(core_name, ())
+        result = [(path, desc) for path, desc in result
+                  if path.rsplit('/', 1)[-1].lower() not in made]
         self._core_firmware_cache[core_name] = result
         return result
 

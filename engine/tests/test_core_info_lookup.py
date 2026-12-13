@@ -58,7 +58,7 @@ def main():
         ra = ra_with(d)
         check('model3 slug finds supermodel',
               ra._info_cores_for_slug('model3'), ['supermodel'])
-        check('xemu held back for the xbox (#149)', ra._info_cores_for_slug('xbox'), [])
+        check('xbox slug finds xemu', ra._info_cores_for_slug('xbox'), ['xemu'])
         check('one core, two databases (gb)', ra._info_cores_for_slug('gb'), ['newgb'])
         check('one core, two databases (gbc)', ra._info_cores_for_slug('gbc'), ['newgb'])
         check('RomM slug goes through the ES-DE folder (ngc -> gc)',

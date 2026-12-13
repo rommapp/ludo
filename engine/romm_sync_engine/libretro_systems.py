@@ -123,6 +123,7 @@ LIBRETRO_DB_BY_FOLDER = {
     'wonderswan': ['Bandai - WonderSwan'],
     'wonderswancolor': ['Bandai - WonderSwan Color'],
     'wsc': ['Bandai - WonderSwan Color'],
+    'xbox': ['Microsoft - Xbox'],
     'x68000': ['Sharp - X68000'],
     'zmachine': ['Infocom - Z-Machine'],
     'zx81': ['Sinclair - ZX 81'],
@@ -149,8 +150,7 @@ LIBRETRO_DB_BY_FOLDER = {
 }
 
 # Folders Ludo knows that no libretro database names: standalone emulators
-# (switch, ps3, vita, …), MAME-only computers, or systems with no core. The
-# Xbox has xemu, held back until its BIOS and saves are handled (#149).
+# (switch, ps3, vita, …), MAME-only computers, or systems with no core.
 # test_core_info_lookup fails when a folder is in neither table, so a new
 # platform can't silently miss the .info lookup.
 NO_LIBRETRO_DB = frozenset([
@@ -159,7 +159,7 @@ NO_LIBRETRO_DB = frozenset([
     'electron', 'fm7', 'fmtowns', 'gamate', 'gamecom', 'gmaster', 'gp32',
     'hyperneogeo64', 'jaguarcd', 'mac', 'model2', 'playdate', 'playdia', 'ps3',
     'ps4', 'pv1000', 'supracan', 'switch', 'switch2', 'ti83', 'ti99', 'vita',
-    'windows', 'xbox', 'xbox360', 'zxnext',
+    'windows', 'xbox360', 'zxnext',
 ])
 
 _DB_RE = re.compile(r'^\s*database\s*=\s*"([^"]*)"', re.M)

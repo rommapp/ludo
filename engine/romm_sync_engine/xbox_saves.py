@@ -1,0 +1,177 @@
+"""Original Xbox saves: the hard-disk image xemu keeps, and where it is.
+
+Every game's saves sit on one drive image, so a game's save is the part of it
+Sigil reads and writes (layout ``xemu``): a zip of ``UDATA/<title id>/`` and
+``TDATA/<title id>/``, the tree X1 BOX and Argosy use too. This module holds
+what Sigil leaves to its caller: which image an emulator uses, a first image
+for a device that has never run the core, and whether a unit holds a save at
+all rather than the icons a game files the first time it starts.
+"""
+import io
+import mmap
+import os
+import re
+import struct
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+EMULATOR = 'xemu'
+LAYOUT = 'xemu'
+
+# Where the libretro core keeps its drive, below RetroArch's system directory.
+CORE_HDD = ('xemu', 'xbox_hdd.qcow2')
+
+# Standalone xemu's settings, in the flatpaks that run it. RetroDECK starts
+# Xbox games with its own xemu unless another emulator is picked.
+_XEMU_TOMLS = (
+    ('.var', 'app', 'net.retrodeck.retrodeck', 'config', 'xemu', 'xemu.toml'),
+    ('.var', 'app', 'net.retrodeck.retrodeck', 'data', 'xemu', 'xemu', 'xemu.toml'),
+    ('.var', 'app', 'net.retrodeck.retrodeck', 'data', 'xemu', 'xemu.toml'),
+    ('.var', 'app', 'app.xemu.xemu', 'data', 'xemu', 'xemu', 'xemu.toml'),
+)
+
+_HDD_PATH_RE = re.compile(r'''^\s*hdd_path\s*=\s*(?:'([^']*)'|"([^"]*)")''', re.M)
+
+# Files the console writes into UDATA/<id>/ on a game's first start, before
+# the player has saved anything.
+_TITLE_FILES = frozenset(['titlemeta.xbx', 'titleimage.xbx', 'saveimage.xbx'])
+
+
+def core_hdd(system_dir):
+    """The drive image the libretro core opens (it may not exist yet).
+
+    Its own folder first, then one the user put beside the BIOS files, which is
+    where RetroDECK's standalone xemu keeps the drive. Making one in its own
+    folder when only the other exists would hide every save on that one.
+    """
+    own = Path(system_dir).joinpath(*CORE_HDD)
+    beside = Path(system_dir) / CORE_HDD[-1]
+    return beside if beside.is_file() and not own.is_file() else own
+
+
+def standalone_hdds(home=None):
+    """The drive images standalone xemu is set to use, those that exist."""
+    home = Path(home) if home else Path.home()
+    out = []
+    for parts in _XEMU_TOMLS:
+        try:
+            text = home.joinpath(*parts).read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        m = _HDD_PATH_RE.search(text)
+        value = (m.group(1) or m.group(2) or '') if m else ''
+        if value and Path(value).is_file() and Path(value) not in out:
+            out.append(Path(value))
+    return out
+
+
+def has_save(unit):
+    """Does this unit (a zip's bytes or path) hold more than title icons?"""
+    src = io.BytesIO(unit) if isinstance(unit, (bytes, bytearray)) else unit
+    with zipfile.ZipFile(src) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            parts = info.filename.lower().split('/')
+            if not (len(parts) == 3 and parts[0] == 'udata' and parts[2] in _TITLE_FILES):
+                return True
+    return False
+
+
+def bundled_hdd(core_path):
+    """The empty, formatted drive the core carries, as bytes, or None.
+
+    The core writes this same image when it starts without one. A save that
+    arrives before the first start needs a drive to go on, and only the core
+    has one. Found by its qcow2 header; its length is what its own reference
+    counts cover.
+    """
+    try:
+        with open(core_path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            at = m.find(b'QFI\xfb\0\0\0\x03')
+            while at >= 0:
+                size = _qcow2_length(m, at)
+                if size:
+                    return m[at:at + size]
+                at = m.find(b'QFI\xfb\0\0\0\x03', at + 4)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _qcow2_length(m, at):
+    """Bytes of the qcow2 v3 image starting at ``at``, or 0 if it isn't one."""
+    end = len(m)
+    if at + 104 > end:
+        return 0
+    cluster_bits = struct.unpack_from('>I', m, at + 20)[0]
+    table, table_clusters = struct.unpack_from('>QI', m, at + 48)
+    order = struct.unpack_from('>I', m, at + 96)[0]
+    if not 9 <= cluster_bits <= 21 or order != 4 or not 0 < table_clusters <= 1024:
+        return 0
+    cluster = 1 << cluster_bits
+    if table % cluster or at + table + table_clusters * cluster > end:
+        return 0
+    per_block = cluster // 2
+    last = 0
+    for i in range(table_clusters * cluster // 8):
+        block = struct.unpack_from('>Q', m, at + table + i * 8)[0] & ~0x1ff
+        if not block:
+            continue
+        if block % cluster or at + block + cluster > end:
+            return 0
+        counts = struct.unpack_from(f'>{per_block}H', m, at + block)
+        used = max((n for n, c in enumerate(counts) if c), default=-1)
+        if used >= 0:
+            last = max(last, i * per_block + used + 1)
+    size = last * cluster
+    # The last cluster may be cut short in the file qemu wrote.
+    return size if size and at + size <= end else 0
+
+
+def create_core_hdd(image, core_path):
+    """Write the core's own empty drive at ``image``. False when it has none."""
+    data = bundled_hdd(core_path)
+    if not data:
+        return False
+    image = Path(image)
+    image.parent.mkdir(parents=True, exist_ok=True)
+    tmp = image.with_name(image.name + '.part')
+    tmp.write_bytes(data)
+    os.replace(tmp, image)
+    return True
+
+
+def saved_at(unit, image):
+    """When a unit's newest file was written, as a timestamp.
+
+    Sigil gives each member the time the console stamped on it. The console's
+    clock can be wrong, but never by writing to the image after its last
+    change, so that bounds it.
+    """
+    changed = Path(image).stat().st_mtime
+    with zipfile.ZipFile(io.BytesIO(unit)) as z:
+        times = [i.date_time for i in z.infolist() if not i.is_dir()]
+    try:
+        stamped = datetime(*max(times), tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return float(changed)
+    return float(min(stamped, changed))
+
+
+def is_running():
+    """Is a standalone xemu running?"""
+    try:
+        import psutil
+    except ImportError:
+        return False
+    for proc in psutil.process_iter(['name', 'cmdline']):
+        try:
+            cmd = proc.info['cmdline'] or []
+            exe = Path(cmd[0]).name.lower() if cmd else ''
+            if exe == 'xemu' or (proc.info['name'] or '').lower() == 'xemu':
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    return False

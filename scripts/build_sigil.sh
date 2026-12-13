@@ -39,7 +39,7 @@ set -euo pipefail
 # commit the committed binaries came from, and CI fails when a fresh build of
 # this commit no longer matches one of them.
 SIGIL_REPO="${SIGIL_REPO:-https://github.com/rommapp/argosy-sigil}"
-SIGIL_COMMIT="${SIGIL_COMMIT:-4d94424}"
+SIGIL_COMMIT="${SIGIL_COMMIT:-939434f}"
 # The toolchain the committed binaries come from (gcc 12.2, glibc 2.36).
 SIGIL_IMAGE="${SIGIL_IMAGE:-debian:bookworm}"
 # The newest glibc symbol version a build may require. SteamOS 3 ships 2.36,

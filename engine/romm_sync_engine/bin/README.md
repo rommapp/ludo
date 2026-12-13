@@ -22,7 +22,7 @@ which is correct for tagged dumps and blind for everything else. That fallback
 was the *only* behaviour before this was bundled, and it is why a plainly named
 "Metroid Dread.xci" could not be told apart from its own update.
 
-- Version: upstream commit `4d94424` (2026-11-15), the one line of
+- Version: upstream commit `939434f` (2026-12-07), the one line of
   `SIGIL_COMMIT` here, written by `scripts/build_sigil.sh` for every
   architecture at once. The library's own version string (`1.0.0` for this
   build, `0.1.0-dev` for every earlier one) says nothing about a commit, so
@@ -55,12 +55,12 @@ running Decky. `title_ids` tries the matching subdirectory first. Run
 commit the result. An arch with no build of its own falls back to
 filename-only identification, as described above.
 
-- `aarch64/libsigil.so`: upstream commit `4d94424`, the same as the x86-64
+- `aarch64/libsigil.so`: upstream commit `939434f`, the same as the x86-64
   build, by `scripts/build_sigil.sh --arch aarch64` (`debian:bookworm` arm64,
-  gcc 12.2, glibc 2.36). All 66 upstream tests pass; the exported symbols are
+  gcc 12.2, glibc 2.36). All 81 upstream tests pass; the exported symbols are
   the x86-64 build's. Links libc only, highest requirement `GLIBC_2.33`, the
-  same floor as the x86-64 build. Tested on an AYN Odin 3 running Armada OS
-  (glibc 2.43). The previous build here was `8a3b008`, from before Sigil's
+  same floor as the x86-64 build. The build before it (`4d94424`) was tested on an AYN Odin 3 running Armada OS
+  (glibc 2.43). The one before that was `8a3b008`, from before Sigil's
   save collect/restore API: `sigil_saves.available()` was False on ARM, and
   identification lacked the fixes between the two commits.
 
