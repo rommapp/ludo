@@ -30,7 +30,7 @@ export function PlatformsPage() {
       onCancelButton={() => libBack("/romm-sync-settings")}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('home.platforms')}</div>
       </div>
 

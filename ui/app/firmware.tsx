@@ -152,7 +152,7 @@ export function SwitchFirmwareConfirm({ fileName, size, reason, keysOk,
     return () => clearTimeout(t);
   }, []);
   return (
-    <ModalRoot bHideCloseIcon onCancel={() => answer(false)} onEscKeypress={() => answer(false)}
+    <ModalRoot aria-label={version ? t('firmware.installVersionAsk', { version }) : t('firmware.installAsk')} bHideCloseIcon onCancel={() => answer(false)} onEscKeypress={() => answer(false)}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => answer(false)}
@@ -322,7 +322,7 @@ export function SwitchFirmwareProgress({ onDone, closeModal }: {
     return () => { alive = false; };
   }, []);
   return (
-    <ModalRoot bHideCloseIcon onCancel={() => closeModal?.()} onEscKeypress={() => closeModal?.()}
+    <ModalRoot aria-label={t('firmware.switchFirmware')} bHideCloseIcon onCancel={() => closeModal?.()} onEscKeypress={() => closeModal?.()}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}

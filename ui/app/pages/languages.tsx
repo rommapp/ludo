@@ -30,7 +30,7 @@ export function LanguagesPage() {
     <Focusable noFocusRing onCancelButton={back} onCancelActionDescription={t('common.back')}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={back} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={back} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('settings.language')}</div>
       </div>
       <div style={{ fontSize: '13px', color: V2.fgMuted, margin: '0 4px 16px' }}>{t('settings.languageHint')}</div>
@@ -104,7 +104,7 @@ export function PreferredLanguagePage() {
     <Focusable noFocusRing onCancelButton={back} onCancelActionDescription={t('common.back')}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 20px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={back} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={back} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('regions.preferredLanguage')}</div>
       </div>
       <div style={{ fontSize: '13px', color: V2.fgMuted, margin: '0 4px 16px' }}>{t('regions.preferredLanguageIntro')}</div>

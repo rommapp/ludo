@@ -122,7 +122,7 @@ export function ScreenshotViewer({ paths, index, title, closeModal }:
             {title || t('media.screenshots')}
           </div>
         </div>
-        <div className="rd-btn" style={{ ...glassBtn, padding: '0 10px' }} onClick={() => closeModal?.()}>
+        <div role="button" aria-label={t('launch.close')} className="rd-btn" style={{ ...glassBtn, padding: '0 10px' }} onClick={() => closeModal?.()}>
           <ButtonGlyph slot="cancel" /><FaTimes size={12} />
         </div>
       </div>
@@ -135,7 +135,9 @@ export function ScreenshotViewer({ paths, index, title, closeModal }:
           from the pad only: the shell also runs onActivate on a mouse click
           (which carries a click count in detail), and a click on the picture
           should not page it. */}
-      <Focusable autoFocus noFocusRing onActivate={(e: any) => { if (!(e?.detail > 0)) go(1, true); }} onButtonDown={onButtonDown} onCancelButton={back}
+      <Focusable autoFocus noFocusRing role="group"
+        aria-label={`${title || t('media.screenshots')}, ${multi ? t('shots.ofN', { i: i + 1, n }) : t('shots.screenshot')}`}
+        onActivate={(e: any) => { if (!(e?.detail > 0)) go(1, true); }} onButtonDown={onButtonDown} onCancelButton={back}
         onPointerDown={onPointerDown} onPointerUp={onPointerUp}
         style={{
           position: 'relative', flex: 1, minHeight: 0, outline: 'none', overflow: 'hidden',
@@ -162,8 +164,8 @@ export function ScreenshotViewer({ paths, index, title, closeModal }:
         )}
         <style>{`@keyframes shotIn { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }`}</style>
         {multi && (<>
-          <div ref={btnRef('prev')} className="rd-btn" style={arrow('prev')} onClick={(e) => { e.stopPropagation(); go(-1); }}><FaChevronLeft size={14} /></div>
-          <div ref={btnRef('next')} className="rd-btn" style={arrow('next')} onClick={(e) => { e.stopPropagation(); go(1); }}><FaChevronRight size={14} /></div>
+          <div role="button" aria-label={t('shots.previous')} ref={btnRef('prev')} className="rd-btn" style={arrow('prev')} onClick={(e) => { e.stopPropagation(); go(-1); }}><FaChevronLeft size={14} /></div>
+          <div role="button" aria-label={t('shots.next')} ref={btnRef('next')} className="rd-btn" style={arrow('next')} onClick={(e) => { e.stopPropagation(); go(1); }}><FaChevronRight size={14} /></div>
         </>)}
       </Focusable>
 

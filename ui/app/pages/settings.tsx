@@ -1270,7 +1270,7 @@ export function SettingsPage() {
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('common.settings')}</div>
       </div>
 
@@ -1484,7 +1484,7 @@ export function SettingsPage() {
                 </div>
               </div>
               <div style={{ alignSelf: 'flex-start' }}>
-                <V2Segment
+                <V2Segment name={t('settings.position')}
                   options={[
                     { id: 'top-left', label: t('settings.topLeft') },
                     { id: 'top-right', label: t('settings.topRight') },
@@ -1535,7 +1535,7 @@ export function SettingsPage() {
                 )}
               </div>
             </div>
-            <V2Segment options={[{ id: 'stable', label: t('updates.stable') }, { id: 'beta', label: t('updates.beta') }]}
+            <V2Segment name={t('updates.channelName')} options={[{ id: 'stable', label: t('updates.stable') }, { id: 'beta', label: t('updates.beta') }]}
               value={channel} onChange={handleChannelChange} disabled={updating} />
           </div>
           {/* Action: full width, fixed height; fills with brand color while installing */}
@@ -1724,7 +1724,7 @@ export function RomSwitch({ checked, onChange, disabled, label, description }:
     // focus highlight — a plain div only reacts to :hover, which never fires
     // under controller navigation.
     <Focusable
-      noFocusRing
+      noFocusRing role="switch" aria-checked={checked}
       onActivate={() => { if (!disabled) onChange(!checked); }}
       onClick={() => { if (!disabled) onChange(!checked); }}
       onFocus={() => setFocused(true)}

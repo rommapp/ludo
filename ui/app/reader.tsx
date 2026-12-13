@@ -498,10 +498,10 @@ export function DocumentViewer({ romId, file, closeModal }:
               opacity: loaded && !sections.length ? 0 : 1,
               transition: 'max-width 0.3s ease, margin-left 0.3s ease, opacity 0.2s ease',
             }}>
-              <Loading busy={!loaded}><div ref={btnRef('sections')} className="rd-btn" style={glassBtn} onClick={openToc}><ButtonGlyph slot="ok" /><FaListUl size={11} /> {t('reader.sections')}</div></Loading>
+              <Loading busy={!loaded}><div role="button" ref={btnRef('sections')} className="rd-btn" style={glassBtn} onClick={openToc}><ButtonGlyph slot="ok" /><FaListUl size={11} /> {t('reader.sections')}</div></Loading>
             </div>
             {pdf && loaded && (
-              <div ref={btnRef('colors')} className="rd-btn" onClick={toggleColors} title={pdfDark ? t('reader.showOriginal') : t('reader.showDark')}
+              <div role="button" ref={btnRef('colors')} className="rd-btn" onClick={toggleColors} title={pdfDark ? t('reader.showOriginal') : t('reader.showDark')}
                 style={{
                   ...glassBtn, animation: 'rdFade 0.4s ease both',
                   // A light tint, never a white fill: the pad glyph is a white
@@ -534,11 +534,11 @@ export function DocumentViewer({ romId, file, closeModal }:
               </div>
             )}
             <Loading busy={!loaded}><div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', padding: '2px', borderRadius: V2.radiusPill, background: V2.surface, border: `1px solid ${V2.border}` }}>
-              <div ref={btnRef('smaller')} className={'rd-btn' + (atMin ? ' rd-off' : '')} style={{ ...glassBtn, height: '26px', minWidth: '30px', padding: '0 8px', background: 'transparent', border: '1px solid transparent', fontSize: '11px' }} onClick={() => resize(-1)}><ButtonGlyph slot="options" />A</div>
-              <div ref={btnRef('bigger')} className={'rd-btn' + (atMax ? ' rd-off' : '')} style={{ ...glassBtn, height: '26px', minWidth: '30px', padding: '0 8px', background: 'transparent', border: '1px solid transparent', fontSize: '15px' }} onClick={() => resize(1)}><ButtonGlyph slot="secondary" />A</div>
+              <div role="button" aria-label={pdf ? t('reader.zoomOut') : t('reader.smallerText')} ref={btnRef('smaller')} className={'rd-btn' + (atMin ? ' rd-off' : '')} style={{ ...glassBtn, height: '26px', minWidth: '30px', padding: '0 8px', background: 'transparent', border: '1px solid transparent', fontSize: '11px' }} onClick={() => resize(-1)}><ButtonGlyph slot="options" />A</div>
+              <div role="button" aria-label={pdf ? t('reader.zoomIn') : t('reader.largerText')} ref={btnRef('bigger')} className={'rd-btn' + (atMax ? ' rd-off' : '')} style={{ ...glassBtn, height: '26px', minWidth: '30px', padding: '0 8px', background: 'transparent', border: '1px solid transparent', fontSize: '15px' }} onClick={() => resize(1)}><ButtonGlyph slot="secondary" />A</div>
             </div></Loading>
           </>)}
-          <div className="rd-btn" style={{ ...glassBtn, padding: '0 10px' }} onClick={() => closeModal?.()}><ButtonGlyph slot="cancel" /><FaTimes size={12} /></div>
+          <div role="button" aria-label={t('launch.close')} className="rd-btn" style={{ ...glassBtn, padding: '0 10px' }} onClick={() => closeModal?.()}><ButtonGlyph slot="cancel" /><FaTimes size={12} /></div>
         </div>
         {/* Reading progress: RomM's thin brand track. */}
         {!err && (
@@ -549,7 +549,7 @@ export function DocumentViewer({ romId, file, closeModal }:
 
         {/* The page. It is the one focus target in the reader, so the pad's
             presses all arrive here. */}
-        <Focusable ref={readerRef} autoFocus noFocusRing
+        <Focusable ref={readerRef} autoFocus noFocusRing role="document" aria-label={title}
           onActivate={(e: any) => { if (!tocOpen && !(e?.detail > 0) && sections.length) { pulse('sections'); openToc(); } }}
           onSecondaryButton={() => resize(1)}
           onOptionsButton={() => resize(-1)}
@@ -671,7 +671,7 @@ const TocRow = forwardRef(function TocRow(
 ) {
   const [focused, setFocused] = useState(false);
   return (
-    <Focusable ref={ref} noFocusRing
+    <Focusable ref={ref} noFocusRing aria-current={current ? 'true' : undefined}
       // Stop here: the page around the list is itself activatable (A opens
       // this list), and a pick bubbling up to it reopened the list at once.
       onActivate={(e: any) => { e?.stopPropagation?.(); onPick(); }}

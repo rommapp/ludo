@@ -129,7 +129,7 @@ export function DownloadsPage() {
       onCancelButton={() => libBack("/romm-sync-library")}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 80px' }}>
       <div ref={hostRef} style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('downloads.title')}</div>
       </div>
 

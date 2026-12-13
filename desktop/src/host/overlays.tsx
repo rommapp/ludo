@@ -171,7 +171,8 @@ export function ToastHost() {
   }, []);
 
   return (
-    <div className="desk-toast-host" data-pos={pos}>
+    // Announced as they appear, without moving focus.
+    <div className="desk-toast-host" role="status" aria-atomic="false" data-pos={pos}>
       {toasts.map((t) => (
         <div
           key={t.id}

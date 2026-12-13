@@ -52,7 +52,7 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
   const sub = [spec.platform || '', spec.downloaded ? t('tile.downloaded') : ''].filter(Boolean).join('  ·  ');
 
   return (
-    <ModalRoot bHideCloseIcon onCancel={close} onEscKeypress={close}
+    <ModalRoot aria-label={spec.name} bHideCloseIcon onCancel={close} onEscKeypress={close}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={close}

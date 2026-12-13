@@ -18,6 +18,7 @@ import "./host/host.css";
 // vite.config.ts points at this shell's adapter (src/host/); the Decky build
 // points the same specifier at its own. Both satisfy ui/host/contract.ts.
 import { startApp } from "@ludo/app";
+import { useLocale } from "../../ui/app/i18n";
 
 // Where the desktop app lands. The library browser is the real full-window
 // home; the setup wizard is where an unconfigured install begins. (There is no
@@ -50,6 +51,9 @@ startApp();
 
 function App() {
   useRouteRegistry(); // re-render when routes are added or removed
+  // The voice a screen reader picks follows the page's language.
+  const locale = useLocale();
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const path = useRoutePath();
   const route = matchRoute(path);
 

@@ -7,6 +7,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useRef,
   type CSSProperties,
   type ReactNode,
@@ -16,6 +17,7 @@ import { pushModal, type ModalHandle } from "./overlays";
 import { focusFirstIn, inMouseMode, registerFocusable, registerActions } from "./gamepad";
 import { GamepadButtonId } from "./gamepad-buttons";
 import { playSound } from "./sound";
+import { t } from "../../../ui/app/i18n";
 
 export { Navigation, Router } from "./router";
 
@@ -96,6 +98,7 @@ export const Focusable = forwardRef(function Focusable(
   } = props;
 
   const activate = onActivate ?? onClick;
+  const ownId = useId();
 
   // Live snapshot of this Focusable's button hints, read by computeLegend() when
   // it's the focused/hovered target. Kept in a ref so re-registration isn't
@@ -166,6 +169,15 @@ export const Focusable = forwardRef(function Focusable(
         (className ? " " + className : "")
       }
       tabIndex={tabIndex}
+      // A div says nothing to a screen reader. Anything that can be activated
+      // is a button unless the caller says otherwise (tab, switch, menuitem):
+      // `rest` comes after this and wins. A container gets no role.
+      role={activate ? "button" : undefined}
+      aria-disabled={((activate || rest.role) && dimmed) || undefined}
+      // A row that is only read ("group") is not named after its text the way a
+      // button is, and landing on it would say nothing: point it at itself.
+      {...(rest.role === "group" && !rest["aria-label"]
+        ? { id: ownId, "aria-labelledby": rest.id ?? ownId } : null)}
       // A caller's autoFocus is a controller affordance ("start the pad here").
       // With the mouse driving, honouring it lights a control up unprompted, so
       // drop it and let the pointer decide.
@@ -452,6 +464,7 @@ export function ModalRoot({
       // modal uncontrollable and nav leaks to the background.
       className={"desk-modal" + (className ? " " + className : "")}
       role="dialog"
+      aria-modal="true"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
@@ -461,7 +474,7 @@ export function ModalRoot({
       {...rest}
     >
       {!bHideCloseIcon && dismiss ? (
-        <button className="desk-modal-close" onClick={dismiss} type="button">
+        <button className="desk-modal-close" aria-label={t("launch.close")} onClick={dismiss} type="button">
           ✕
         </button>
       ) : null}
@@ -500,7 +513,7 @@ export function Menu({
   [key: string]: any;
 }) {
   return (
-    <div className="desk-menu" {...rest}>
+    <div className="desk-menu" role="menu" {...rest}>
       {label ? <div className="desk-menu-label">{label}</div> : null}
       {children}
     </div>
@@ -524,6 +537,7 @@ export function MenuItem({
   return (
     <button
       type="button"
+      role="menuitem"
       className="desk-menu-item"
       disabled={disabled}
       onClick={() => act?.()}

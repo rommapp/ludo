@@ -330,7 +330,7 @@ export function CancelDownloadButton({ onCancel }: { onCancel: () => void }) {
   const [active, setActive] = useState(false);
   const { armed, press, disarm } = useArmedPress(onCancel);
   return (
-    <Focusable noFocusRing
+    <Focusable noFocusRing aria-label={armed ? t('game.confirmCancel') : t('game.cancelDownload')}
       onActivate={press} onClick={press}
       onFocus={() => setActive(true)} onBlur={() => { setActive(false); disarm(); }}
       onMouseEnter={() => setActive(true)} onMouseLeave={() => { setActive(false); disarm(); }}
@@ -523,10 +523,12 @@ export function useHoldPress(onHold: (() => void) | undefined, onTap: () => void
 
 // `danger` is a filled-danger pill for the delete-confirm step. Pill radius
 // throughout; controller focus paints a brand ring + slight scale.
-export function GameActionButton({ icon, label, onClick, variant = 'surface', accent, disabled, progress, progressColor,
+export function GameActionButton({ icon, label, name, onClick, variant = 'surface', accent, disabled, progress, progressColor,
   onOptionsButton, optionsHint, focusRef, onFocused, onBlurred, onHold, okHint, collapse, expand, height = 44, startFocused }:
   {
     icon: any; label?: string; onClick: () => void;
+    // What an icon-only button does, for screen readers (else okHint is used).
+    name?: string;
     variant?: 'emphasized' | 'surface' | 'danger'; accent?: 'danger'; disabled?: boolean;
     progress?: number | null; progressColor?: string; onOptionsButton?: () => void; optionsHint?: boolean;
     focusRef?: React.MutableRefObject<any>;
@@ -627,7 +629,7 @@ export function GameActionButton({ icon, label, onClick, variant = 'surface', ac
   const ring = variant === 'danger' ? V2.dangerRing : dangerSurface ? V2.danger : V2.brand;
   const glow = active ? { boxShadow: `0 0 0 2px ${ring}` } : {};
   return (
-    <Focusable noFocusRing ref={focusRef}
+    <Focusable noFocusRing ref={focusRef} aria-label={label || name || okHint}
       onActivate={(e: any) => { if (!hold.onActivate(e)) { if (!disabled) onClick(); } }}
       onClick={() => !disabled && onClick()}
       onButtonDown={hold.onButtonDown} onButtonUp={hold.onButtonUp}
@@ -702,7 +704,7 @@ export const V2SearchField = forwardRef(function V2SearchField(
         if (typeof fwdRef === 'function') fwdRef(el);
         else if (fwdRef) (fwdRef as any).current = el;
       }}
-      noFocusRing
+      noFocusRing aria-label={t('nav.search')}
       onActivate={() => {
         const input = wrapperRef.current?.querySelector('input');
         if (input) input.focus();
@@ -742,13 +744,13 @@ export const V2SearchField = forwardRef(function V2SearchField(
           onFocusCapture={() => setFocused(true)}
           onBlurCapture={() => setFocused(false)}
         >
-          <TextField
+          <TextField aria-label={t('nav.search')}
             value={value}
             onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
           />
         </div>
         {value && (
-          <div onClick={() => onChange('')}
+          <div role="button" aria-label={t('kit.clearSearch')} onClick={() => onChange('')}
             style={{
               flexShrink: 0, cursor: 'pointer', color: V2.fgMuted, display: 'flex', alignItems: 'center',
               padding: '0 11px',
@@ -807,7 +809,7 @@ export function V2TextField({ label, value, onChange, password, placeholder, ico
     // halo (V2Focus.field) is the only focus affordance.
     <Focusable
       noFocusRing
-      className="wiz-field"
+      className="wiz-field" aria-label={label || placeholder}
       ref={(el: any) => { wrapperRef.current = el; if (focusRef) focusRef.current = el; }}
       onActivate={enterInput}
       onFocus={() => setFocused(true)} onBlur={leaveInput}
@@ -833,7 +835,7 @@ export function V2TextField({ label, value, onChange, password, placeholder, ico
           onFocusCapture={() => setFocused(true)}
           onBlurCapture={() => setFocused(false)}
         >
-          <TextField
+          <TextField aria-label={label || placeholder}
             value={value}
             bIsPassword={password}
             onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(maxLength != null ? e.target.value.slice(0, maxLength) : e.target.value)}
@@ -882,7 +884,7 @@ export function PairCodeField({ label, value, onChange, onKb, onEnter }:
     // focus box; scrollIntoView lifts the field clear of the on-screen keyboard.
     <Focusable
       noFocusRing
-      className="wiz-field"
+      className="wiz-field" aria-label={label}
       ref={(el: any) => { wrapperRef.current = el; }}
       onActivate={enterInput}
       onFocus={() => setFocused(true)} onBlur={leaveInput}
@@ -905,7 +907,7 @@ export function PairCodeField({ label, value, onChange, onKb, onEnter }:
           onBlurCapture={() => setFocused(false)}
         >
           <div style={{ ...font, whiteSpace: 'pre', pointerEvents: 'none' }}>{cells}</div>
-          <TextField
+          <TextField aria-label={label}
             value={value}
             onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value.slice(0, 9))}
           />
@@ -929,13 +931,20 @@ export function V2SettingsSection({ title, children }: { title: string; children
   );
 }
 
+// What a row says it is to a screen reader: the switch it carries, or plain
+// text to read when it does nothing. Anything else keeps the default (a button).
+function rowA11y(right: any, interactive: boolean): any {
+  if (interactive && right?.type === V2Switch) return { role: 'switch', 'aria-checked': !!right.props.checked };
+  return interactive ? {} : { role: 'group' };
+}
+
 export function V2SettingsRow({ icon, title, subtitle, onClick, right, danger, disabled, bareIcon }:
   { icon?: any; title: any; subtitle?: any; onClick?: () => void; right?: any; danger?: boolean; disabled?: boolean; bareIcon?: boolean }) {
   const { active, highlightHandlers } = useRowHighlight();
   const interactive = !!onClick && !disabled;
   const accent = danger ? V2.danger : V2.brand;
   return (
-    <Focusable noFocusRing
+    <Focusable noFocusRing {...rowA11y(right, !!onClick)}
       onActivate={interactive ? onClick : undefined}
       onClick={interactive ? onClick : undefined}
       {...highlightHandlers}
@@ -1044,8 +1053,8 @@ export function V2StatsSectionBox({ title, icon, children }: { title: string; ic
 // navigation (flow-children), and the pill's own rounded shape as the focus
 // affordance — no box-shadow ring. Used for the update channel and the setup
 // wizard's login/pair switch.
-export function V2Segment({ options, value, onChange, disabled }:
-  { options: { id: string; label: string }[]; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+export function V2Segment({ name, options, value, onChange, disabled }:
+  { name: string; options: { id: string; label: string }[]; value: string; onChange: (v: string) => void; disabled?: boolean }) {
   const opts = options;
   const activeIdx = Math.max(0, opts.findIndex((o) => o.id === value));
   const btnRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -1056,7 +1065,7 @@ export function V2Segment({ options, value, onChange, disabled }:
     if (el) setInd({ left: el.offsetLeft, width: el.offsetWidth });
   }, [activeIdx]);
   return (
-    <Focusable noFocusRing flow-children="horizontal" style={{
+    <Focusable noFocusRing role="radiogroup" aria-label={name} flow-children="horizontal" style={{
       position: 'relative', display: 'flex', flexShrink: 0, gap: '2px', padding: '4px',
       background: V2.surface, border: `1px solid ${V2.borderStrong}`, borderRadius: V2.radiusPill,
       opacity: disabled ? 0.55 : 1,
@@ -1073,7 +1082,7 @@ export function V2Segment({ options, value, onChange, disabled }:
       {opts.map(({ id, label }, i) => {
         const on = activeIdx === i;
         return (
-          <Focusable noFocusRing key={id}
+          <Focusable noFocusRing key={id} role="radio" aria-checked={on}
             onActivate={() => !disabled && onChange(id)}
             onClick={() => !disabled && onChange(id)}
             onFocus={() => setFocusedIdx(i)} onBlur={() => setFocusedIdx(null)}
@@ -1273,7 +1282,7 @@ export function V2CardRow({ icon, title, subtitle, onClick, right, danger, divid
   // sits outside this ring.
   const end = `calc(${V2.radiusCard} - 1px)`;
   return (
-    <Focusable noFocusRing autoFocus={autoFocus}
+    <Focusable noFocusRing autoFocus={autoFocus} {...rowA11y(right, interactive)}
       onActivate={interactive ? onClick : reachable ? () => {} : undefined}
       onClick={interactive ? onClick : undefined}
       {...highlightHandlers}
@@ -1385,7 +1394,7 @@ export function PickerModal({ title, message, children, items, onDismiss, closeM
   useEffect(() => { const t = setTimeout(() => { if (panelRef.current) _forceGamepadFocus(panelRef.current); }, 60); return () => clearTimeout(t); }, []);
   const dismiss = () => { onDismiss?.(); closeModal?.(); };
   return (
-    <ModalRoot bHideCloseIcon onCancel={dismiss} onEscKeypress={dismiss}
+    <ModalRoot aria-label={title} bHideCloseIcon onCancel={dismiss} onEscKeypress={dismiss}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={dismiss}

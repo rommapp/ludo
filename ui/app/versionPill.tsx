@@ -7,7 +7,7 @@
 // single box growing and shrinking: nothing swaps look on the last frame.
 // While open it keeps gamepad focus and takes Up / Down itself.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "./i18n";
 import { Focusable, GamepadButton } from "@ludo/host";
 import { V2 } from "./theme";
@@ -123,6 +123,7 @@ export function VersionPill({ versions, selected, defaultId, onSelect, onOpenCha
   versions: Version[]; selected: number; defaultId?: number;
   onSelect: (romId: number) => void; onOpenChange?: (open: boolean) => void;
 }) {
+  const uid = useId();
   const [open, setOpenState] = useState(false);
   const [hi, setHi] = useState(0);
   // Only a pointer that really moved may take the highlight: Chromium also
@@ -189,7 +190,9 @@ export function VersionPill({ versions, selected, defaultId, onSelect, onOpenCha
       position: 'relative', flex: 'none', height: '44px', width: `${closedW}px`,
       transition: `width ${DUR} ${EASE}`,
     }}>
-      <Focusable noFocusRing ref={boxRef}
+      <Focusable noFocusRing ref={boxRef} role="combobox" aria-haspopup="listbox" aria-expanded={open}
+        aria-label={`${t('tile.versions')}, ${[sel?.name, chips[selIdx]?.letters, chips[selIdx]?.tag].filter(Boolean).join(', ')}`}
+        aria-controls={uid} aria-activedescendant={open ? `${uid}-${hi}` : undefined}
         onActivate={toggle}
         onOKActionDescription={open ? t('pill.pickVersion') : t('pill.chooseVersion')}
         onCancelButton={open ? () => setOpen(false) : undefined}
@@ -223,9 +226,9 @@ export function VersionPill({ versions, selected, defaultId, onSelect, onOpenCha
           <Line v={sel} chip={chips[selIdx]} lead={<Mdi d={MDI.cards} size={16} />} arrow={open ? 'up' : 'down'}
             compact={!active && !open} />
         </div>
-        <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+        <div role="listbox" id={uid} style={{ borderTop: '1px solid rgba(255,255,255,0.08)' }}>
           {versions.map((v, i) => (
-            <div key={v.rom_id}
+            <div key={v.rom_id} id={`${uid}-${i}`} role="option" aria-selected={i === selIdx}
               onMouseDown={(e) => e.preventDefault()}
               onMouseMove={(e) => {
                 const at = `${e.screenX},${e.screenY}`;

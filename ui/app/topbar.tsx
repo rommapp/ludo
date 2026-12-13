@@ -121,7 +121,7 @@ export function NavLaunchButton({ iconSrc, label, onActivate }:
   { iconSrc: string | null; label?: string; onActivate: () => void }) {
   const [active, setActive] = useState(false);
   return (
-    <Focusable noFocusRing data-nav-id="launch-retrodeck"
+    <Focusable noFocusRing data-nav-id="launch-retrodeck" aria-label={label || 'RetroDECK'}
       onActivate={onActivate} onClick={onActivate}
       onFocus={() => setActive(true)} onBlur={() => setActive(false)}
       onMouseEnter={() => setActive(true)} onMouseLeave={() => setActive(false)}
@@ -338,7 +338,7 @@ export function V2NavBar({ active, onTab, activeRef, chrome, onLaunchRd }:
             column-nearest tab) rather than on the side clusters — matching the
             Deck, where Up into the nav always lands on a nav tab. Harmless on the
             Deck (just an extra class). */}
-        <Focusable noFocusRing className="shim-topnav" flow-children="horizontal" style={{
+        <Focusable noFocusRing role="tablist" className="shim-topnav" flow-children="horizontal" style={{
           position: 'relative', display: 'flex', gap: '2px', padding: '4px',
           background: V2.surface, border: `1px solid ${V2.borderStrong}`, borderRadius: V2.radiusPill,
         }}>
@@ -356,7 +356,7 @@ export function V2NavBar({ active, onTab, activeRef, chrome, onLaunchRd }:
           {tabs.map(({ id, label, Icon }, i) => {
             const on = active === id;
             return (
-              <Focusable noFocusRing key={id} data-nav-id={`tab:${id}`} ref={on && activeRef ? activeRef : undefined}
+              <Focusable noFocusRing key={id} role="tab" aria-selected={on} data-nav-id={`tab:${id}`} ref={on && activeRef ? activeRef : undefined}
                 className={on ? 'shim-navtab-active' : undefined}
                 onActivate={() => onTab(id)} onClick={() => onTab(id)}
                 onFocus={() => setFocusedIdx(i)} onBlur={() => setFocusedIdx(null)}
@@ -490,7 +490,7 @@ export function UserMenuModal({ username, role, avatar, closeModal }:
   };
 
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={t('common.account')} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}
@@ -590,7 +590,7 @@ export function CollectionActionsModal({ title, isCollection, isVirtual, isLocal
   const syncDisabled = syncing || missing === 0;
   const removeDisabled = downloaded === 0;
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={title} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}
@@ -732,7 +732,8 @@ export function DownloadChip({ count, pct }: { count: number; pct: number | null
   const [active, setActive] = useState(false);
   const open = () => libNavigate("/romm-sync-downloads");
   return (
-    <Focusable noFocusRing data-nav-id="downloads-chip" onActivate={open} onClick={open}
+    <Focusable noFocusRing data-nav-id="downloads-chip"
+      aria-label={[t('downloads.title'), count, pct != null && `${Math.round(pct)}%`].filter(Boolean).join(', ')} onActivate={open} onClick={open}
       onFocus={() => setActive(true)} onBlur={() => setActive(false)}
       onMouseEnter={() => setActive(true)} onMouseLeave={() => setActive(false)}
       style={{
@@ -771,7 +772,8 @@ export function UserPill({ username, role, avatar, glimpse = true }:
     <UserMenuModal username={username} role={role} avatar={avatar} />,
   );
   return (
-    <Focusable noFocusRing data-nav-id="account" onActivate={openMenu} onClick={openMenu}
+    <Focusable noFocusRing data-nav-id="account" aria-haspopup="dialog"
+      aria-label={label ? `${t('common.account')}, ${label}` : t('common.account')} onActivate={openMenu} onClick={openMenu}
       onFocus={() => setActive(true)} onBlur={() => setActive(false)}
       onMouseEnter={() => setActive(true)} onMouseLeave={() => setActive(false)}
       style={{

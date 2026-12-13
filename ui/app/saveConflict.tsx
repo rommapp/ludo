@@ -100,7 +100,7 @@ export function SaveConflictPrompt({ conflict, onAnswer, closeModal }: {
   const by = gap(conflict.local.updated_at, conflict.server.updated_at);
 
   return (
-    <ModalRoot bHideCloseIcon onCancel={() => answer('later')} onEscKeypress={() => answer('later')}
+    <ModalRoot aria-label={t('conflict.title')} bHideCloseIcon onCancel={() => answer('later')} onEscKeypress={() => answer('later')}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => answer('later')}

@@ -91,7 +91,7 @@ export function BiosPage() {
       onCancelButton={() => libBack("/romm-sync-library")}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('grid.firmwareBios')}</div>
       </div>
 
@@ -263,7 +263,7 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
     : fw.installed ? t('bios.firmwareUnknown', { count: fw.installed })
     : t('bios.firmwareNotInstalled');
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}>
+    <ModalRoot aria-label={`BIOS · ${row?.platform_name || row?.name || platformName || ''}`} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}>
       <Focusable noFocusRing style={{
         position: 'fixed', inset: MODAL_SCRIM_INSET, display: 'flex', alignItems: 'center', justifyContent: 'center',
         // Keep clear of Steam's status bar on the Deck: this panel is tall enough
@@ -346,7 +346,7 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
                       would otherwise stretch edge to edge, which reads as a
                       progress bar rather than a two-way choice. */}
                   <div style={{ display: 'flex' }}>
-                    <V2Segment
+                    <V2Segment name={t('addons.updatesAndDlc')}
                       options={[{ id: 'extcontent', label: t('bios.folderMode') },
                                 { id: 'nand', label: t('bios.nandMode') }]}
                       value={addOn?.mode || 'extcontent'}

@@ -131,7 +131,7 @@ function TopGameRow({ g, color, month, first, last, onOpenGame }: { g: any; colo
 function Badge({ u, selected, onFocus }: { u: any; selected: boolean; onFocus: () => void }) {
   const [focused, setFocused] = useState(false);
   return (
-    <Focusable noFocusRing onActivate={onFocus} onClick={onFocus}
+    <Focusable noFocusRing aria-label={u.title} onActivate={onFocus} onClick={onFocus}
       onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)} style={{
         width: '52px', height: '52px', borderRadius: '8px', overflow: 'hidden', flexShrink: 0, cursor: 'pointer',
         background: V2.coverPlaceholder, border: `2px solid ${selected ? V2.brand : 'transparent'}`,
@@ -437,7 +437,7 @@ export function RecapModal({ month: first, closeModal }: { month: string; closeM
   useEffect(() => { const t = setTimeout(() => { if (panelRef.current) _forceGamepadFocus(panelRef.current); }, 60); return () => clearTimeout(t); }, []);
   const close = () => closeModal?.();
   return (
-    <ModalRoot bHideCloseIcon onCancel={close} onEscKeypress={close}
+    <ModalRoot aria-label={t('recap.yourMonth')} bHideCloseIcon onCancel={close} onEscKeypress={close}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={close}

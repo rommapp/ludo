@@ -208,7 +208,7 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
   ];
 
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={t('eden.dlcLoads')} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}

@@ -1141,5 +1141,13 @@
   "notif.gamesProgress": "{{loaded}} of {{total}} games",
   "pairing.qrLabel": "Pairing QR code",
   "services.selectThisFolder": "Select this folder",
-  "bios.complete": "complete"
+  "bios.complete": "complete",
+  "kit.clearSearch": "Clear search",
+  "play.previousMonth": "Previous month",
+  "play.nextMonth": "Next month",
+  "home.hideRecap": "Hide this recap",
+  "shots.previous": "Previous screenshot",
+  "stats.sortBy": "Sort by",
+  "updates.channelName": "Update channel",
+  "shots.next": "Next screenshot"
 }

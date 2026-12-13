@@ -102,11 +102,11 @@ function Calendar({ days }: { days: Record<string, [number, number]> }) {
   return (
     <div style={{ flex: 1, minWidth: 0 }}>
       <Focusable flow-children="horizontal" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-        <GameActionButton icon={<FaChevronLeft size={11} />} onClick={() => shift(-1)} />
+        <GameActionButton name={t('play.previousMonth')} icon={<FaChevronLeft size={11} />} onClick={() => shift(-1)} />
         <span style={{ flex: 1, textAlign: 'center', fontSize: '13px', fontWeight: 700 }}>
           {month.toLocaleDateString(dateLocale(), { month: 'long', year: 'numeric' })}
         </span>
-        <GameActionButton icon={<FaChevronRight size={11} />} onClick={() => shift(1)} disabled={isCurrent} />
+        <GameActionButton name={t('play.nextMonth')} icon={<FaChevronRight size={11} />} onClick={() => shift(1)} disabled={isCurrent} />
       </Focusable>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '4px' }}>{cells}</div>
     </div>
@@ -642,7 +642,7 @@ export function PlayTimePage() {
     }}
       style={{ maxWidth: '1200px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={back} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={back} />
         {!recap && <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{title}</div>}
         {/* The recap's month carousel takes the title's place, centred on the
             page: the spacer after it mirrors the Back button, as the library

@@ -143,7 +143,7 @@ function PlatformActionsModal({ label, slug, count, downloaded, resyncing, onSyn
     downloaded ? `${downloaded.toLocaleString()}${t('grid.downloadedSuffix')}` : '',
   ].filter(Boolean).join('  ·  ');
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={label} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}
@@ -786,6 +786,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
   // focus with a live footer legend but no visible selection).
   return (
     <Focusable noFocusRing className="romm-gt-wrap" data-nav-id={`game:${game.rom_id}`}
+      aria-label={[game.name, dl && t('tile.downloaded'), syncing && t('tile.syncing')].filter(Boolean).join(', ')}
       {...({ focusable: focusable !== false } as any)}
       ref={setRefs}
       onActivate={(e: any) => {
@@ -1325,6 +1326,7 @@ export const CollectionTile = memo(function CollectionTile({ group, onOpen, focu
   };
   return (
     <Focusable noFocusRing className="romm-ct-wrap" data-nav-id={`collection:${group.key}`}
+      aria-label={`${group.label}, ${t('grid.games', { count: group.count })}`}
       {...({ focusable: focusable !== false } as any)}
       ref={setRefs}
       onClick={() => onOpen(group)}
@@ -1491,6 +1493,7 @@ export const PlatformTile = memo(function PlatformTile({ group, onOpen, focusRef
 
   return (
     <Focusable noFocusRing className="romm-ptile-wrap" data-nav-id={`platform:${group.key}`}
+      aria-label={`${group.label}, ${t('grid.games', { count: group.count })}`}
       {...({ focusable: focusable !== false } as any)}
       ref={setRefs}
       onActivate={onActivate} onClick={() => onOpen(group)}

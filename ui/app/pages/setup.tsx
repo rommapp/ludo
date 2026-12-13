@@ -46,7 +46,7 @@ export function withScheme(url: string, scheme: string): string {
 function SchemeChip({ scheme, active, onPick }: { scheme: string; active: boolean; onPick: () => void }) {
   const [focused, setFocused] = useState(false);
   return (
-    <Focusable noFocusRing onActivate={onPick} onClick={onPick}
+    <Focusable noFocusRing aria-pressed={active} onActivate={onPick} onClick={onPick}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={{
       display: 'inline-flex', alignItems: 'center', padding: '3px 10px',
       background: focused ? 'rgba(139,116,232,0.30)' : active ? 'rgba(139,116,232,0.16)' : V2.surface,
@@ -282,7 +282,7 @@ function FolderActionsModal({ label, current, def, isDefault, onChoose, onReset,
   }, []);
   const act = (f: () => void) => { closeModal?.(); f(); };
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={label} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}
@@ -910,7 +910,7 @@ export function SetupWizard() {
                   cycle the mode. */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                 <Bumper label="L1" />
-                <V2Segment
+                <V2Segment name={t('wizard.connectToRomm')}
                   options={[{ id: 'qr', label: t('wizard.scanQr') }, { id: 'pair', label: t('wizard.pairCode') }, { id: 'login', label: t('wizard.usernamePassword') }]}
                   value={mode}
                   onChange={(m) => { setMode(m as WizMode); setTestResult(null); }}

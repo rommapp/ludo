@@ -105,7 +105,7 @@ export function EmulatorsPage() {
       onCancelButton={() => libBack("/romm-sync-settings")}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('folders.emulators')}</div>
       </div>
       <V2SettingsSection title={t('addons.installedHeading')}>
@@ -140,7 +140,7 @@ export function EmulatorBuildModal({ builds, selected, name, onPick, closeModal 
   const act = (path: string) => { closeModal?.(); onPick(path); };
   const auto = builds.find((b) => b.current);
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={name} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}

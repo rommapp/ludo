@@ -498,7 +498,7 @@ export function EmulatorBanner() {
                     : <FaCheck size={14} />} />
                 {/* Review it instead: Settings ▸ Folders shows every path and
                     what each would become. */}
-                <GameActionButton variant="surface" onClick={() => libNavigate('/romm-sync-settings')}
+                <GameActionButton name={t('common.settings')} variant="surface" onClick={() => libNavigate('/romm-sync-settings')}
                   icon={<FaChevronRight size={15} />} />
               </>
             ) : (
@@ -507,7 +507,7 @@ export function EmulatorBanner() {
                   <GameActionButton variant="emphasized" onClick={startEmulatorInstall}
                     label={t('emu.installRetroArch', { name: advice.name })} icon={<FaDownload size={14} />} />
                 )}
-                <GameActionButton variant="surface" onClick={() => libNavigate('/romm-sync-cores')}
+                <GameActionButton name={t('cores.title')} variant="surface" onClick={() => libNavigate('/romm-sync-cores')}
                   icon={<FaChevronRight size={15} />} />
               </>
             )}
@@ -573,7 +573,7 @@ function RecapBannerStrip({ r, name, open, done }: BannerProps) {
         </div>
         <Focusable noFocusRing flow-children="horizontal" style={{ position: 'relative', display: 'flex', gap: '8px', flexShrink: 0 }}>
           <GameActionButton variant="emphasized" onClick={open} label={t('home.seeRecap')} icon={<FaChevronRight size={14} />} />
-          <GameActionButton variant="surface" onClick={done} icon={<FaTimes size={14} />} />
+          <GameActionButton name={t('home.hideRecap')} variant="surface" onClick={done} icon={<FaTimes size={14} />} />
         </Focusable>
       </div>
     </div>
@@ -2503,7 +2503,7 @@ export function LibraryGamesPage() {
                       color: V2.fgMuted, opacity: 0.5, fontSize: '13px',
                     }}>·</span>
                   ),
-                  <Focusable noFocusRing key={g.key} ref={sel ? selSlotRef : undefined}
+                  <Focusable noFocusRing key={g.key} aria-current={sel ? 'true' : undefined} ref={sel ? selSlotRef : undefined}
                     onActivate={() => jumpTo(g)} onClick={() => jumpTo(g)}
                     onFocus={() => setFocSlot(g.key)} onBlur={() => setFocSlot((k) => (k === g.key ? null : k))}
                     style={{

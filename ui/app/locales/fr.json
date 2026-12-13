@@ -1141,5 +1141,13 @@
   "notif.gamesProgress": "{{loaded}} jeux sur {{total}}",
   "pairing.qrLabel": "Code QR d'appairage",
   "services.selectThisFolder": "Sélectionner ce dossier",
-  "bios.complete": "complet"
+  "bios.complete": "complet",
+  "kit.clearSearch": "Effacer la recherche",
+  "play.previousMonth": "Mois précédent",
+  "play.nextMonth": "Mois suivant",
+  "home.hideRecap": "Masquer ce récapitulatif",
+  "shots.previous": "Capture précédente",
+  "stats.sortBy": "Trier par",
+  "updates.channelName": "Canal de mise à jour",
+  "shots.next": "Capture suivante"
 }

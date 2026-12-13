@@ -173,7 +173,7 @@ function ProfileCard({ profile, onPick, onManage, cardRef, index, chosen, managi
   // behind it, so the highlight doesn't drop out and come back on return.
   const hot = focused || managing;
   return (
-    <Focusable noFocusRing ref={cardRef} onActivate={onPick} onClick={onPick}
+    <Focusable noFocusRing ref={cardRef} aria-current={profile.current ? 'true' : undefined} onActivate={onPick} onClick={onPick}
       className={`pf-card${chosen ? ' pf-chosen' : ''}`} data-pid={profile.id}
       onSecondaryButton={onManage} onSecondaryActionDescription={t('profiles.manage')}
       onFocus={() => setHot(true)} onBlur={() => setHot(false)}
@@ -434,7 +434,7 @@ export function ProfilePickerModal({ closeModal, embedded, onLeaving, solid }:
       </Focusable>
     );
   return embedded ? body : (
-    <ModalRoot bHideCloseIcon onCancel={close} onEscKeypress={close}
+    <ModalRoot aria-label={t('profiles.whosPlaying')} bHideCloseIcon onCancel={close} onEscKeypress={close}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">{body}</ModalRoot>
   );
 }
@@ -494,7 +494,7 @@ function ProfileManageModal({ profile, accounts, profiles, onChanged, onPick, on
   const ownerName = (id: string | null) => profiles.find((p) => p.id === id)?.name;
 
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={profile.name} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}

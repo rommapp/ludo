@@ -292,7 +292,7 @@ function V2TabNav({ tabs, active, onTab }:
     // Bumper hints render beside the strip), so the dpad walks straight from
     // the action buttons into the tab CONTENT without stepping through pills.
     // The labels stay clickable for touch/mouse.
-    <div ref={stripRef} onScroll={measure} style={{
+    <div ref={stripRef} role="tablist" onScroll={measure} style={{
       position: 'relative', display: 'flex', gap: '2px', borderBottom: `1px solid ${V2.borderStrong}`,
       overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none',
       maskImage: mask, WebkitMaskImage: mask,
@@ -300,7 +300,7 @@ function V2TabNav({ tabs, active, onTab }:
       {tabs.map((t, i) => {
         const on = active === t.id;
         return (
-          <div key={t.id} onClick={() => onTab(t.id)} ref={(el) => { refs.current[i] = el; }}
+          <div key={t.id} role="tab" aria-selected={on} onClick={() => onTab(t.id)} ref={(el) => { refs.current[i] = el; }}
             style={{
               padding: '8px 18px', fontSize: '13px', cursor: 'pointer',
               whiteSpace: 'nowrap', flexShrink: 0,
@@ -493,7 +493,7 @@ function ReadOnlyCard({ focusable, style, children }:
   const [focused, setFocused] = useState(false);
   if (!focusable) return <div style={style}>{children}</div>;
   return (
-    <Focusable noFocusRing onActivate={() => {}}
+    <Focusable noFocusRing role="group" onActivate={() => {}}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={{ ...style, transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
         // Both branches: a borderColor present only while focused is dropped by
@@ -1158,7 +1158,7 @@ export function AchievementsTab({ achievements }: { achievements: Achievement[] 
     }
     const focused = filterFocus === key;
     return (
-      <Focusable noFocusRing
+      <Focusable noFocusRing aria-pressed={active}
         key={key}
         onActivate={onClick}
         onClick={onClick}
@@ -1230,7 +1230,7 @@ export function AchievementsTab({ achievements }: { achievements: Achievement[] 
           // rows unreachable by the controller (Down dead-ended at the filters).
           const dim = a.earned ? 1 : 0.55;
           return (
-            <Focusable noFocusRing key={a.ra_id ?? i} onActivate={() => { }} className="romm-row ach-fade" style={{
+            <Focusable noFocusRing role="group" key={a.ra_id ?? i} onActivate={() => { }} className="romm-row ach-fade" style={{
               display: 'grid', gridTemplateColumns: '52px 1fr auto', gap: '14px', alignItems: 'center',
               padding: '10px 14px', borderRadius: V2.radiusMd,
               '--ach-i': Math.min(i, 12) + 2,
@@ -1306,7 +1306,7 @@ export function RestoreModal({ romId, entry, shotUri, onDone, closeModal }: {
   const meta = [slotLabel(entry), entry.device || '', fmtHistSize(entry.size_bytes)].filter(Boolean).join(' · ');
 
   return (
-    <ModalRoot bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={isState ? t('restore.state') : t('restore.save')} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing
         className="romm-ui"

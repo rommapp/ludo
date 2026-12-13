@@ -46,7 +46,7 @@ export function PlatformStatRow({ p, total }: { p: PlatStat; total: number }) {
   // row registers as a gamepad nav target. No JS focus state or inline border —
   // that's what left a stray border on blur.
   return (
-    <Focusable noFocusRing onActivate={() => { }} className="romm-row" style={{
+    <Focusable noFocusRing role="group" onActivate={() => { }} className="romm-row" style={{
       display: 'grid', gridTemplateColumns: 'auto 1fr auto', columnGap: '14px', rowGap: '12px',
       alignItems: 'center', padding: '12px 14px', borderRadius: V2.radiusMd,
     }}>
@@ -132,7 +132,7 @@ export function StatsPage() {
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 80px' }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-        <GameActionButton icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
+        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-library")} />
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('stats.title')}</div>
       </div>
 
@@ -155,7 +155,7 @@ export function StatsPage() {
             </div>
             {/* Same segmented pill control as the update channel / setup switch. */}
             <div style={{ marginLeft: 'auto' }}>
-              <V2Segment options={sortItems} value={sort} onChange={(v) => setSort(v as any)} />
+              <V2Segment name={t('stats.sortBy')} options={sortItems} value={sort} onChange={(v) => setSort(v as any)} />
             </div>
           </Focusable>
 
