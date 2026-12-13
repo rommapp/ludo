@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from . import sigil_saves
+from .platform_extensions import ALIASES
 
 # Platforms sigil can sync whose RetroArch cores keep a single <stem>.srm.
 PLATFORMS = {'n64', 'psx', 'ps1', 'ps', 'saturn', 'segacd', 'dreamcast', 'gb', 'gbc'}
@@ -32,6 +33,31 @@ def needs_conversion(file_name, emulator_tag, platform, core):
     if tag and tag != core and (tag in _FOREIGN or tag.endswith('_standalone')):
         return True
     return Path(file_name or '').suffix.lower() != '.srm'
+
+
+# Consoles whose every RetroArch core reads its battery save from <stem>.srm and
+# nothing else. Elsewhere (standalone mGBA, flash carts, cartridge dumpers) the
+# same raw bytes are called ".sav", and under that name the core never sees
+# them. Not every console belongs here: melonDS reads a ".sav" of its own, and
+# Nestopia keeps a Famicom Disk System disk's writes in one.
+# Spelled as platform_extensions folds them.
+SRM_ONLY = {'gb', 'gbc', 'gba', 'nes', 'snes', 'genesis', '32x', 'sms', 'gg', 'vb'}
+
+
+def reads_only_srm(platform, content_path=None):
+    """Whether a ".sav" for this game is a ".srm" under another name."""
+    slug = str(platform or '').lower()
+    return (ALIASES.get(slug, slug) in SRM_ONLY
+            and Path(content_path or '').suffix.lower() not in ('.fds', '.qd'))
+
+
+def srm_name(file_name, platform, content_path=None):
+    """``file_name`` as the core reads it: ".sav" becomes ".srm" where the
+    console's cores only read the latter, anything else is unchanged."""
+    path = Path(file_name)
+    if path.suffix.lower() == '.sav' and reads_only_srm(platform, content_path):
+        return path.stem + '.srm'
+    return file_name
 
 
 _PS1_CARD = 128 * 1024

@@ -15489,7 +15489,15 @@ class AutoSyncManager:
                         found.append(f)
             if not found:
                 return ''
-            newest = max(found, key=lambda f: f.stat().st_mtime)
+            # A ".sav" here is the ".srm" under a name the core never reads (a
+            # cartridge dump, or a download by an older Ludo). The two are one
+            # save, but the core may since have started a new game in the .srm:
+            # an empty one never wins, and the loser is kept, not deleted.
+            srm_only = save_convert.reads_only_srm(_platform_of(game), local_path)
+            pool = found
+            if srm_only and any(f.suffix.lower() == '.sav' for f in found):
+                pool = [f for f in found if not _is_blank_save(f)] or found
+            newest = max(pool, key=lambda f: f.stat().st_mtime)
 
             core_dir = None
             if core_name:
@@ -15514,9 +15522,12 @@ class AutoSyncManager:
             else:
                 target_dir = core_dir if (mode == 'core' and core_dir) else base
             target_dir.mkdir(parents=True, exist_ok=True)
-            dest = target_dir / newest.name
+            dest = target_dir / (save_convert.srm_name(newest.name, _platform_of(game), local_path)
+                                 if srm_only else newest.name)
+            if srm_only:
+                self._set_aside_sav_rivals(found, newest)
             moved = False
-            if newest.parent != target_dir:
+            if newest != dest:
                 shutil.copy2(newest, dest)
                 moved = True
             for f in found:
@@ -15536,6 +15547,26 @@ class AutoSyncManager:
             self.log(f"⚠️ Could not reconcile saves for "
                      f"{game.get('name', 'this game')}: {e}")
             return ''
+
+    def _set_aside_sav_rivals(self, found, winner):
+        """Copy to ``<name>.local-<time>`` each file that differs from
+        ``winner`` across the .sav/.srm divide, before it is replaced.
+
+        Two names for one save drift apart without either being a stale copy:
+        the player's progress in one, a game the core started anew in the
+        other. Only which is newer is known, so the other stays recoverable.
+        A failure raises, so the caller stops before it deletes anything.
+        """
+        ext = winner.suffix.lower()
+        data = winner.read_bytes()
+        for f in found:
+            if (f == winner or {f.suffix.lower(), ext} != {'.sav', '.srm'}
+                    or _is_blank_save(f) or f.read_bytes() == data):
+                continue
+            stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+            kept = f.with_name(f.name + f'.local-{stamp}')
+            shutil.copy2(f, kept)
+            self.log(f"📁 {f.name} differs from {winner.name}; kept as {kept.name}")
 
     # <stem>.state, .state1..., .state.auto, plus the .png screenshot RomM
     # stores alongside each one.
@@ -19293,7 +19324,10 @@ class AutoSyncManager:
         if _is_vmu_save(converted):
             return converted
         stem = self._local_save_stem(rom_id, server_file_name, game)
-        return stem + Path(converted).suffix if stem is not None else None
+        if stem is None:
+            return None
+        return save_convert.srm_name(stem + Path(converted).suffix, _platform_of(game),
+                                     (game or {}).get('local_path'))
 
     def _upload_name(self, rom_id, path, slot):
         """The name a save is uploaded under, or None for its own.
