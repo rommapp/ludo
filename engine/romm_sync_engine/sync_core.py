@@ -10696,7 +10696,9 @@ class RetroArchInterface:
         outside RetroArch's configured libretro_directory, the overlay points
         libretro_directory at the core's folder: RetroArch up to 1.22.2 then
         has no core_info for the running core and segfaults answering our
-        GET_STATUS (fixed upstream in libretro/RetroArch#18585).
+        GET_STATUS (fixed upstream in libretro/RetroArch#18585). A core
+        without a usable .info file crashes it the same way, see
+        `_info_dir_override`.
 
         Lives in RetroArch's own config directory rather than Ludo's: the
         flatpak can always read its own tree, while $HOME/.config/ludo depends
@@ -10710,6 +10712,9 @@ class RetroArchInterface:
                 return ''
             cfg_dir = Path(cfg_dir)
             cfg_dir.mkdir(parents=True, exist_ok=True)
+            # First, so what follows reads the user's settings and not a past
+            # overlay's, left there by a session whose end we never saw.
+            self.restore_overlaid_settings()
             overlay = cfg_dir / 'ludo-launch.cfg'
             lines = ['# Written by Ludo before each launch. RetroArch layers this',
                      '# over its own configuration for this session only.',
@@ -10721,6 +10726,9 @@ class RetroArchInterface:
             core_dir = self._core_dir_override(core_path)
             if core_dir:
                 lines.append(f'libretro_directory = "{core_dir}"')
+            info_dir = self._info_dir_override(core_path, cfg_dir)
+            if info_dir:
+                lines.append(f'libretro_info_path = "{info_dir}"')
             combo = self._menu_toggle_combo()
             if combo:
                 lines.append(f'input_menu_toggle_gamepad_combo = "{combo}"')
@@ -10755,6 +10763,7 @@ class RetroArchInterface:
     # retroarch.cfg's — every profile's — and a sandbox's system folder stuck.
     # Network commands and save sorting are left: Ludo wants those permanent.
     OVERLAY_RESTORE_KEYS = ('system_directory', 'libretro_directory',
+                            'libretro_info_path',
                             'input_menu_toggle_gamepad_combo',
                             'savefile_directory', 'savestate_directory',
                             'savestate_auto_save', 'savestate_auto_load')
@@ -10785,10 +10794,6 @@ class RetroArchInterface:
                 if key in self.OVERLAY_RESTORE_KEYS:
                     overlaid[key] = self._cfg_line_value(line)
             record = Path(cfg_dir) / self.OVERLAY_RESTORE_FILE
-            # A record left by a session we never saw end still holds the true
-            # originals; the cfg may already carry that session's values.
-            if record.exists():
-                self.restore_overlaid_settings()
             originals = self._cfg_raw_lines(Path(cfg_dir) / 'retroarch.cfg', overlaid)
             entries = {k: {'overlay': v, 'original': originals.get(k)}
                        for k, v in overlaid.items()
@@ -10861,6 +10866,86 @@ class RetroArchInterface:
             return str(core_dir)
         except Exception:
             return ''
+
+    _INFO_SYSTEMID = re.compile(r'^\s*systemid\s*=\s*"?[^"\s]', re.M)
+
+    def _info_dir_override(self, core_path, cfg_dir):
+        """A folder of .info files to launch with when RetroArch's own has none
+        for this core, or one without a systemid; else ''.
+
+        RetroArch up to 1.22.2 answers GET_STATUS with the core's systemid and
+        segfaults when there is none. The Flatpak reads .info files from its
+        read-only /app/share/libretro/info, as old as the Flatpak itself, so a
+        core added since (rpcs3) crashed seconds into the game.
+
+        The folder holds RetroArch's own files with the cached buildbot bundle
+        over them. It never waits on the network: without a bundle the core
+        gets a minimal file.
+        """
+        if not core_path:
+            return ''
+        try:
+            name = re.sub(r'\.[^.]+$', '', Path(core_path).name) + '.info'
+            own = self._configured_info_dir(cfg_dir)
+            info = own / name if own else None
+            if info and info.is_file() and self._INFO_SYSTEMID.search(
+                    info.read_text(encoding='utf-8', errors='replace')):
+                # A cache from before the file arrived still lists the core
+                # without a systemid, and RetroArch trusts it over the file.
+                cache = own / 'core_info.cache'
+                if cache.is_file() and cache.stat().st_mtime < info.stat().st_mtime:
+                    cache.unlink()
+                return ''
+
+            files = {}
+            if own and own.is_dir():
+                for f in own.glob('*_libretro.info'):
+                    files[f.name] = f.read_bytes()
+            bundle = self._info_bundle()
+            if bundle:
+                import zipfile
+                try:
+                    with zipfile.ZipFile(bundle) as z:
+                        for member in z.namelist():
+                            if member.endswith('_libretro.info'):
+                                files[member.rsplit('/', 1)[-1]] = z.read(member)
+                except Exception as e:
+                    print(f"⚠️  Could not read the libretro core info bundle: {e}")
+            core = name[:-len('.info')].replace('_libretro', '')
+            files.setdefault(name, f'display_name = "{core}"\n'.encode())
+
+            target = Path(cfg_dir) / 'ludo-info'
+            target.mkdir(parents=True, exist_ok=True)
+            changed = False
+            for fname, data in files.items():
+                if not self._INFO_SYSTEMID.search(data.decode('utf-8', 'replace')):
+                    stem = fname[:-len('_libretro.info')] if \
+                        fname.endswith('_libretro.info') else core
+                    data = data.rstrip() + f'\nsystemid = "{stem}"\n'.encode()
+                dest = target / fname
+                if not dest.is_file() or dest.read_bytes() != data:
+                    dest.write_bytes(data)
+                    changed = True
+            if changed:
+                (target / 'core_info.cache').unlink(missing_ok=True)
+            return str(target)
+        except Exception as e:
+            print(f"⚠️  Could not prepare the core info files: {e}")
+            return ''
+
+    def _configured_info_dir(self, cfg_dir):
+        """Where RetroArch reads .info files, as seen from outside a Flatpak."""
+        setting = (self.get_retroarch_config_setting('libretro_info_path', '') or '').strip()
+        if setting in ('', 'default'):
+            # What the Flatpak's bundled config sets on its first start.
+            setting = ('/app/share/libretro/info'
+                       if 'org.libretro.RetroArch' in str(self.retroarch_executable or '')
+                       else 'info')
+        path = Path(setting.lstrip(':').lstrip('/\\') if setting.startswith(':')
+                    else setting).expanduser()
+        if not path.is_absolute():
+            path = Path(cfg_dir) / path
+        return self._host_path(path)
 
     @staticmethod
     def _retrodeck_sandbox_core(core_path):
@@ -12503,12 +12588,11 @@ class RetroArchInterface:
                 if not cfg_dir:
                     return
                 info_dir = cfg_dir / 'info'
-            info_dir = Path(info_dir)
-            if not info_dir.is_dir() or not os.access(info_dir, os.W_OK):
-                return
-
+            # Fetched even when it can't go into RetroArch's folder (a Flatpak's
+            # is read-only): _info_dir_override launches from the cached copy.
             bundle = self._info_bundle(fetch=True)
-            if not bundle:
+            info_dir = Path(info_dir)
+            if not bundle or not info_dir.is_dir() or not os.access(info_dir, os.W_OK):
                 return
 
             import zipfile
@@ -12518,6 +12602,7 @@ class RetroArchInterface:
                                if m.rsplit('/', 1)[-1] == name), None)
                 if member:
                     (info_dir / name).write_bytes(z.read(member))
+                    (info_dir / 'core_info.cache').unlink(missing_ok=True)
         except Exception:
             pass
 

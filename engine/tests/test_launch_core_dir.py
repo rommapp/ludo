@@ -10,9 +10,11 @@ found, and that ludo-launch.cfg points libretro_directory at the launched
 core's folder exactly when it differs from the configured one.
 """
 
+import os
 import pathlib
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -84,6 +86,62 @@ def check_overlay(d):
           overlay_dir_line(make_ra(cfg, str(distro)), None), None)
 
 
+def check_info(d):
+    """A core RetroArch has no usable .info for launches with one that is."""
+    cfg = Path(d) / 'cfg'
+    cores, info = cfg / 'cores', Path(d) / 'app-info'
+    for p in (cores, info):
+        p.mkdir(parents=True)
+    (info / 'snes9x_libretro.info').write_text('systemid = "super_nes"\n')
+    (info / 'qemu_libretro.info').write_text('display_name = "QEMU"\n')
+    bundle = Path(d) / 'info.zip'
+    with zipfile.ZipFile(bundle, 'w') as z:
+        z.writestr('rpcs3_libretro.info', 'corename = "RPCS3"\nsystemid = "playstation3"\n')
+
+    ra = make_ra(cfg, str(cores))
+    ra.get_retroarch_config_setting = lambda key, default=None: {
+        'libretro_directory': str(cores), 'libretro_info_path': str(info)}.get(key, default)
+    ra._info_bundle = lambda fetch=False: bundle
+
+    def launch(core):
+        text = Path(ra._launch_overlay_config(str(cores / f'{core}_libretro.so'))).read_text()
+        return next((l for l in text.splitlines() if l.startswith('libretro_info_path')), None)
+
+    own = cfg / 'ludo-info'
+    line = f'libretro_info_path = "{own}"'
+    check('known core -> own info folder kept', launch('snes9x'), None)
+    (info / 'core_info.cache').write_text('{}')
+    os.utime(info / 'core_info.cache', (1, 1))
+    check('a cache older than the file is dropped',
+          (launch('snes9x'), (info / 'core_info.cache').exists()), (None, False))
+    check('core newer than RetroArch -> Ludo\'s info folder', launch('rpcs3'), line)
+    check('with the published file', 'playstation3' in (own / 'rpcs3_libretro.info').read_text(), True)
+    check('and the other cores\' files', (own / 'snes9x_libretro.info').is_file(), True)
+    check('no systemid -> one is added',
+          (launch('qemu'), 'systemid = "qemu"' in (own / 'qemu_libretro.info').read_text()),
+          (line, True))
+    (own / 'core_info.cache').write_text('{}')
+    launch('rpcs3')
+    check('RetroArch\'s cache kept while nothing changed', (own / 'core_info.cache').exists(), True)
+    ra._info_bundle = lambda fetch=False: None
+    check('no bundle -> a minimal file',
+          (launch('brandnew'), 'systemid = "brandnew"' in
+           (own / 'brandnew_libretro.info').read_text()), (line, True))
+    check('a new file drops RetroArch\'s cache', (own / 'core_info.cache').exists(), False)
+
+    # RetroArch saves the overlaid folder on exit; the user's comes back.
+    rc = cfg / 'retroarch.cfg'
+    rc.write_text(f'libretro_info_path = "{info}"\n')
+    launch('rpcs3')
+    rc.write_text(line + '\n')
+    ra.get_retroarch_config_setting = lambda key, default=None: {
+        'libretro_directory': str(cores), 'libretro_info_path':
+        rc.read_text().split('"')[1]}.get(key, default)
+    check('a leftover of a session we never saw end is not taken for the user\'s',
+          launch('rpcs3'), line)
+    check('setting put back after the session', rc.read_text(), f'libretro_info_path = "{info}"\n')
+
+
 def check_lib64_search(d):
     """With only /usr/lib64/libretro holding cores, it is the one found."""
     fake = Path(d) / 'lib64'
@@ -124,6 +182,8 @@ def check_lib64_search(d):
 def main():
     with tempfile.TemporaryDirectory() as d:
         check_overlay(d)
+    with tempfile.TemporaryDirectory() as d:
+        check_info(d)
     with tempfile.TemporaryDirectory() as d:
         check_lib64_search(d)
     print(f"\n{len(FAILURES)} failure(s)" if FAILURES else "\nall passed")
