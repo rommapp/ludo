@@ -31,7 +31,7 @@ from .i18n_msg import Msg, msg_fields
 from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
-               sigil_saves, switch_nsz, title_ids, xbox_saves)
+               retrodeck_xemu, sigil_saves, switch_nsz, title_ids, xbox_saves)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -9631,12 +9631,16 @@ class RetroArchInterface:
     def describe_core_resolution(self, platform_name, system_slug=None):
         """Return how the core resolves for a system, for the settings UI:
         {resolved_core, source, override, retrodeck_default, retrodeck_choices}.
-        source ∈ {'override','retrodeck','guess','none'}."""
+        source ∈ {'override','retrodeck','standalone','guess','none'}."""
         available_cores = self.get_available_cores()
         override = self.get_core_override(system_slug)
         rd_choices = self._retrodeck_core_map().get(system_slug, []) if system_slug else []
         rd_default = self._retrodeck_core_for_slug(system_slug, available_cores) if system_slug else None
-        if override and override in available_cores:
+        own = self.standalone_emulator_status(platform_name, system_slug)
+        if own.get('key') == 'xemu' and own['installed']:
+            # The same emulator as the core, so the core's BIOS needs apply.
+            resolved, source = 'xemu', 'standalone'
+        elif override and override in available_cores:
             resolved, source = override, 'override'
         elif rd_default:
             resolved, source = rd_default, 'retrodeck'
@@ -9983,6 +9987,13 @@ class RetroArchInterface:
         """
         match = standalone_emulator_for_platform(platform_name, platform_slug)
         if not match:
+            # Xbox runs on a core everywhere but RetroDECK, whose core set is
+            # fixed and lacks it; RetroDECK has standalone xemu instead.
+            if ('retrodeck' in (self.retroarch_executable or '').lower()
+                    and retrodeck_xemu.covers(platform_name, platform_slug)):
+                found = retrodeck_xemu.installed()
+                return {'key': 'xemu', 'name': 'xemu', 'installed': found,
+                        'executable': retrodeck_xemu.EXECUTABLE if found else ''}
             return {}
         key, spec = match
         exe = find_standalone_executable(key, spec, self.settings)
@@ -10076,6 +10087,9 @@ class RetroArchInterface:
                 return None, (f"{standalone['name']} is not installed — "
                               f"{platform_name} needs it, no core can run it")
             key = standalone['key']
+            if key == 'xemu':
+                err = retrodeck_xemu.prepare()
+                return (None, err) if err else (retrodeck_xemu.command(rom_path), None)
             return self.build_standalone_launch_command(
                 rom_path, key, STANDALONE_EMULATORS[key],
                 standalone['executable']), None
@@ -14267,6 +14281,7 @@ class AutoSyncManager:
             # a state we have already handled.
             eden_was_running = False
             cemu_was_running = False
+            xemu_was_running = False
             last_network_state = False  # Local variable, not self._last_network_state
             startup_grace_period = True
             network_retry_count = 0
@@ -14275,9 +14290,10 @@ class AutoSyncManager:
                 try:
                     current_time = time.time()
 
-                    # 1. Which emulators are up: one /proc pass for all three
-                    # (RetroArch, Eden, Cemu), or just the PIDs already known.
-                    retroarch_running, eden_running, cemu_running = self._emulators_running()
+                    # 1. Which emulators are up: one /proc pass for all
+                    # (RetroArch, Eden, Cemu, xemu), or just the PIDs already known.
+                    (retroarch_running, eden_running, cemu_running,
+                     xemu_running) = self._emulators_running()
 
                     # 2. Check if RetroArch network is responding (also returns content path).
                     # With no RetroArch process there is nothing to answer, and
@@ -14310,7 +14326,8 @@ class AutoSyncManager:
                     # sitting on disk from 11:56 and not uploading until 14:05,
                     # on the next app start. Closing the emulator is the moment
                     # the save is both final and worth confirming to the user.
-                    now_running = bool(retroarch_running or eden_running or cemu_running)
+                    now_running = bool(retroarch_running or eden_running
+                                       or cemu_running or xemu_running)
                     if now_running != self.game_running:
                         self.game_running = now_running
                         _events.publish('game')
@@ -14327,6 +14344,14 @@ class AutoSyncManager:
                             self.log("🎮 Cemu closed")
                             self.trigger_session_save_sync("Cemu closed")
                         cemu_was_running = cemu_running
+                    # And xemu: its drive is only read once nothing holds it.
+                    if xemu_running != xemu_was_running:
+                        if xemu_running:
+                            self.log("🎮 xemu launched")
+                        else:
+                            self.log("🎮 xemu closed")
+                            self.trigger_session_save_sync("xemu closed")
+                        xemu_was_running = xemu_running
                     if eden_running != eden_was_running:
                         if eden_running:
                             self.log("🎮 Eden launched")
@@ -14435,13 +14460,13 @@ class AutoSyncManager:
         self._play_watch.start()
 
     def _emulators_running(self):
-        """(retroarch, eden, cemu) running, for the monitor and the play watch."""
+        """(retroarch, eden, cemu, xemu) running, for the monitor and the play watch."""
         watch = getattr(self, '_proc_watch', None)
         if watch is not None:
             up = watch.poll()
-            return up['retroarch'], up['eden'], up['cemu']
+            return up['retroarch'], up['eden'], up['cemu'], up['xemu']
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
-                emulator_saves.cemu_is_running())
+                emulator_saves.cemu_is_running(), xbox_saves.is_running())
 
     def _monitor_interval(self, running):
         watch = getattr(self, '_proc_watch', None)
