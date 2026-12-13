@@ -82,6 +82,34 @@ Three things to know:
   asset that stopped being packaged, shows up as a page that draws a header and
   nothing else — which a build and a typecheck both pass through happily.
 
+## Translations
+
+The interface's strings live in `ui/app/locales/`, one flat JSON file per
+language. `en.json` is the source: a key missing from another file shows in
+English. Both shells use these files, and so do the engine's toasts and activity
+rows, so a translation needs no Python changes.
+
+To add a language (German here):
+
+1. Copy `ui/app/locales/en.json` to `de.json` and translate the values, keeping
+   the keys and `{{placeholders}}` as they are.
+2. In `ui/app/i18n.ts`, import the file, add `de` to `RESOURCES`, and add
+   `{ code: 'de', name: 'Deutsch', flag: '🇩🇪' }` to `LOCALES`.
+3. Make sure every locale file has a `lang.de` key naming the language in its own
+   words. `en.json` already names the common ones.
+4. Run `npm test` in `desktop/`. It reports missing, leftover or empty strings,
+   broken placeholders and a file that isn't registered.
+
+The language then appears under Settings ▸ Language, and "Auto" picks it when
+Steam or the system uses it.
+
+- **Plurals** are separate keys ending in `_one`, `_other` and so on. Use the
+  forms your language needs: Polish, for one, also has `_few` and `_many`.
+- **Regional variants** aren't told apart. Detection reads two-letter codes, so
+  offering both `pt-BR` and `pt-PT` would need changes in `i18n.ts`.
+- **New strings** in the interface go through `t()`, with the key added to every
+  locale file.
+
 ## Claude Code skills
 
 Shared skills for code review, writing, UI design and planning come from the
