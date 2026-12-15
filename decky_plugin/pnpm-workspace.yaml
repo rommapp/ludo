@@ -1,0 +1,5 @@
+# Supply-chain settings (pnpm reads these here, not from .npmrc)
+# Only install versions published at least 7 days ago (in minutes).
+minimumReleaseAge: 10080
+# Fail the install when a dependency has build scripts not reviewed below.
+strictDepBuilds: true

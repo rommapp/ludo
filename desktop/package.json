@@ -37,7 +37,10 @@
     "vite": "^8.3.4"
   },
   "allowScripts": {
-    "electron@39.8.10": true
+    "electron@39.8.10": true,
+    "esbuild": false,
+    "fsevents": false,
+    "electron-winstaller": true
   },
   "build": {
     "afterPack": "tools/after-pack.cjs",
