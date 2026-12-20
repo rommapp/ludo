@@ -99,7 +99,7 @@ try:
         build_sync_status, is_path_validly_downloaded, detect_retrodeck,
         platform_folder_candidates,
         flatpak_app_installed,
-        STANDALONE_EMULATORS, find_standalone_builds,
+        STANDALONE_EMULATORS, find_standalone_builds, standalone_spec,
         _extract_archive, _archive_member_names, archive_launches_as_is, WIIU_SLUGS, resolve_wiiu_rom,
         always_unpacked,
         get_desktop_tile_status, add_desktop_tile, remove_desktop_tile,
@@ -6251,7 +6251,10 @@ class LudoBackend:
                 # has no libretro core by design; reporting "no core" for it
                 # made a working Eden look undetected (rommapp/ludo#39).
                 standalone = ra.standalone_emulator_status(label, slug)
-                if standalone:
+                # One the user pinned in place of the core (PCSX2) is a choice
+                # in the picker, not an owner: the row stays pickable, and
+                # describe_core_resolution has already said so.
+                if standalone and not standalone.get('optional'):
                     info['standalone'] = standalone
                     info['resolved_core'] = standalone['name'] if standalone['installed'] else ''
                     info['source'] = 'standalone' if standalone['installed'] else 'none'
@@ -10648,7 +10651,7 @@ class LudoBackend:
         `current`, marking what automatic resolves to right now.
         """
         try:
-            spec = STANDALONE_EMULATORS.get(key)
+            spec = standalone_spec(key)
             if not spec:
                 return {'success': False, 'builds': [], 'selected': ''}
             builds = await asyncio.to_thread(
@@ -10708,7 +10711,7 @@ class LudoBackend:
     async def set_emulator_build(self, key, path):
         """Pin `key` to one build, or pass '' to go back to automatic."""
         try:
-            if key not in STANDALONE_EMULATORS:
+            if not standalone_spec(key):
                 return {'success': False, 'message': 'Unknown emulator'}
             if not self._settings:
                 return {'success': False, 'message': 'Settings unavailable'}

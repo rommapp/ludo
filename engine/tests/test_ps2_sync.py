@@ -74,7 +74,8 @@ class Retro:
         return self.mode
 
 
-def manager(tmp, games, cards=(), mode='flat', running=False, server=None):
+def manager(tmp, games, cards=(), mode='flat', running=False, server=None,
+            pcsx2=False):
     m = AutoSyncManager.__new__(AutoSyncManager)
     m.log = lambda *a, **k: m.logged.append(a[0])
     m.logged = []
@@ -85,6 +86,8 @@ def manager(tmp, games, cards=(), mode='flat', running=False, server=None):
     m.retroarch = Retro(tmp / 'saves', list(cards), mode)
     m.rom_id_for_save = lambda p: 7 if Path(p).stem.startswith('Rogue') else None
     m.is_retroarch_running = lambda: running
+    # Standalone PCSX2 opens the same card; never the real /proc here.
+    m._pcsx2_running = lambda: pcsx2
 
     def download(save_id, kind, target, **kw):
         Path(target).write_bytes(server)
@@ -192,6 +195,14 @@ def main():
         check('a restore waits while RetroArch runs',
               m._restore_ps2_save(zip_op, 'dev', 1), False)
         check('the card is untouched meanwhile', card.read_bytes() == before, True)
+
+        m = manager(tmp, games, [card], pcsx2=True, server=zip_of(newer))
+        check('a restore waits while standalone PCSX2 runs',
+              m._restore_ps2_save(zip_op, 'dev', 1), False)
+        check('...says so', any('PCSX2 is running' in l for l in m.logged), True)
+        check('...and the card is untouched', card.read_bytes() == before, True)
+        check('a whole-card restore waits too',
+              m._restore_ps2_card({**zip_op, 'file_name': 'Rogue.ps2'}, 'dev', 1), False)
 
         m = manager(tmp, games, [card], server=zip_of(
             {**SAVE, 'BASLUS-20152SYS/icon.sys': b'x'}))

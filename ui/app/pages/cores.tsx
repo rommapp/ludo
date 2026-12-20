@@ -50,6 +50,10 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
   // find any core by typing without toggling "show all" first.
   const others = (showAll || q) ? availableCores.filter((c) => !relevantSet.has(c) && match(c)) : [];
   const current = row?.override || '';
+  // Not installed: still listed when it is the current pin, so the pin can be
+  // seen and undone; otherwise only what can actually run.
+  const standaloneOpts: any[] = (row?.standalone_options || [])
+    .filter((o: any) => (o.installed || current === o.value) && match(o.name));
 
   const pick = (core: string) => { closeModal?.(); onPick(core); };
   const grab = (core: string) => { closeModal?.(); onDownload(core); };
@@ -119,6 +123,25 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           )}
           {rdOrdered.length > 0 && <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />}
           {rdOrdered.map(coreRow)}
+          {/* An emulator outside RetroArch that can run this platform instead
+              of a core (PCSX2 for PS2). Picking it pins it like a core; Auto
+              goes back to the core. */}
+          {standaloneOpts.length > 0 && (
+            <>
+              <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
+              <div style={{
+                fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em',
+                color: V2.fgMuted, padding: '6px 8px 4px',
+              }}>{t('cores.standaloneEmulators')}</div>
+            </>
+          )}
+          {standaloneOpts.map((o: any) => (
+            <UserMenuRow key={o.value}
+              icon={current === o.value ? <FaCheck size={13} /> : <FaGamepad size={13} />}
+              label={o.installed ? t('cores.standaloneChoice', { name: o.name })
+                                 : t('cores.standaloneChoiceMissing', { name: o.name })}
+              onSelect={() => pick(o.value)} />
+          ))}
           {/* No installed core runs this platform — say so instead of leaving a
               bare "Auto" that resolves to nothing. */}
           {relevant.length === 0 && !q && (
@@ -259,10 +282,15 @@ export function CoresPage() {
   }, [emu?.installed]);
 
   const apply = async (slug: string, core: string) => {
+    // Read before the await: the pin this replaces.
+    const prevPin: string = rows.find((x) => x.slug === slug)?.override || '';
     try {
       const r = await setCoreOverride(slug, core);
       if (r?.success && r.mapping) {
         setRows((prev) => prev.map((x) => x.slug === slug ? { ...r.mapping } : x));
+        // Pinning a standalone emulator (or leaving one) changes which games
+        // need RetroArch at all, which the emulator status answers.
+        if (core.startsWith('standalone:') || prevPin.startsWith('standalone:')) loadEmulatorStatus(true);
       }
     } catch { toaster.toast({ title: t('cores.override'), body: t('cores.couldNotSave') }); }
   };
@@ -357,7 +385,9 @@ export function CoresPage() {
                     : t('cores.nonePick'))
                 : row.source === 'override'
                   ? t('cores.pinnedByYou')
-                  : t('cores.autoResolved')}
+                  : row.source === 'standalone' && String(row.override || '').startsWith('standalone:')
+                    ? t('cores.standalonePinned', { name: row.resolved_core })
+                    : t('cores.autoResolved')}
             onClick={() => { if (!row.standalone) openPicker(row); }}
             right={badge(row)} />
         ))}
