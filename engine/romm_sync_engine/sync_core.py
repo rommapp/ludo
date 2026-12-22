@@ -41,6 +41,7 @@ import base64
 import datetime
 import psutil
 import stat
+import hashlib
 import re
 
 from watchdog.observers import Observer
@@ -9833,7 +9834,8 @@ class RetroArchInterface:
             c = self._BUILDBOT_ALIASES.get(c, c)
             if c not in wanted:
                 wanted.append(c)
-        return [c for c in wanted if c not in installed and c in index]
+        wanted = [c for c in wanted if c not in installed]
+        return [c for c in wanted if c in index or self._github_core(c)]
 
     def suggest_core_for_platform(self, platform_name, system_slug=None,
                                   platform_slug=None, rom_path=None):
@@ -10961,6 +10963,9 @@ class RetroArchInterface:
                                 files[member.rsplit('/', 1)[-1]] = z.read(member)
                 except Exception as e:
                     print(f"⚠️  Could not read the libretro core info bundle: {e}")
+            beside = Path(core_path).with_suffix('.info')
+            if name not in files and beside.is_file():
+                files[name] = beside.read_bytes()
             core = name[:-len('.info')].replace('_libretro', '')
             files.setdefault(name, f'display_name = "{core}"\n'.encode())
 
@@ -12046,6 +12051,55 @@ class RetroArchInterface:
         except Exception:
             return {}
 
+    # Cores the buildbot doesn't carry, from their own project's releases:
+    # {core: (repo, asset name pattern)}. Linux only.
+    _GITHUB_CORES = {
+        xbox_saves.HAKUX_CORE: ('portare-ch/hakuX-lr',
+                                r'hakux-lr-[\w.]+-{arch}\.tar\.gz'),
+    }
+    _github_cores = {}      # {core: (monotonic time, entry or None)}
+
+    def _github_core(self, core_name):
+        """{'url', 'sha256', 'size', 'date'} of the core in its project's latest
+        stable release, or None: no such core, one that can't run here, or a
+        repo that is gone, archived, unreachable or without a file we can check.
+        None simply leaves it out of the picker. Asked once a day, a failure
+        again after a few minutes.
+        """
+        import platform as _plat
+        if core_name not in self._GITHUB_CORES or IS_WINDOWS:
+            return None
+        arch = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64',
+                'arm64': 'aarch64'}.get((_plat.machine() or '').lower())
+        if not arch or (core_name == xbox_saves.HAKUX_CORE and self._hakux_blocker()):
+            return None
+        known = self._github_cores.get(core_name)
+        if known and time.monotonic() - known[0] < (
+                86400 if known[1] else BUILDBOT_RETRY_SECONDS):
+            return known[1]
+        repo, pattern = self._GITHUB_CORES[core_name]
+        entry = None
+        try:
+            api = f'https://api.github.com/repos/{repo}'
+            answers = []
+            for url in (api, f'{api}/releases/latest'):
+                resp = requests.get(url, timeout=(5, 10))
+                resp.raise_for_status()
+                answers.append(resp.json())
+            about, release = answers
+            for asset in [] if about.get('archived') else release['assets']:
+                algo, _, digest = (asset.get('digest') or '').partition(':')
+                if (algo == 'sha256' and digest
+                        and re.fullmatch(pattern.format(arch=arch), asset['name'])):
+                    entry = {'url': asset['browser_download_url'], 'sha256': digest,
+                             'size': asset.get('size') or 0,
+                             'date': (release.get('published_at') or '')[:10]}
+                    break
+        except Exception as e:
+            print(f"⚠️ {core_name} is not offered for download: {e}")
+        self._github_cores[core_name] = (time.monotonic(), entry)
+        return entry
+
     def core_index_unavailable(self):
         """True when the last try at the online core list failed."""
         return self._buildbot_index_failed_at is not None
@@ -12538,16 +12592,17 @@ class RetroArchInterface:
         return {'available': True, 'kind': 'ok', 'reason': ''}
 
     def download_core(self, core_name, progress_callback=None):
-        support = self.core_download_support()
-        if not support['available']:
-            return {'success': False, 'core': core_name, 'message': support['reason']}
-
-        """Fetch one core from the libretro buildbot and install it.
+        """Fetch one core from the libretro buildbot, or its own project's
+        releases (_GITHUB_CORES), and install it.
 
         Returns {'success': bool, 'core', 'path'|'message'}. progress_callback
         receives (downloaded_bytes, total_bytes) — total is 0 when the server
         sends no Content-Length.
         """
+        support = self.core_download_support()
+        if not support['available']:
+            return {'success': False, 'core': core_name, 'message': support['reason']}
+
         base, ext = self._buildbot_base()
         if not base:
             import platform as _plat
@@ -12556,9 +12611,12 @@ class RetroArchInterface:
 
         index = self.list_downloadable_cores()
         entry = index.get(core_name)
-        if not entry:
+        github = None if entry else self._github_core(core_name)
+        if not entry and not github:
+            where = ('from its project right now' if core_name in self._GITHUB_CORES
+                     else 'on the libretro buildbot')
             return {'success': False, 'core': core_name,
-                    'message': f'Core not available on the libretro buildbot: {core_name}'}
+                    'message': f'Core not available {where}: {core_name}'}
 
         dest_dir = self.find_writable_cores_directory()
         if not dest_dir:
@@ -12569,7 +12627,8 @@ class RetroArchInterface:
         final = dest_dir / core_file
         tmp_zip = dest_dir / f'.{core_file}.part'
         try:
-            with requests.get(f"{base}/{entry['file']}", stream=True, timeout=60) as r:
+            url = github['url'] if github else f"{base}/{entry['file']}"
+            with requests.get(url, stream=True, timeout=60) as r:
                 r.raise_for_status()
                 total = int(r.headers.get('Content-Length') or 0)
                 done = 0
@@ -12583,18 +12642,23 @@ class RetroArchInterface:
                             except Exception:
                                 pass
 
-            import zipfile, zlib
-            with zipfile.ZipFile(tmp_zip) as z:
-                member = next((m for m in z.infolist()
-                               if m.filename.endswith(f'_libretro{ext}')), None)
-                if member is None:
-                    raise ValueError('archive contains no libretro core')
-                # Nightly builds can change while the cached index is still fresh.
-                if f'{member.CRC:08x}' != entry['crc']:
-                    entry = self.list_downloadable_cores(force_refresh=True).get(core_name)
-                    if not entry or f'{member.CRC:08x}' != entry['crc']:
-                        raise ValueError('checksum mismatch — download corrupted')
-                payload = z.read(member)
+            info = None
+            if github:
+                payload, info = self._read_github_core(tmp_zip, github['sha256'],
+                                                       f'{core_name}_libretro')
+            else:
+                import zipfile
+                with zipfile.ZipFile(tmp_zip) as z:
+                    member = next((m for m in z.infolist()
+                                   if m.filename.endswith(f'_libretro{ext}')), None)
+                    if member is None:
+                        raise ValueError('archive contains no libretro core')
+                    # Nightly builds can change while the cached index is still fresh.
+                    if f'{member.CRC:08x}' != entry['crc']:
+                        entry = self.list_downloadable_cores(force_refresh=True).get(core_name)
+                        if not entry or f'{member.CRC:08x}' != entry['crc']:
+                            raise ValueError('checksum mismatch — download corrupted')
+                    payload = z.read(member)
 
             # Write beside the target and rename, so a half-written core is
             # never visible to a launch happening concurrently.
@@ -12603,7 +12667,12 @@ class RetroArchInterface:
             if not IS_WINDOWS:
                 tmp_core.chmod(0o755)
             os.replace(tmp_core, final)
+            if info:
+                # Kept beside the core: no libretro bundle has it.
+                final.with_suffix('.info').write_bytes(info)
         except Exception as e:
+            if github:
+                self._github_cores.pop(core_name, None)     # ask again
             print(f"❌ Core download failed ({core_name}): {e}")
             return {'success': False, 'core': core_name, 'message': str(e)}
         finally:
@@ -12621,6 +12690,22 @@ class RetroArchInterface:
         self._info_core_index_cache = None
         print(f"✅ Installed core {core_name} → {final}")
         return {'success': True, 'core': core_name, 'path': str(final)}
+
+    @staticmethod
+    def _read_github_core(archive, sha256, stem):
+        """(core, .info or None) as bytes, out of a release's .tar.gz."""
+        import tarfile
+        if hashlib.sha256(Path(archive).read_bytes()).hexdigest() != sha256:
+            raise ValueError('checksum mismatch — download corrupted')
+        found = {}
+        with tarfile.open(archive, 'r:gz') as t:
+            for m in t:
+                name = m.name.rsplit('/', 1)[-1]
+                if m.isfile() and name in (f'{stem}.so', f'{stem}.info'):
+                    found[name] = t.extractfile(m).read()
+        if f'{stem}.so' not in found:
+            raise ValueError('archive contains no libretro core')
+        return found[f'{stem}.so'], found.get(f'{stem}.info')
 
     def _fetch_core_info(self, core_name):
         """Best-effort: drop the core's .info file next to RetroArch's others.
