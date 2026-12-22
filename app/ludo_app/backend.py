@@ -99,7 +99,7 @@ try:
         platform_folder_candidates,
         flatpak_app_installed,
         STANDALONE_EMULATORS, find_standalone_builds,
-        _extract_archive, _archive_member_names, arcade_romset_stays_zipped, WIIU_SLUGS, resolve_wiiu_rom,
+        _extract_archive, _archive_member_names, archive_launches_as_is, WIIU_SLUGS, resolve_wiiu_rom,
         always_unpacked,
         get_desktop_tile_status, add_desktop_tile, remove_desktop_tile,
         drain_notifications as _drain_notifications,
@@ -5903,7 +5903,7 @@ class LudoBackend:
 
     def _archive_stays_zipped(self, archive: Path, platform_slug) -> bool:
         """True when this archive is launched as-is rather than unpacked."""
-        if arcade_romset_stays_zipped(platform_slug, _archive_member_names(archive)):
+        if archive_launches_as_is(platform_slug, _archive_member_names(archive)):
             return True
         if always_unpacked(platform_slug):
             return False
