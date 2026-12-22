@@ -32,7 +32,7 @@ from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
                ps3_games, retrodeck_rpcs3, retrodeck_xemu, sigil_saves, switch_nsz,
-               title_ids, xbox_saves)
+               title_ids, xbox_saves, xbox_sign)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -41,6 +41,7 @@ import base64
 import datetime
 import psutil
 import stat
+import hashlib
 import re
 
 from watchdog.observers import Observer
@@ -8056,11 +8057,12 @@ class RetroArchInterface:
             'Nintendo Wii U': ['cemu'],
             'Wii U': ['cemu'],
             'wiiu': ['cemu'],
-            # Original Xbox only; no core runs the later ones.
-            'Xbox': ['xemu'],
-            'Microsoft Xbox': ['xemu'],
-            'Microsoft - Xbox': ['xemu'],
-            'xbox': ['xemu'],
+            # Original Xbox only; no core runs the later ones. xemu first: hakuX-lr
+            # needs KVM on a PC, and the buildbot doesn't carry it.
+            'Xbox': ['xemu', 'hakux-lr'],
+            'Microsoft Xbox': ['xemu', 'hakux-lr'],
+            'Microsoft - Xbox': ['xemu', 'hakux-lr'],
+            'xbox': ['xemu', 'hakux-lr'],
             'PlayStation 3': ['rpcs3'],
             'Sony PlayStation 3': ['rpcs3'],
             'Sony - PlayStation 3': ['rpcs3'],
@@ -9832,7 +9834,8 @@ class RetroArchInterface:
             c = self._BUILDBOT_ALIASES.get(c, c)
             if c not in wanted:
                 wanted.append(c)
-        return [c for c in wanted if c not in installed and c in index]
+        wanted = [c for c in wanted if c not in installed]
+        return [c for c in wanted if c in index or self._github_core(c)]
 
     def suggest_core_for_platform(self, platform_name, system_slug=None,
                                   platform_slug=None, rom_path=None):
@@ -10149,6 +10152,10 @@ class RetroArchInterface:
             return None, f"Core not found: {core_name}"
 
         core_path = available_cores[core_name]
+        if core_name == xbox_saves.HAKUX_CORE:
+            err = self._hakux_blocker()
+            if err:
+                return None, err
 
         if is_retrodeck:
             # Run RetroDECK's BUNDLED RetroArch directly (boot straight into the
@@ -10216,6 +10223,9 @@ class RetroArchInterface:
         except Exception as e:
             print(f"⚠️  PS2 launch setup skipped: {e}")
 
+        if core_name == xbox_saves.HAKUX_CORE:
+            self._ensure_hakux_network_off()
+
         # Boot into a state. Appended last so it survives every branch above,
         # and only when a slot was actually resolved — RetroArch fails the
         # launch outright if the entry state file isn't there.
@@ -10224,6 +10234,48 @@ class RetroArchInterface:
         if entry_slot is not None and entry_slot != self.AUTO_STATE_SLOT:
             cmd.extend(['--entryslot', str(int(entry_slot))])
         return cmd, None
+
+    @staticmethod
+    def _hakux_blocker():
+        """Why hakuX-lr can't run here, or ''. On a PC it runs the Xbox's code
+        through KVM and has no fallback: without it the game just closes."""
+        import platform as _plat
+        if (_plat.machine() or '').lower() not in ('x86_64', 'amd64'):
+            return ''
+        if not os.path.exists('/dev/kvm'):
+            return ('hakuX-lr needs hardware virtualization (KVM), which is off or '
+                    'missing on this device. Pick xemu for Xbox instead')
+        if not os.access('/dev/kvm', os.R_OK | os.W_OK):
+            return ('hakuX-lr needs access to /dev/kvm, which this user does not '
+                    'have. Pick xemu for Xbox instead')
+        return ''
+
+    HAKUX_NETWORK_KEY = 'hakux_network'
+
+    def _ensure_hakux_network_off(self):
+        """Start hakuX-lr with its network option off, unless one was chosen.
+
+        The core's default is on, and then every game asks the router to open a
+        port for Xbox Live. Written once as the core's own setting, so turning
+        it on in RetroArch's menu sticks.
+        """
+        try:
+            cfg_dir = self.find_retroarch_config_dir() or self._unconfigured_tree()
+            if not cfg_dir:
+                return
+            shared = Path(cfg_dir) / 'retroarch-core-options.cfg'
+            own = (Path(cfg_dir) / 'config' / xbox_saves.HAKUX_NAME
+                   / f'{xbox_saves.HAKUX_NAME}.opt')
+            use_shared = str(self.get_retroarch_config_setting(
+                'global_core_options', 'false') or '').strip().lower() == 'true'
+            target = shared if use_shared else own
+            # RetroArch starts a core's own file from the shared one.
+            source = target if target.is_file() else shared
+            if self._cfg_raw_lines(source, (self.HAKUX_NETWORK_KEY,)):
+                return
+            self._write_core_option(target, self.HAKUX_NETWORK_KEY, 'disabled')
+        except Exception as e:
+            print(f"⚠️  Could not turn hakuX-lr's network option off: {e}")
 
     # lrps2's core option naming the BIOS image to boot, and the disc-serial
     # prefixes that say which region a PS2 game is. Sony's prefixes encode it:
@@ -10911,6 +10963,9 @@ class RetroArchInterface:
                                 files[member.rsplit('/', 1)[-1]] = z.read(member)
                 except Exception as e:
                     print(f"⚠️  Could not read the libretro core info bundle: {e}")
+            beside = Path(core_path).with_suffix('.info')
+            if name not in files and beside.is_file():
+                files[name] = beside.read_bytes()
             core = name[:-len('.info')].replace('_libretro', '')
             files.setdefault(name, f'display_name = "{core}"\n'.encode())
 
@@ -11996,6 +12051,55 @@ class RetroArchInterface:
         except Exception:
             return {}
 
+    # Cores the buildbot doesn't carry, from their own project's releases:
+    # {core: (repo, asset name pattern)}. Linux only.
+    _GITHUB_CORES = {
+        xbox_saves.HAKUX_CORE: ('portare-ch/hakuX-lr',
+                                r'hakux-lr-[\w.]+-{arch}\.tar\.gz'),
+    }
+    _github_cores = {}      # {core: (monotonic time, entry or None)}
+
+    def _github_core(self, core_name):
+        """{'url', 'sha256', 'size', 'date'} of the core in its project's latest
+        stable release, or None: no such core, one that can't run here, or a
+        repo that is gone, archived, unreachable or without a file we can check.
+        None simply leaves it out of the picker. Asked once a day, a failure
+        again after a few minutes.
+        """
+        import platform as _plat
+        if core_name not in self._GITHUB_CORES or IS_WINDOWS:
+            return None
+        arch = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64',
+                'arm64': 'aarch64'}.get((_plat.machine() or '').lower())
+        if not arch or (core_name == xbox_saves.HAKUX_CORE and self._hakux_blocker()):
+            return None
+        known = self._github_cores.get(core_name)
+        if known and time.monotonic() - known[0] < (
+                86400 if known[1] else BUILDBOT_RETRY_SECONDS):
+            return known[1]
+        repo, pattern = self._GITHUB_CORES[core_name]
+        entry = None
+        try:
+            api = f'https://api.github.com/repos/{repo}'
+            answers = []
+            for url in (api, f'{api}/releases/latest'):
+                resp = requests.get(url, timeout=(5, 10))
+                resp.raise_for_status()
+                answers.append(resp.json())
+            about, release = answers
+            for asset in [] if about.get('archived') else release['assets']:
+                algo, _, digest = (asset.get('digest') or '').partition(':')
+                if (algo == 'sha256' and digest
+                        and re.fullmatch(pattern.format(arch=arch), asset['name'])):
+                    entry = {'url': asset['browser_download_url'], 'sha256': digest,
+                             'size': asset.get('size') or 0,
+                             'date': (release.get('published_at') or '')[:10]}
+                    break
+        except Exception as e:
+            print(f"⚠️ {core_name} is not offered for download: {e}")
+        self._github_cores[core_name] = (time.monotonic(), entry)
+        return entry
+
     def core_index_unavailable(self):
         """True when the last try at the online core list failed."""
         return self._buildbot_index_failed_at is not None
@@ -12488,16 +12592,17 @@ class RetroArchInterface:
         return {'available': True, 'kind': 'ok', 'reason': ''}
 
     def download_core(self, core_name, progress_callback=None):
-        support = self.core_download_support()
-        if not support['available']:
-            return {'success': False, 'core': core_name, 'message': support['reason']}
-
-        """Fetch one core from the libretro buildbot and install it.
+        """Fetch one core from the libretro buildbot, or its own project's
+        releases (_GITHUB_CORES), and install it.
 
         Returns {'success': bool, 'core', 'path'|'message'}. progress_callback
         receives (downloaded_bytes, total_bytes) — total is 0 when the server
         sends no Content-Length.
         """
+        support = self.core_download_support()
+        if not support['available']:
+            return {'success': False, 'core': core_name, 'message': support['reason']}
+
         base, ext = self._buildbot_base()
         if not base:
             import platform as _plat
@@ -12506,9 +12611,12 @@ class RetroArchInterface:
 
         index = self.list_downloadable_cores()
         entry = index.get(core_name)
-        if not entry:
+        github = None if entry else self._github_core(core_name)
+        if not entry and not github:
+            where = ('from its project right now' if core_name in self._GITHUB_CORES
+                     else 'on the libretro buildbot')
             return {'success': False, 'core': core_name,
-                    'message': f'Core not available on the libretro buildbot: {core_name}'}
+                    'message': f'Core not available {where}: {core_name}'}
 
         dest_dir = self.find_writable_cores_directory()
         if not dest_dir:
@@ -12519,7 +12627,8 @@ class RetroArchInterface:
         final = dest_dir / core_file
         tmp_zip = dest_dir / f'.{core_file}.part'
         try:
-            with requests.get(f"{base}/{entry['file']}", stream=True, timeout=60) as r:
+            url = github['url'] if github else f"{base}/{entry['file']}"
+            with requests.get(url, stream=True, timeout=60) as r:
                 r.raise_for_status()
                 total = int(r.headers.get('Content-Length') or 0)
                 done = 0
@@ -12533,18 +12642,23 @@ class RetroArchInterface:
                             except Exception:
                                 pass
 
-            import zipfile, zlib
-            with zipfile.ZipFile(tmp_zip) as z:
-                member = next((m for m in z.infolist()
-                               if m.filename.endswith(f'_libretro{ext}')), None)
-                if member is None:
-                    raise ValueError('archive contains no libretro core')
-                # Nightly builds can change while the cached index is still fresh.
-                if f'{member.CRC:08x}' != entry['crc']:
-                    entry = self.list_downloadable_cores(force_refresh=True).get(core_name)
-                    if not entry or f'{member.CRC:08x}' != entry['crc']:
-                        raise ValueError('checksum mismatch — download corrupted')
-                payload = z.read(member)
+            info = None
+            if github:
+                payload, info = self._read_github_core(tmp_zip, github['sha256'],
+                                                       f'{core_name}_libretro')
+            else:
+                import zipfile
+                with zipfile.ZipFile(tmp_zip) as z:
+                    member = next((m for m in z.infolist()
+                                   if m.filename.endswith(f'_libretro{ext}')), None)
+                    if member is None:
+                        raise ValueError('archive contains no libretro core')
+                    # Nightly builds can change while the cached index is still fresh.
+                    if f'{member.CRC:08x}' != entry['crc']:
+                        entry = self.list_downloadable_cores(force_refresh=True).get(core_name)
+                        if not entry or f'{member.CRC:08x}' != entry['crc']:
+                            raise ValueError('checksum mismatch — download corrupted')
+                    payload = z.read(member)
 
             # Write beside the target and rename, so a half-written core is
             # never visible to a launch happening concurrently.
@@ -12553,7 +12667,12 @@ class RetroArchInterface:
             if not IS_WINDOWS:
                 tmp_core.chmod(0o755)
             os.replace(tmp_core, final)
+            if info:
+                # Kept beside the core: no libretro bundle has it.
+                final.with_suffix('.info').write_bytes(info)
         except Exception as e:
+            if github:
+                self._github_cores.pop(core_name, None)     # ask again
             print(f"❌ Core download failed ({core_name}): {e}")
             return {'success': False, 'core': core_name, 'message': str(e)}
         finally:
@@ -12571,6 +12690,22 @@ class RetroArchInterface:
         self._info_core_index_cache = None
         print(f"✅ Installed core {core_name} → {final}")
         return {'success': True, 'core': core_name, 'path': str(final)}
+
+    @staticmethod
+    def _read_github_core(archive, sha256, stem):
+        """(core, .info or None) as bytes, out of a release's .tar.gz."""
+        import tarfile
+        if hashlib.sha256(Path(archive).read_bytes()).hexdigest() != sha256:
+            raise ValueError('checksum mismatch — download corrupted')
+        found = {}
+        with tarfile.open(archive, 'r:gz') as t:
+            for m in t:
+                name = m.name.rsplit('/', 1)[-1]
+                if m.isfile() and name in (f'{stem}.so', f'{stem}.info'):
+                    found[name] = t.extractfile(m).read()
+        if f'{stem}.so' not in found:
+            raise ValueError('archive contains no libretro core')
+        return found[f'{stem}.so'], found.get(f'{stem}.info')
 
     def _fetch_core_info(self, core_name):
         """Best-effort: drop the core's .info file next to RetroArch's others.
@@ -13067,6 +13202,8 @@ class RetroArchInterface:
             except OSError:
                 continue
             for child in children:
+                if xbox_saves.is_folder_drive(child):
+                    continue    # games' files, synced as units: _xbox_units
                 if child.is_symlink():
                     deferred.append((child, depth + 1))
                 else:
@@ -16640,7 +16777,7 @@ class AutoSyncManager:
             units.append(('wii', rom_id, game.title_id.lower(), pack, [data_dir]))
         return units
 
-    # ── Xbox saves: folders on xemu's drive image, through Sigil ─────────────
+    # ── Xbox saves: xemu's drive image (through Sigil), hakuX-lr's folders ─
 
     def _xbox_system_dir(self):
         """RetroArch's system directory, where the xemu core keeps its drive."""
@@ -16648,8 +16785,14 @@ class AutoSyncManager:
         found = getattr(bios, 'system_dir', None) if bios else None
         return Path(found) if found else None
 
-    def _xbox_images(self):
-        """Every Xbox drive image here: the libretro core's, then standalone xemu's."""
+    def _xbox_folder_drive(self, rom_id):
+        """The folder hakuX-lr uses as this game's drive (it may not exist yet)."""
+        base = self._folder_save_base(rom_id, xbox_saves.HAKUX_NAME)
+        return Path(base) / xbox_saves.HAKUX_HDD if base else None
+
+    def _xbox_images(self, rom_id):
+        """Every Xbox drive here that may hold this game: the xemu core's image,
+        standalone xemu's, then hakuX-lr's folder."""
         system_dir = self._xbox_system_dir()
         images = [xbox_saves.core_hdd(system_dir)] if system_dir else []
         # RetroDECK points both at one drive, and a path can reach it through a
@@ -16658,6 +16801,9 @@ class AutoSyncManager:
         for p in images + xbox_saves.standalone_hdds():
             if p.is_file():
                 by_file.setdefault(p.resolve(), p)
+        folder = self._xbox_folder_drive(rom_id)
+        if folder and folder.is_dir():
+            by_file.setdefault(folder.resolve(), folder)
         return list(by_file.values())
 
     def _xbox_running(self):
@@ -16672,9 +16818,12 @@ class AutoSyncManager:
         Cached until the image changes: each read walks the drive's tables.
         """
         found = self._disc_game(rom_id, 'xbox')
-        if not found or not Path(image).is_file():
+        if not found or not Path(image).exists():
             return None
         game, disc = found
+        if Path(image).is_dir():
+            data = xbox_saves.collect_folder(image, game.save_id)
+            return (game, data) if data and xbox_saves.has_save(data) else None
         st = Path(image).stat()
         cache = self.__dict__.setdefault('_xbox_collected', {})
         mark = (st.st_mtime_ns, st.st_size, str(disc))
@@ -16703,13 +16852,12 @@ class AutoSyncManager:
                  if g.get('is_downloaded') and _platform_of(g) == 'xbox']
         if not games or not sigil_saves.available():
             return units
-        images = self._xbox_images()
-        if not images or self._xbox_running():
+        if self._xbox_running():
             return units
         for g in games:
             rom_id = g.get('rom_id')
             best = None
-            for image in images:
+            for image in self._xbox_images(rom_id):
                 try:
                     got = self._xbox_collect(rom_id, image)
                 except (sigil_saves.SigilError, OSError) as e:
@@ -16720,19 +16868,34 @@ class AutoSyncManager:
                     continue
                 if not got:
                     continue
-                when = xbox_saves.saved_at(got[1], image)
+                when = (xbox_saves.folder_saved_at(got[1]) if image.is_dir()
+                        else xbox_saves.saved_at(got[1], image))
                 if best is None or when > best[0]:
-                    best = (when, *got)
+                    best = (when, *got, image)
             if not best:
                 continue
-            when, game, data = best
+            when, game, data, image = best
 
-            def pack(dest, data=data):
+            def pack(dest, data=data, rom_id=rom_id, image=image):
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                # Signed as the server's saves are, or no other console reads it.
+                own = self._xbox_consoles(rom_id, image)
+                if own:
+                    data = xbox_sign.resign(data, own, xbox_sign.SHARED)
                 dest.write_bytes(xbox_saves.to_server(data))
                 return dest
             units.append(('xbox', rom_id, game.save_id.lower(), pack, when))
         return units
+
+    def _xbox_consoles(self, rom_id, image, create=False):
+        """The keys this game's saves on one drive are signed with; see
+        xbox_saves.consoles."""
+        found = self._disc_game(rom_id, 'xbox')
+        if not found:
+            return []
+        game, disc = found
+        return xbox_saves.consoles(image, self._xbox_system_dir(), disc,
+                                   game.save_id, create=create)
 
     def _restore_xbox_save(self, rom_id, data, backups):
         """Write a server save onto every Xbox drive here; what was restored."""
@@ -16740,15 +16903,23 @@ class AutoSyncManager:
         if not found:
             raise ValueError('the disc is not here to identify it')
         game, disc = found
-        images = self._xbox_images()
+        images = self._xbox_images(rom_id)
+        cores = self.retroarch.get_available_cores() or {}
         system_dir = self._xbox_system_dir()
         core_image = xbox_saves.core_hdd(system_dir) if system_dir else None
         if core_image and core_image not in images:
             # The core makes its drive on its first start, and a save for that
             # first start has to be on it already.
-            core = (self.retroarch.get_available_cores() or {}).get('xemu')
+            core = cores.get('xemu')
             if core and xbox_saves.create_core_hdd(core_image, core):
                 images.insert(0, core_image)
+        if xbox_saves.HAKUX_CORE in cores:
+            # The launch turns this on, which moves the core's drive to another
+            # folder: a save restored before it would be left in the old one.
+            self.retroarch.ensure_content_save_sorting()
+        folder = self._xbox_folder_drive(rom_id)
+        if folder and folder not in images and xbox_saves.HAKUX_CORE in cores:
+            images.append(folder)
         if not images:
             raise ValueError('no Xbox drive here yet; start the game once to make it')
         data = xbox_saves.from_server(data, game.save_id)
@@ -16756,10 +16927,20 @@ class AutoSyncManager:
         for n, image in enumerate(images):
             try:
                 self._backup_xbox_save(rom_id, image, Path(backups) / 'xbox' / str(n))
+                own = self._xbox_consoles(rom_id, image, create=True)
+                if not own:
+                    logging.warning(f"[Xbox] no keys for {image}: a signed save may "
+                                    f"show as damaged there")
+                signed = (xbox_sign.resign(data, [xbox_sign.SHARED, *own], own[0])
+                          if own else data)
+                if image == folder:
+                    xbox_saves.restore_folder(signed, folder, game.save_id)
+                    done += 1
+                    continue
                 # Sigil replaces all of the game's folders, so what the server
                 # doesn't hold has to come from this drive.
                 here = self._xbox_collect(rom_id, image, title_data=True)
-                unit = xbox_saves.keep_title_data(data, here[1]) if here else data
+                unit = xbox_saves.keep_title_data(signed, here[1]) if here else signed
                 sigil_saves.restore(unit, game, xbox_saves.LAYOUT, str(disc),
                                     str(image.parent), options={'hdd_path': str(image)},
                                     game_ids=[game.save_id], overwrite_local=True)
@@ -21172,6 +21353,8 @@ class SaveFileHandler(FileSystemEventHandler):
         """Check if the file is a save file we should monitor"""
         try:
             path = Path(file_path)
+            if any(xbox_saves.is_folder_drive(p) for p in path.parents):
+                return False
             if path.suffix.lower() in self.extensions:
                 return True
             # Flycast per-game VMUs are ".bin", so the extension set above misses
