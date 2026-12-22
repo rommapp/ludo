@@ -8,11 +8,16 @@ converts between the two, and holds what Sigil leaves to its caller: which
 image an emulator uses, a first image for a device that has never run the
 core, and whether a unit holds a save at all rather than the icons a game
 files the first time it starts.
+
+The hakuX-lr core has no image: its drive is a folder in RetroArch's save
+folder, with each partition's files as they are. Those are read and written
+here directly, as the same unit.
 """
 import io
 import mmap
 import os
 import re
+import shutil
 import struct
 import zipfile
 from datetime import datetime, timezone
@@ -20,6 +25,14 @@ from pathlib import Path
 
 EMULATOR = 'xemu'
 LAYOUT = 'xemu'
+
+# The hakuX-lr core: its library name, the name RetroArch files its settings
+# and per-core saves under, and its drive's folder below the save folder.
+HAKUX_CORE = 'hakux-lr'
+HAKUX_NAME = 'hakuX-lr'
+HAKUX_HDD = 'hdd'
+# The console's E:, where games save.
+_SAVE_PARTITION = 'Partition1'
 
 # Where the libretro core keeps its drive, below RetroArch's system directory.
 CORE_HDD = ('xemu', 'xbox_hdd.qcow2')
@@ -209,6 +222,100 @@ def saved_at(unit, image):
     except ValueError:
         return float(changed)
     return float(min(stamped, changed))
+
+
+def is_folder_drive(path):
+    """Is this folder a drive hakuX-lr keeps?"""
+    path = Path(path)
+    return path.name == HAKUX_HDD and (path / _SAVE_PARTITION).is_dir()
+
+
+def _child(folder, name):
+    """``folder``'s entry called ``name`` in any case, as the console sees it."""
+    exact = Path(folder) / name
+    if exact.exists():
+        return exact
+    try:
+        return next((p for p in sorted(Path(folder).iterdir())
+                     if p.name.lower() == name.lower()), exact)
+    except OSError:
+        return exact
+
+
+def _title_folder(hdd, title_id):
+    # The Xbox names these with lower-case hex digits.
+    udata = _child(Path(hdd) / _SAVE_PARTITION, 'UDATA')
+    return _child(udata, title_id.lower())
+
+
+def collect_folder(hdd, title_id):
+    """A game's UDATA on a folder drive, as Sigil's unit, or None.
+
+    TDATA stays out: it never goes to the server, and downloaded content is
+    large.
+    """
+    root = _title_folder(hdd, title_id)
+    files = sorted(p for p in root.rglob('*') if p.is_file()) if root.is_dir() else []
+    if not files:
+        return None
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        for f in files:
+            when = datetime.fromtimestamp(f.stat().st_mtime, timezone.utc)
+            stamp = max(when.timetuple()[:6], (1980, 1, 1, 0, 0, 0))
+            info = zipfile.ZipInfo(
+                f'UDATA/{title_id.lower()}/{f.relative_to(root).as_posix()}', stamp)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, f.read_bytes())
+    return out.getvalue()
+
+
+def folder_saved_at(unit):
+    """When a folder drive's save was written, as a timestamp. The icons don't
+    count: a first start writes those."""
+    with zipfile.ZipFile(io.BytesIO(unit)) as z:
+        times = [i.date_time for i in z.infolist()
+                 if i.filename.lower().split('/')[-1] not in _TITLE_FILES]
+    return datetime(*max(times), tzinfo=timezone.utc).timestamp()
+
+
+def restore_folder(unit, hdd, title_id):
+    """Replace a game's UDATA on a folder drive with the unit's.
+
+    Written beside it first and swapped in, so a failure leaves the old save.
+    """
+    prefix = f'udata/{title_id.lower()}/'
+    target = _title_folder(hdd, title_id)
+    new, old = Path(hdd) / '.ludo-new', Path(hdd) / '.ludo-old'
+    for leftover in (new, old):
+        shutil.rmtree(leftover, ignore_errors=True)
+    try:
+        new.mkdir(parents=True)
+        with zipfile.ZipFile(io.BytesIO(unit)) as z:
+            for info in z.infolist():
+                if info.is_dir() or not info.filename.lower().startswith(prefix):
+                    continue
+                parts = info.filename[len(prefix):].split('/')
+                if any(p in ('', '.', '..') for p in parts):
+                    raise ValueError(f'unsafe name in the save: {info.filename}')
+                dest = new.joinpath(*parts)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(z.read(info))
+                when = datetime(*info.date_time, tzinfo=timezone.utc).timestamp()
+                os.utime(dest, (when, when))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            os.replace(target, old)
+        try:
+            os.replace(new, target)
+        except OSError:
+            if old.exists():
+                os.replace(old, target)
+            raise
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def is_running():

@@ -8056,11 +8056,12 @@ class RetroArchInterface:
             'Nintendo Wii U': ['cemu'],
             'Wii U': ['cemu'],
             'wiiu': ['cemu'],
-            # Original Xbox only; no core runs the later ones.
-            'Xbox': ['xemu'],
-            'Microsoft Xbox': ['xemu'],
-            'Microsoft - Xbox': ['xemu'],
-            'xbox': ['xemu'],
+            # Original Xbox only; no core runs the later ones. xemu first: hakuX-lr
+            # needs KVM on a PC, and the buildbot doesn't carry it.
+            'Xbox': ['xemu', 'hakux-lr'],
+            'Microsoft Xbox': ['xemu', 'hakux-lr'],
+            'Microsoft - Xbox': ['xemu', 'hakux-lr'],
+            'xbox': ['xemu', 'hakux-lr'],
             'PlayStation 3': ['rpcs3'],
             'Sony PlayStation 3': ['rpcs3'],
             'Sony - PlayStation 3': ['rpcs3'],
@@ -10149,6 +10150,10 @@ class RetroArchInterface:
             return None, f"Core not found: {core_name}"
 
         core_path = available_cores[core_name]
+        if core_name == xbox_saves.HAKUX_CORE:
+            err = self._hakux_blocker()
+            if err:
+                return None, err
 
         if is_retrodeck:
             # Run RetroDECK's BUNDLED RetroArch directly (boot straight into the
@@ -10216,6 +10221,9 @@ class RetroArchInterface:
         except Exception as e:
             print(f"⚠️  PS2 launch setup skipped: {e}")
 
+        if core_name == xbox_saves.HAKUX_CORE:
+            self._ensure_hakux_network_off()
+
         # Boot into a state. Appended last so it survives every branch above,
         # and only when a slot was actually resolved — RetroArch fails the
         # launch outright if the entry state file isn't there.
@@ -10224,6 +10232,48 @@ class RetroArchInterface:
         if entry_slot is not None and entry_slot != self.AUTO_STATE_SLOT:
             cmd.extend(['--entryslot', str(int(entry_slot))])
         return cmd, None
+
+    @staticmethod
+    def _hakux_blocker():
+        """Why hakuX-lr can't run here, or ''. On a PC it runs the Xbox's code
+        through KVM and has no fallback: without it the game just closes."""
+        import platform as _plat
+        if (_plat.machine() or '').lower() not in ('x86_64', 'amd64'):
+            return ''
+        if not os.path.exists('/dev/kvm'):
+            return ('hakuX-lr needs hardware virtualization (KVM), which is off or '
+                    'missing on this device. Pick xemu for Xbox instead')
+        if not os.access('/dev/kvm', os.R_OK | os.W_OK):
+            return ('hakuX-lr needs access to /dev/kvm, which this user does not '
+                    'have. Pick xemu for Xbox instead')
+        return ''
+
+    HAKUX_NETWORK_KEY = 'hakux_network'
+
+    def _ensure_hakux_network_off(self):
+        """Start hakuX-lr with its network option off, unless one was chosen.
+
+        The core's default is on, and then every game asks the router to open a
+        port for Xbox Live. Written once as the core's own setting, so turning
+        it on in RetroArch's menu sticks.
+        """
+        try:
+            cfg_dir = self.find_retroarch_config_dir() or self._unconfigured_tree()
+            if not cfg_dir:
+                return
+            shared = Path(cfg_dir) / 'retroarch-core-options.cfg'
+            own = (Path(cfg_dir) / 'config' / xbox_saves.HAKUX_NAME
+                   / f'{xbox_saves.HAKUX_NAME}.opt')
+            use_shared = str(self.get_retroarch_config_setting(
+                'global_core_options', 'false') or '').strip().lower() == 'true'
+            target = shared if use_shared else own
+            # RetroArch starts a core's own file from the shared one.
+            source = target if target.is_file() else shared
+            if self._cfg_raw_lines(source, (self.HAKUX_NETWORK_KEY,)):
+                return
+            self._write_core_option(target, self.HAKUX_NETWORK_KEY, 'disabled')
+        except Exception as e:
+            print(f"⚠️  Could not turn hakuX-lr's network option off: {e}")
 
     # lrps2's core option naming the BIOS image to boot, and the disc-serial
     # prefixes that say which region a PS2 game is. Sony's prefixes encode it:
@@ -13067,6 +13117,8 @@ class RetroArchInterface:
             except OSError:
                 continue
             for child in children:
+                if xbox_saves.is_folder_drive(child):
+                    continue    # games' files, synced as units: _xbox_units
                 if child.is_symlink():
                     deferred.append((child, depth + 1))
                 else:
@@ -16640,7 +16692,7 @@ class AutoSyncManager:
             units.append(('wii', rom_id, game.title_id.lower(), pack, [data_dir]))
         return units
 
-    # ── Xbox saves: folders on xemu's drive image, through Sigil ─────────────
+    # ── Xbox saves: xemu's drive image (through Sigil), hakuX-lr's folders ─
 
     def _xbox_system_dir(self):
         """RetroArch's system directory, where the xemu core keeps its drive."""
@@ -16648,8 +16700,14 @@ class AutoSyncManager:
         found = getattr(bios, 'system_dir', None) if bios else None
         return Path(found) if found else None
 
-    def _xbox_images(self):
-        """Every Xbox drive image here: the libretro core's, then standalone xemu's."""
+    def _xbox_folder_drive(self, rom_id):
+        """The folder hakuX-lr uses as this game's drive (it may not exist yet)."""
+        base = self._folder_save_base(rom_id, xbox_saves.HAKUX_NAME)
+        return Path(base) / xbox_saves.HAKUX_HDD if base else None
+
+    def _xbox_images(self, rom_id):
+        """Every Xbox drive here that may hold this game: the xemu core's image,
+        standalone xemu's, then hakuX-lr's folder."""
         system_dir = self._xbox_system_dir()
         images = [xbox_saves.core_hdd(system_dir)] if system_dir else []
         # RetroDECK points both at one drive, and a path can reach it through a
@@ -16658,6 +16716,9 @@ class AutoSyncManager:
         for p in images + xbox_saves.standalone_hdds():
             if p.is_file():
                 by_file.setdefault(p.resolve(), p)
+        folder = self._xbox_folder_drive(rom_id)
+        if folder and folder.is_dir():
+            by_file.setdefault(folder.resolve(), folder)
         return list(by_file.values())
 
     def _xbox_running(self):
@@ -16672,9 +16733,12 @@ class AutoSyncManager:
         Cached until the image changes: each read walks the drive's tables.
         """
         found = self._disc_game(rom_id, 'xbox')
-        if not found or not Path(image).is_file():
+        if not found or not Path(image).exists():
             return None
         game, disc = found
+        if Path(image).is_dir():
+            data = xbox_saves.collect_folder(image, game.save_id)
+            return (game, data) if data and xbox_saves.has_save(data) else None
         st = Path(image).stat()
         cache = self.__dict__.setdefault('_xbox_collected', {})
         mark = (st.st_mtime_ns, st.st_size, str(disc))
@@ -16703,13 +16767,12 @@ class AutoSyncManager:
                  if g.get('is_downloaded') and _platform_of(g) == 'xbox']
         if not games or not sigil_saves.available():
             return units
-        images = self._xbox_images()
-        if not images or self._xbox_running():
+        if self._xbox_running():
             return units
         for g in games:
             rom_id = g.get('rom_id')
             best = None
-            for image in images:
+            for image in self._xbox_images(rom_id):
                 try:
                     got = self._xbox_collect(rom_id, image)
                 except (sigil_saves.SigilError, OSError) as e:
@@ -16720,7 +16783,8 @@ class AutoSyncManager:
                     continue
                 if not got:
                     continue
-                when = xbox_saves.saved_at(got[1], image)
+                when = (xbox_saves.folder_saved_at(got[1]) if image.is_dir()
+                        else xbox_saves.saved_at(got[1], image))
                 if best is None or when > best[0]:
                     best = (when, *got)
             if not best:
@@ -16740,15 +16804,23 @@ class AutoSyncManager:
         if not found:
             raise ValueError('the disc is not here to identify it')
         game, disc = found
-        images = self._xbox_images()
+        images = self._xbox_images(rom_id)
+        cores = self.retroarch.get_available_cores() or {}
         system_dir = self._xbox_system_dir()
         core_image = xbox_saves.core_hdd(system_dir) if system_dir else None
         if core_image and core_image not in images:
             # The core makes its drive on its first start, and a save for that
             # first start has to be on it already.
-            core = (self.retroarch.get_available_cores() or {}).get('xemu')
+            core = cores.get('xemu')
             if core and xbox_saves.create_core_hdd(core_image, core):
                 images.insert(0, core_image)
+        if xbox_saves.HAKUX_CORE in cores:
+            # The launch turns this on, which moves the core's drive to another
+            # folder: a save restored before it would be left in the old one.
+            self.retroarch.ensure_content_save_sorting()
+        folder = self._xbox_folder_drive(rom_id)
+        if folder and folder not in images and xbox_saves.HAKUX_CORE in cores:
+            images.append(folder)
         if not images:
             raise ValueError('no Xbox drive here yet; start the game once to make it')
         data = xbox_saves.from_server(data, game.save_id)
@@ -16756,6 +16828,10 @@ class AutoSyncManager:
         for n, image in enumerate(images):
             try:
                 self._backup_xbox_save(rom_id, image, Path(backups) / 'xbox' / str(n))
+                if image == folder:
+                    xbox_saves.restore_folder(data, folder, game.save_id)
+                    done += 1
+                    continue
                 # Sigil replaces all of the game's folders, so what the server
                 # doesn't hold has to come from this drive.
                 here = self._xbox_collect(rom_id, image, title_data=True)
@@ -21172,6 +21248,8 @@ class SaveFileHandler(FileSystemEventHandler):
         """Check if the file is a save file we should monitor"""
         try:
             path = Path(file_path)
+            if any(xbox_saves.is_folder_drive(p) for p in path.parents):
+                return False
             if path.suffix.lower() in self.extensions:
                 return True
             # Flycast per-game VMUs are ".bin", so the extension set above misses

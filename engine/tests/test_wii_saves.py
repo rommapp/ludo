@@ -66,6 +66,9 @@ class Retro:
     def get_save_subdir_mode(self, kind):
         return self.mode
 
+    def ensure_content_save_sorting(self):
+        self.mode = 'content'
+
     def get_save_files(self):
         return {'saves': []}
 

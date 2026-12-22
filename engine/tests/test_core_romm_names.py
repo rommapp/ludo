@@ -38,7 +38,7 @@ def main():
     check('Wii', cands('Nintendo Wii', 'wii'), ['dolphin'])
     check('Wii U', cands('Wii U', 'wiiu'), ['cemu'])
     check('Nintendo Wii U', cands('Nintendo Wii U', 'wiiu'), ['cemu'])
-    check('Xbox', cands('Xbox', 'xbox'), ['xemu'])
+    check('Xbox', cands('Xbox', 'xbox'), ['xemu', 'hakux-lr'])
     check('Xbox 360 not offered', cands('Xbox 360', 'xbox360'), [])
     check('Xbox One not offered', cands('Xbox One', 'xboxone'), [])
     check('GameCube unchanged', cands('Nintendo GameCube', 'ngc'), ['dolphin'])
