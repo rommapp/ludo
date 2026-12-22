@@ -32,7 +32,7 @@ from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
                ps3_games, retrodeck_rpcs3, retrodeck_xemu, sigil_saves, switch_nsz,
-               title_ids, xbox_saves)
+               title_ids, xbox_saves, xbox_sign)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -16786,17 +16786,31 @@ class AutoSyncManager:
                 when = (xbox_saves.folder_saved_at(got[1]) if image.is_dir()
                         else xbox_saves.saved_at(got[1], image))
                 if best is None or when > best[0]:
-                    best = (when, *got)
+                    best = (when, *got, image)
             if not best:
                 continue
-            when, game, data = best
+            when, game, data, image = best
 
-            def pack(dest, data=data):
+            def pack(dest, data=data, rom_id=rom_id, image=image):
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                # Signed as the server's saves are, or no other console reads it.
+                own = self._xbox_consoles(rom_id, image)
+                if own:
+                    data = xbox_sign.resign(data, own, xbox_sign.SHARED)
                 dest.write_bytes(xbox_saves.to_server(data))
                 return dest
             units.append(('xbox', rom_id, game.save_id.lower(), pack, when))
         return units
+
+    def _xbox_consoles(self, rom_id, image, create=False):
+        """The keys this game's saves on one drive are signed with; see
+        xbox_saves.consoles."""
+        found = self._disc_game(rom_id, 'xbox')
+        if not found:
+            return []
+        game, disc = found
+        return xbox_saves.consoles(image, self._xbox_system_dir(), disc,
+                                   game.save_id, create=create)
 
     def _restore_xbox_save(self, rom_id, data, backups):
         """Write a server save onto every Xbox drive here; what was restored."""
@@ -16828,14 +16842,20 @@ class AutoSyncManager:
         for n, image in enumerate(images):
             try:
                 self._backup_xbox_save(rom_id, image, Path(backups) / 'xbox' / str(n))
+                own = self._xbox_consoles(rom_id, image, create=True)
+                if not own:
+                    logging.warning(f"[Xbox] no keys for {image}: a signed save may "
+                                    f"show as damaged there")
+                signed = (xbox_sign.resign(data, [xbox_sign.SHARED, *own], own[0])
+                          if own else data)
                 if image == folder:
-                    xbox_saves.restore_folder(data, folder, game.save_id)
+                    xbox_saves.restore_folder(signed, folder, game.save_id)
                     done += 1
                     continue
                 # Sigil replaces all of the game's folders, so what the server
                 # doesn't hold has to come from this drive.
                 here = self._xbox_collect(rom_id, image, title_data=True)
-                unit = xbox_saves.keep_title_data(data, here[1]) if here else data
+                unit = xbox_saves.keep_title_data(signed, here[1]) if here else signed
                 sigil_saves.restore(unit, game, xbox_saves.LAYOUT, str(disc),
                                     str(image.parent), options={'hdd_path': str(image)},
                                     game_ids=[game.save_id], overwrite_local=True)
