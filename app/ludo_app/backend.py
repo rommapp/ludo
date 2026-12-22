@@ -64,7 +64,8 @@ _paths.set_client_name("Ludo")
 # renaming the app never strands a library that is on disk (see paths.library_dir).
 _paths.set_library_dir_name("Ludo")
 from romm_sync_engine import (  # noqa: E402
-    eden_config, emulator_saves, switch_content, switch_nsz, title_ids)
+    eden_config, emulator_saves, ryujinx, switch_content, switch_emulators, switch_nsz,
+    switch_options, title_ids)
 from . import mod_packages  # noqa: E402
 
 
@@ -9354,12 +9355,12 @@ class LudoBackend:
     _NON_GAME_EXTS = _NON_GAME_EXTS
 
     def _prod_keys(self):
-        """Eden's prod.keys, or None. Only used to READ a container's identity."""
+        """The Switch emulator's prod.keys, or None. Only used to READ a
+        container's identity."""
         try:
             sync = self._auto_sync
-            override = ((sync.settings.get('Emulators', 'eden_data_dir', '') or '').strip()
-                        if sync else '')
-            return emulator_saves.find_prod_keys(override or None)
+            return emulator_saves.find_prod_keys(
+                sync._eden_data_override() if sync else None)
         except Exception:
             return None
 
@@ -10670,6 +10671,40 @@ class LudoBackend:
             logging.error(f"list_emulator_builds error: {e}", exc_info=True)
             return {'success': False, 'builds': [], 'selected': ''}
 
+    async def set_switch_emulator(self, key):
+        """Use Eden or Ryujinx for Switch games, for launches and sync alike.
+
+        Returns {'success', 'status', 'copied'}: 'running' while either is
+        open, as saves are copied over to the one picked, 'not-installed', or
+        'ok' with how many saves were copied.
+        """
+        try:
+            sync = self._auto_sync
+            if key not in switch_emulators.KEYS:
+                return {'success': False, 'status': 'unknown'}
+            if not self._settings or not sync:
+                return {'success': False, 'status': 'failed'}
+
+            def change():
+                if not switch_emulators.executable(key, self._settings):
+                    return {'success': False, 'status': 'not-installed'}
+                if emulator_saves.eden_is_running() or emulator_saves.ryujinx_is_running():
+                    return {'success': False, 'status': 'running'}
+                self._settings.set('Emulators', 'switch_emulator', key)
+                logging.info(f"Switch emulator set to {key}")
+                copied = 0
+                try:
+                    copied = sync.carry_switch_saves()['copied']
+                    sync.register_switch_extcontent_dir()
+                except Exception as e:
+                    # Both are tried again: at the next sync and launch.
+                    logging.warning(f"after changing the Switch emulator: {e}")
+                return {'success': True, 'status': 'ok', 'copied': copied}
+            return await asyncio.to_thread(change)
+        except Exception as e:
+            logging.error(f"set_switch_emulator error: {e}", exc_info=True)
+            return {'success': False, 'status': 'failed'}
+
     async def set_emulator_build(self, key, path):
         """Pin `key` to one build, or pass '' to go back to automatic."""
         try:
@@ -11673,7 +11708,7 @@ class LudoBackend:
         return cache[key]
 
     def _switch_installed(self, sync, base_id):
-        """Every update and DLC of a base title, as Eden can see them.
+        """Every update and DLC of a base title, as the emulator can see them.
 
         {'update': the newest update record or None, 'updates': every update
         record, newest first, 'dlc': every DLC record}. Each DLC carries
@@ -11712,8 +11747,8 @@ class LudoBackend:
                 for r in switch_content.disabled_for_base(base_id)]
         updates.sort(key=lambda r: r.get('version') or 0, reverse=True)
         dlc.sort(key=lambda r: r.get('title_id') or '')
-        return {'update': updates[0] if updates else None,
-                'updates': updates, 'dlc': dlc}
+        return switch_options.visible({'update': updates[0] if updates else None,
+                                       'updates': updates, 'dlc': dlc})
 
     def _switch_installed_on_disk(self, sync, base_id):
         """{'updates', 'dlc'} records found in the updates folder for a base title."""
@@ -11745,16 +11780,6 @@ class LudoBackend:
             elif info.get('kind') == 'dlc':
                 out['dlc'].append(record)
         return out
-
-    @staticmethod
-    def _update_sources(installed):
-        """(folder versions, whether a NAND update exists) for eden_config."""
-        versions = [r['version'] for r in installed['updates']
-                    if r.get('mode') == switch_content.MODE_EXTCONTENT
-                    and r.get('version') is not None]
-        nand = any(r.get('mode') != switch_content.MODE_EXTCONTENT
-                   for r in installed['updates'])
-        return versions, nand
 
     async def switch_add_ons(self, rom_id: int):
         """Update and DLC state for a game, for the detail page.
@@ -11802,8 +11827,8 @@ class LudoBackend:
                 'server_dlc': server['dlc'],
                 **(self._switch_choices(info['base_id'], installed)
                    if info['kind'] == 'base' else {'enabled': None}),
-                # Mods the user put in Eden's load folder; Ludo installs none.
-                'mods': (eden_config.mods_for(info['base_id'])
+                # Mods in the emulator's own mod folder.
+                'mods': (switch_options.mods_for(info['base_id'])
                          if info['kind'] == 'base' else []),
             }
         except Exception as e:
@@ -11924,9 +11949,7 @@ class LudoBackend:
         one it will: a version, 'nand', or None for the game as released.
         'enabled' keeps the two summary flags the page's rows read.
         """
-        versions, nand = self._update_sources(installed)
-        choice = eden_config.selected_update(base_id, versions, nand)
-        dlc_flag = eden_config.add_ons_enabled(base_id)['dlc']
+        choice = switch_options.update_choice(base_id, installed)
         return {
             'updates': [{'version': r.get('version'), 'file_name': r.get('file_name'),
                          'mode': r.get('mode'), 'title_id': r.get('title_id')}
@@ -11934,7 +11957,7 @@ class LudoBackend:
             'update_choice': choice,
             'enabled': {
                 'update': choice is not None,
-                'dlc': dlc_flag and any(d['enabled'] for d in installed['dlc']),
+                'dlc': switch_options.dlc_on(base_id, installed),
             },
         }
 
@@ -11965,12 +11988,12 @@ class LudoBackend:
             found = await self._switch_base(rom_id)
             if not found:
                 return {'status': 'not-switch'}
-            _, info, installed = found
-            versions, _ = self._update_sources(installed)
-            if choice is not None and choice != eden_config.UPDATE_NAND:
+            sync, info, installed = found
+            if choice is not None and choice != switch_options.UPDATE_NAND:
                 choice = int(choice)
             status = await asyncio.get_event_loop().run_in_executor(
-                None, eden_config.set_update_choice, info['base_id'], versions, choice)
+                None, switch_options.set_update, info['base_id'], installed, choice,
+                sync.refresh_ryujinx_add_ons)
             return {'status': status}
         except ValueError:
             return {'status': 'unknown-update'}
@@ -11982,35 +12005,20 @@ class LudoBackend:
         """Turn a Switch game's DLC on and off, one by one.
 
         ``enabled_ids`` are the title IDs to leave on; every other DLC goes
-        off. A folder copy goes off by renaming (switch_content.set_file_enabled);
-        Eden's own "DLC" switch follows -- on while any DLC is, off otherwise --
-        which is also the only way to turn off a NAND copy. Returns {'status'}.
+        off. In Eden a folder copy goes off by renaming
+        (switch_content.set_file_enabled) and its own "DLC" switch follows --
+        on while any DLC is, off otherwise -- which is also the only way to
+        turn off a NAND copy. Ryujinx has a switch per DLC. Returns {'status'}.
         """
         try:
             found = await self._switch_base(rom_id)
             if not found:
                 return {'status': 'not-switch'}
-            _, info, installed = found
+            sync, info, installed = found
             wanted = {str(t).upper() for t in (enabled_ids or [])}
-            loop = asyncio.get_event_loop()
-            # Eden's config first: it is what refuses while Eden is open, and
-            # nothing should be renamed under an Eden that is about to rewrite
-            # its config on exit.
-            status = await loop.run_in_executor(
-                None, lambda: eden_config.set_add_on_enabled(
-                    info['base_id'], 'dlc', bool(wanted)))
-            if status != 'ok':
-                return {'status': status}
-            failed = []
-            for record in installed['dlc']:
-                on = str(record.get('title_id') or '').upper() in wanted
-                if not record.get('toggleable') or record.get('enabled') == on:
-                    continue
-                result = await loop.run_in_executor(
-                    None, switch_content.set_file_enabled, record, on)
-                if result != 'ok':
-                    failed.append(record.get('file_name'))
-            return {'status': 'failed', 'files': failed} if failed else {'status': 'ok'}
+            return await asyncio.get_event_loop().run_in_executor(
+                None, switch_options.set_dlc, info['base_id'], installed, wanted,
+                sync.refresh_ryujinx_add_ons)
         except Exception as e:
             logging.error(f"set_switch_dlc error: {e}", exc_info=True)
             return {'status': 'failed'}
@@ -12175,6 +12183,7 @@ class LudoBackend:
             placed = switch_content.place_external(landed, sync.switch_rom_dir() or platform_dir)
             if placed is None:
                 return {'status': 'failed', 'message': 'could not move into the updates folder'}
+            sync.refresh_ryujinx_add_ons()
         else:
             result = sync.install_switch_add_on(landed)
             if result.get('status') not in ('ok', 'current'):
@@ -12184,14 +12193,15 @@ class LudoBackend:
                 'version': read.get('version')}
 
     async def close_eden(self):
-        """Quit Eden so its settings can be changed. Returns {'closed'}.
+        """Quit the active Switch emulator so its settings can be changed.
+        Returns {'closed'}.
 
-        The page asks first: whatever game Eden is running loses what was not
+        The page asks first: whatever game it is running loses what was not
         saved.
         """
         try:
             closed = await asyncio.get_event_loop().run_in_executor(
-                None, emulator_saves.close_eden)
+                None, emulator_saves.close_switch_emulator)
             return {'closed': bool(closed)}
         except Exception as e:
             logging.error(f"close_eden error: {e}", exc_info=True)
@@ -12210,23 +12220,22 @@ class LudoBackend:
             found = await self._switch_base(rom_id)
             if not found:
                 return {'status': 'not-switch'}
-            _, info, installed = found
+            sync, info, installed = found
             loop = asyncio.get_event_loop()
             if kind == 'update':
                 # The same mechanism as the picker, so this cannot undo what it
-                # chose: on is the newest update Eden can see, off is none.
-                versions, nand = self._update_sources(installed)
-                choice = None
-                if enabled and versions:
-                    choice = max(versions)
-                elif enabled and nand:
-                    choice = eden_config.UPDATE_NAND
+                # chose: on is the newest update installed, off is none.
+                choice = switch_options.newest_update(installed) if enabled else None
                 status = await loop.run_in_executor(
-                    None, eden_config.set_update_choice, info['base_id'], versions, choice)
+                    None, switch_options.set_update, info['base_id'], installed, choice,
+                    sync.refresh_ryujinx_add_ons)
+            elif kind == 'dlc':
+                return await loop.run_in_executor(
+                    None, switch_options.set_all_dlc, info['base_id'], installed,
+                    bool(enabled), sync.refresh_ryujinx_add_ons)
             else:
                 status = await loop.run_in_executor(
-                    None, lambda: eden_config.set_add_on_enabled(
-                        info['base_id'], kind, bool(enabled), name=name or None))
+                    None, switch_options.set_mod, info['base_id'], name, bool(enabled))
             return {'status': status}
         except Exception as e:
             logging.error(f"set_switch_add_on_enabled error: {e}", exc_info=True)
@@ -13223,6 +13232,8 @@ class LudoBackend:
             switch_gap = self._switch_gap(g)
             if switch_gap:
                 out['switch_warning'] = switch_gap
+            elif ok and self._ryujinx_controller_note(g):
+                out['controller_note'] = True
             if not ok:
                 # A missing core is the one launch failure the user can fix on
                 # the spot, so hand the UI what it needs to offer that instead of
@@ -13588,7 +13599,7 @@ class LudoBackend:
         try:
             if self._platform_slug_for(game).lower() != 'switch':
                 return {}
-            if not emulator_saves.eden_data_dirs():
+            if not emulator_saves.switch_data_dirs():
                 return {}
             fw = emulator_saves.firmware_status()
             no_fw = not (fw and fw.get('count'))
@@ -13597,6 +13608,23 @@ class LudoBackend:
         except Exception as e:
             logging.debug(f"switch firmware check failed: {e}")
             return {}
+
+    def _ryujinx_controller_note(self, game: dict) -> bool:
+        """True once: the first Switch launch in Ryujinx with no controller set
+        up in it, where a pad does nothing and nothing on screen says why."""
+        try:
+            if (self._platform_slug_for(game).lower() != 'switch'
+                    or not emulator_saves.ryujinx_active()
+                    or self._settings.get('Emulators', 'ryujinx_input_noted', '')):
+                return False
+            base = ryujinx.data_dir(self._settings)
+            if not base or not ryujinx.keyboard_only(base):
+                return False
+            self._settings.set('Emulators', 'ryujinx_input_noted', 'true')
+            return True
+        except Exception as e:
+            logging.debug(f"Ryujinx controller check failed: {e}")
+            return False
 
     def _bios_gap(self, game: dict, platform_name: str) -> dict:
         """{missing_bios: [name, ...], core, severity} when BIOS files RomM holds
@@ -13774,7 +13802,7 @@ class LudoBackend:
         except Exception as e:
             logging.debug(f"[BIOS] Switch presence unavailable: {e}")
             return None
-        if emulator_saves.eden_firmware_dir() is None:
+        if emulator_saves.switch_firmware_dir() is None:
             return None
 
         def classify(f, chosen_name):
@@ -14194,7 +14222,9 @@ class LudoBackend:
             return {'success': True, 'steam_host': True, 'message': 'Spec ready',
                     **({'bios_warning': bios} if bios
                        else {'bios_fetched': bios_fetched} if bios_fetched else {}),
-                    **({'switch_warning': switch_gap} if switch_gap else {})}
+                    **({'switch_warning': switch_gap} if switch_gap
+                       else {'controller_note': True} if self._ryujinx_controller_note(g)
+                       else {})}
         except Exception as e:
             logging.error(f"prepare_steam_launch error: {e}", exc_info=True)
             return {'success': False, 'steam_host': False, 'message': str(e)}

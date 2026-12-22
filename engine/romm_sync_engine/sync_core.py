@@ -31,7 +31,8 @@ from .i18n_msg import Msg, msg_fields
 from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
-               ps3_games, retrodeck_rpcs3, retrodeck_xemu, sigil_saves, switch_nsz,
+               ps3_games, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
+               switch_carry, switch_emulators, switch_nsz,
                title_ids, xbox_saves, xbox_sign)
 from urllib.parse import urljoin, quote, urlparse
 import socket
@@ -1223,6 +1224,10 @@ class GameDataCache:
         except Exception as e:
             print(f"❌ Failed to clear cache: {e}")
 
+# app id -> when `flatpak info` last said it is not installed.
+_flatpak_leftovers = {}
+
+
 def flatpak_app_installed(app_id, env=None):
     """True when ``app_id`` is installed as a flatpak (user or system).
 
@@ -1260,6 +1265,11 @@ def flatpak_app_installed(app_id, env=None):
     if not (Path.home() / '.var' / 'app' / app_id).exists():
         return False
 
+    # An app that gets installed is found above, so only a recent "no" is
+    # reused: this is asked several times per sync, and each ask is a process.
+    if time.monotonic() - _flatpak_leftovers.get(app_id, -1e9) < 10:
+        return False
+
     try:
         import subprocess
         result = subprocess.run(['flatpak', 'info', app_id],
@@ -1267,6 +1277,7 @@ def flatpak_app_installed(app_id, env=None):
                                 env=env)
         if result.returncode != 0:
             print(f"🔍 {app_id}: leftover data dir but not installed")
+            _flatpak_leftovers[app_id] = time.monotonic()
             return False
         return True
     except Exception:
@@ -1324,6 +1335,16 @@ STANDALONE_EMULATORS = {
         # so the match is on the stem rather than the official casing.
         'binaries': ('eden',),
         'args': ('-f', '-g', '{rom}'),
+    },
+    # Ryubing, and forks that kept its data folder and options (Kenji-NX).
+    # Which of the two Switch emulators is used: switch_emulators.active.
+    'ryujinx': {
+        'name': 'Ryujinx',
+        'platforms': ('nintendo switch', 'switch'),
+        'flatpak_id': 'app.ryujinx.Ryujinx',
+        'binaries': ('ryujinx', 'ryubing', 'kenji-nx'),
+        # The game is a bare argument; -g picks the graphics backend here.
+        'args': ('-f', '{rom}'),
     },
     'cemu': {
         'name': 'Cemu',
@@ -10039,6 +10060,9 @@ class RetroArchInterface:
                                 'executable': own.EXECUTABLE if found else ''}
             return {}
         key, spec = match
+        if key in switch_emulators.KEYS:
+            key = switch_emulators.active(self.settings)
+            spec = STANDALONE_EMULATORS[key]
         exe = find_standalone_executable(key, spec, self.settings)
         return {'key': key, 'name': spec['name'], 'executable': exe,
                 'installed': bool(exe)}
@@ -10049,16 +10073,20 @@ class RetroArchInterface:
         [{key, name, installed, executable, platforms}] — the UI uses the
         platform tokens to decide whether a given game is playable, so they
         travel with the entry rather than being duplicated in the frontend.
+        Only the active Switch emulator carries the Switch's: the UI takes the
+        first entry matching a platform. 'active' says the same on its own.
         """
         out = []
+        switch_key = switch_emulators.active(self.settings)
         for key, spec in STANDALONE_EMULATORS.items():
             try:
                 exe = find_standalone_executable(key, spec, self.settings)
             except Exception:
                 exe = ''
+            active = key not in switch_emulators.KEYS or key == switch_key
             out.append({'key': key, 'name': spec['name'],
-                        'installed': bool(exe), 'executable': exe,
-                        'platforms': list(spec['platforms'])})
+                        'installed': bool(exe), 'executable': exe, 'active': active,
+                        'platforms': list(spec['platforms']) if active else []})
         return out
 
     @staticmethod
@@ -10075,6 +10103,34 @@ class RetroArchInterface:
         except Exception as e:
             logging.warning(f"Eden user for this profile unavailable: {e}")
             return []
+
+    @staticmethod
+    def _ryujinx_args():
+        """Ryujinx's data folder when the user set one, and the current
+        profile's user, whose saves are the ones this profile syncs."""
+        from . import profiles
+        args = []
+        custom = ryujinx.configured_data_dir()
+        if custom and custom.is_dir():  # it refuses a folder that isn't there
+            args += ['-r', str(custom)]
+        try:
+            args += profiles.ryujinx_launch_args()
+        except Exception as e:
+            logging.warning(f"Ryujinx user for this profile unavailable: {e}")
+        return args
+
+    def refresh_ryujinx_add_ons(self):
+        """List the updates/DLC folder's files in Ryujinx, which takes add-ons
+        by path. Cheap when nothing changed. Returns False when it can't, or
+        when Ryujinx is not the emulator in use."""
+        if switch_emulators.active(self.settings) != 'ryujinx':
+            return False
+        folder = self.switch_extcontent_dir()
+        base = ryujinx.data_dir(self.settings)
+        if base is None or folder is None:
+            return False
+        ryujinx.refresh_add_ons(base, folder, emulator_saves.find_prod_keys())
+        return True
 
     @staticmethod
     def _cemu_account_args(executable):
@@ -10095,6 +10151,12 @@ class RetroArchInterface:
         args = [a.replace('{rom}', str(rom_path)) for a in spec['args']]
         if key == 'eden':
             args = self._eden_user_args(executable) + args
+        elif key == 'ryujinx':
+            args = self._ryujinx_args() + args
+            try:
+                self.refresh_ryujinx_add_ons()
+            except Exception as e:
+                logging.warning(f"Ryujinx updates/DLC not refreshed: {e}")
         elif key == 'cemu':
             args = self._cemu_account_args(executable) + args
         if spec.get('prelaunch') == 'cemu_audio_repair':
@@ -10104,8 +10166,17 @@ class RetroArchInterface:
             # (Eden then says "ROM format not supported", rommapp/ludo#34).
             # Grant the ROM's folder for this run only, read-only, rather than
             # writing a lasting `flatpak override` into the user's setup.
-            grant = f'--filesystem={grant_root}:ro'
-            return ['flatpak', 'run', grant, executable.split(':', 1)[1]] + args
+            grants = [f'--filesystem={grant_root}:ro']
+            if key == 'ryujinx':
+                # It opens updates and DLC where they are, and a data folder
+                # set by the user can be anywhere.
+                extra = self.switch_extcontent_dir()
+                if extra:
+                    grants.append(f'--filesystem={extra}:ro')
+                custom = ryujinx.configured_data_dir()
+                if custom and custom.is_dir():
+                    grants.append(f'--filesystem={custom}')
+            return ['flatpak', 'run', *grants, executable.split(':', 1)[1]] + args
         return [executable] + args
 
     def build_launch_command(self, rom_path, platform_name=None, core_name=None,
@@ -14557,6 +14628,7 @@ class AutoSyncManager:
             cemu_was_running = False
             xemu_was_running = False
             rpcs3_was_running = False
+            ryujinx_was_running = False
             last_network_state = False  # Local variable, not self._last_network_state
             startup_grace_period = True
             network_retry_count = 0
@@ -14568,7 +14640,7 @@ class AutoSyncManager:
                     # 1. Which emulators are up: one /proc pass for all
                     # (RetroArch, Eden, Cemu, xemu, RPCS3), or just the PIDs already known.
                     (retroarch_running, eden_running, cemu_running,
-                     xemu_running, rpcs3_running) = self._emulators_running()
+                     xemu_running, rpcs3_running, ryujinx_running) = self._emulators_running()
 
                     # 2. Check if RetroArch network is responding (also returns content path).
                     # With no RetroArch process there is nothing to answer, and
@@ -14603,7 +14675,7 @@ class AutoSyncManager:
                     # the save is both final and worth confirming to the user.
                     now_running = bool(retroarch_running or eden_running
                                        or cemu_running or xemu_running
-                                       or rpcs3_running)
+                                       or rpcs3_running or ryujinx_running)
                     if now_running != self.game_running:
                         self.game_running = now_running
                         _events.publish('game')
@@ -14642,6 +14714,13 @@ class AutoSyncManager:
                             self.log("🎮 Eden closed")
                             self.trigger_session_save_sync("Eden closed")
                         eden_was_running = eden_running
+                    if ryujinx_running != ryujinx_was_running:
+                        if ryujinx_running:
+                            self.log("🎮 Ryujinx launched")
+                        else:
+                            self.log("🎮 Ryujinx closed")
+                            self.trigger_session_save_sync("Ryujinx closed")
+                        ryujinx_was_running = ryujinx_running
 
                     # 3. PRIORITY: Network state detection (content loaded/unloaded)
                     if network_responding != last_network_state:
@@ -14743,16 +14822,17 @@ class AutoSyncManager:
         self._play_watch.start()
 
     def _emulators_running(self):
-        """(retroarch, eden, cemu, xemu, rpcs3) running, for the monitor and the
+        """(retroarch, eden, cemu, xemu, rpcs3, ryujinx) running, for the monitor and the
         play watch."""
         a_game = not retrodeck_rpcs3.installing.is_set()
         watch = getattr(self, '_proc_watch', None)
         if watch is not None:
             up = watch.poll()
-            return up['retroarch'], up['eden'], up['cemu'], up['xemu'], up['rpcs3'] and a_game
+            return (up['retroarch'], up['eden'], up['cemu'], up['xemu'],
+                    up['rpcs3'] and a_game, up['ryujinx'])
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
                 emulator_saves.cemu_is_running(), xbox_saves.is_running(),
-                a_game and ps3_games.is_running())
+                a_game and ps3_games.is_running(), emulator_saves.ryujinx_is_running())
 
     def _monitor_interval(self, running):
         watch = getattr(self, '_proc_watch', None)
@@ -15591,7 +15671,7 @@ class AutoSyncManager:
     CONFLICT_ANSWER_TTL = 600
     # Syncs whose conflicts are asked about on the spot: the game is about to
     # start or has just closed, so a prompt interrupts nothing.
-    PROMPT_TRIGGERS = ('launch', 'RetroArch closed', 'Eden closed')
+    PROMPT_TRIGGERS = ('launch', 'RetroArch closed', 'Eden closed', 'Ryujinx closed')
 
     def _conflicts(self):
         state = getattr(self, '_conflict_state', None)
@@ -16315,7 +16395,7 @@ class AutoSyncManager:
 
         inventory.extend(self._folder_inventory_entries())
         eden_entries = self._eden_inventory_entries()
-        if emulator_saves.eden_data_dirs():
+        if emulator_saves.switch_data_dirs():
             # Keys ride along with an ordinary Switch pass: ~14 KB, needed
             # before Eden can start anything, and useless to defer behind a
             # prompt. Firmware does not -- see sync_switch_firmware, which
@@ -17346,8 +17426,31 @@ class AutoSyncManager:
                 return RomMClient.compute_content_hash(packed) if packed else None
         return None
 
+    def _eden_data_override(self):
+        """The Eden folder set in the settings, None when Ryujinx is used:
+        the switch_* functions take it to mean Eden."""
+        if emulator_saves.ryujinx_active():
+            return None
+        try:
+            return (self.settings.get('Emulators', 'eden_data_dir', '') or '').strip() or None
+        except Exception:
+            return None  # [Emulators] is optional
+
+    def carry_switch_saves(self):
+        """Copy saves over after a change of Switch emulator (switch_carry).
+        Returns {'copied': how many, 'held': titles whose save here must not
+        be uploaded}."""
+        result = switch_carry.carry(self._eden_data_override())
+        for title_id in result['copied']:
+            # Its real save is here now; the server's is compared as usual.
+            self._set_eden_awaiting_restore(title_id)
+            self.log(f"📂 Copied the save for {title_id} into "
+                     f"{switch_emulators.name()}")
+        return {'copied': len(result['copied']), 'held': result['held']}
+
     def _eden_inventory_entries(self):
-        """Inventory rows for Eden's Switch saves, packed one zip per game.
+        """Inventory rows for the Switch saves, packed one zip per game. Eden's
+        or, when that is the active emulator, Ryujinx's.
 
         Eden keeps its saves in its own tree, as a directory per title named by
         title ID — outside RetroArch's save root, so get_save_files never sees
@@ -17379,19 +17482,20 @@ class AutoSyncManager:
         # the deferral costs seconds, not a cycle. Restore already refuses on
         # the same condition (unpack_save), so both directions now agree that a
         # live Eden owns its save tree.
-        if emulator_saves.eden_is_running():
-            logging.debug("Eden is running; deferring its saves to the sync "
+        name = switch_emulators.name()
+        if emulator_saves.switch_is_running():
+            logging.debug(f"{name} is running; deferring its saves to the sync "
                           "triggered when it closes")
             return entries
 
-        # [Emulators] is optional, and ConfigParser's fallback= does not cover a
-        # missing SECTION — it still raises. Read it on its own so that a config
-        # without the section leaves the override empty instead of being caught
-        # below as "discovery failed" and disabling Eden sync outright.
+        override = self._eden_data_override()
+        held = set()
         try:
-            override = (self.settings.get('Emulators', 'eden_data_dir', '') or '').strip()
-        except Exception:
-            override = ''
+            held = self.carry_switch_saves()['held']
+        except Exception as e:
+            # Not knowing which save is the real one is no reason to upload.
+            self.log(f"⚠️ Switch saves not synced: {e}")
+            return entries
 
         # Timed separately from the pack loop below. The session sync a player
         # sits through on close is ~2.8s, and the phase timers narrowed almost
@@ -17400,9 +17504,9 @@ class AutoSyncManager:
         # what is worth caching, so measure them apart rather than together.
         _t0 = time.monotonic()
         try:
-            saves = emulator_saves.find_eden_saves(extra_data_dir=override or None)
+            saves = emulator_saves.find_switch_saves(override)
         except Exception as e:
-            logging.debug(f"Eden save discovery failed: {e}")
+            logging.debug(f"{name} save discovery failed: {e}")
             return entries
         _t1 = time.monotonic()
 
@@ -17413,6 +17517,8 @@ class AutoSyncManager:
         awaiting = self._eden_awaiting_restore()
         for save in saves:
             title_id = save['title_id']
+            if title_id in held:
+                continue
             if title_id in awaiting and self._eden_restore_still_owed(
                     title_id, awaiting[title_id]):
                 continue
@@ -17422,14 +17528,14 @@ class AutoSyncManager:
                 # only legible in a ROM's filename, so an unmatched save is the
                 # expected outcome for a library named without title tags —
                 # skip it rather than attach it to a guess.
-                logging.debug(f"Eden save {title_id} matches no known ROM; skipping")
+                logging.debug(f"{name} save {title_id} matches no known ROM; skipping")
                 continue
             try:
                 packed = emulator_saves.pack_save(
-                    save['path'], pack_dir / f'{title_id}.zip')
+                    save['path'], pack_dir / f'{title_id}.zip', prefix=title_id)
                 stat = packed.stat()
             except Exception as e:
-                self.log(f"⚠️ Could not pack the Eden save for {title_id}: {e}")
+                self.log(f"⚠️ Could not pack the {name} save for {title_id}: {e}")
                 continue
 
             updated_at = datetime.datetime.fromtimestamp(
@@ -17438,7 +17544,7 @@ class AutoSyncManager:
                 'rom_id': rom_id,
                 'file_name': packed.name,
                 'slot': 'autosave',
-                'emulator': 'Eden',
+                'emulator': name,
                 # The name Argosy reads as the game's autosave; the title ID
                 # travels inside the pack ("<title id>/…"), which is where a
                 # restore reads it from when the name does not carry it.
@@ -17450,7 +17556,7 @@ class AutoSyncManager:
                 '_autocleanup': True,
                 '_autocleanup_limit': 10,
             })
-        logging.debug("[AUTO-SYNC] ⏱️ eden inventory: discovery %.2fs, "
+        logging.debug("[AUTO-SYNC] ⏱️ switch inventory: discovery %.2fs, "
                       "pack+hash %.2fs (%d saves, %d matched)",
                       _t1 - _t0, time.monotonic() - _t1, len(saves), len(entries))
         return entries
@@ -17598,12 +17704,22 @@ class AutoSyncManager:
                  f"(account {pid:08x})")
         return True
 
-    _NO_KEYS_MESSAGE = (
-        'Firmware is installed, but prod.keys is missing, so Eden cannot '
-        'decrypt any of it. Upload prod.keys to the Switch platform on RomM '
-        "(it is recognised on its own, beside the firmware), or place it in "
-        "Eden's keys/ directory."
-    )
+    @staticmethod
+    def _no_keys_message():
+        name = switch_emulators.name()
+        folder = 'system/' if emulator_saves.ryujinx_active() else 'keys/'
+        return (f'Firmware is installed, but prod.keys is missing, so {name} cannot '
+                'decrypt any of it. Upload prod.keys to the Switch platform on RomM '
+                '(it is recognised on its own, beside the firmware), or place it in '
+                f"{name}'s {folder} directory.")
+
+    @staticmethod
+    def _switch_firmware_ready():
+        """True when there is somewhere to install firmware. A new Ryujinx has
+        its data folder before it has a firmware folder."""
+        return bool(emulator_saves.switch_firmware_dir()
+                    or (emulator_saves.ryujinx_active()
+                        and emulator_saves.switch_data_dirs()))
 
     def _sync_switch_keys(self, bios, progress=None):
         """Fetch independent prod/title keys uploads. Returns {'installed', ...}.
@@ -17671,9 +17787,9 @@ class AutoSyncManager:
         bios = getattr(self.retroarch, 'bios_manager', None)
         if not bios:
             return {'installed': 0, 'status': 'no-bios-manager'}
-        # Eden's data folder, not its keys/ folder: a fresh Eden has no keys/
-        # yet, and that is exactly the install that needs them.
-        if not emulator_saves.eden_data_dirs():
+        # The data folder, not the keys folder: a fresh install has no keys/
+        # yet, and that is exactly the one that needs them.
+        if not emulator_saves.switch_data_dirs():
             return {'installed': 0, 'status': 'no-emulator'}
         return self._sync_switch_keys(bios, progress=progress)
 
@@ -17687,7 +17803,7 @@ class AutoSyncManager:
         second is optional.
         """
         bios = getattr(self.retroarch, 'bios_manager', None)
-        if not bios or emulator_saves.eden_firmware_dir() is None:
+        if not bios or not self._switch_firmware_ready():
             return {'available': False}
         entry = bios.find_firmware_entry('switch')
         if not entry:
@@ -17772,9 +17888,14 @@ class AutoSyncManager:
         bios = getattr(self.retroarch, 'bios_manager', None)
         if not bios:
             return {'status': 'failed', 'message': 'BIOS manager unavailable'}
-        if emulator_saves.eden_firmware_dir() is None:
+        name = switch_emulators.name()
+        if not self._switch_firmware_ready():
             return {'status': 'no-emulator',
-                    'message': 'Eden is not installed on this device'}
+                    'message': f'{name} is not installed on this device'}
+        if emulator_saves.ryujinx_active() and emulator_saves.ryujinx_is_running():
+            # Its firmware is swapped as a set, with the old files in use.
+            return {'status': 'failed',
+                    'message': f'Close {name} before installing firmware'}
 
         # Keys first, and independently. They are ~11 KB against the firmware's
         # ~324 MB, they are uploaded separately because that is how they
@@ -17790,7 +17911,7 @@ class AutoSyncManager:
                 return {'status': 'failed', 'installed': 0, 'skipped': 0,
                         'keys': key_count, 'message': keys_result['message']}
             if keys_result.get('installed'):
-                return {'status': ('installed' if emulator_saves.find_prod_keys()
+                return {'status': ('installed' if emulator_saves.switch_keys_present()
                                    else 'no-firmware'), 'installed': 0, 'skipped': 0,
                         'keys': key_count,
                         'message': f'Installed {key_count} Switch key file(s); no firmware on the server'}
@@ -17803,9 +17924,9 @@ class AutoSyncManager:
         # what the last successful install recorded instead.
         if emulator_saves.firmware_is_current(entry):
             skipped = (emulator_saves.firmware_status() or {}).get('count', 0)
-            if emulator_saves.find_prod_keys() is None:
+            if not emulator_saves.switch_keys_present():
                 return {'status': 'no-keys', 'installed': 0, 'skipped': skipped,
-                        'keys': key_count, 'message': self._NO_KEYS_MESSAGE}
+                        'keys': key_count, 'message': self._no_keys_message()}
             if keys_failed:
                 return {'status': 'failed', 'installed': 0, 'skipped': skipped,
                         'keys': key_count, 'message': keys_result['message']}
@@ -17857,11 +17978,11 @@ class AutoSyncManager:
         # Keys are not optional bookkeeping: every NCA here is encrypted, so an
         # install without prod.keys boots nothing. Report that rather than
         # claiming success for a set that cannot run a game.
-        if emulator_saves.find_prod_keys() is None:
+        if not emulator_saves.switch_keys_present():
             self.log("⚠️ Firmware installed, but prod.keys is missing — "
-                     "Eden cannot decrypt it")
+                     f"{name} cannot decrypt it")
             return {'status': 'no-keys', **result,
-                    'message': self._NO_KEYS_MESSAGE}
+                    'message': self._no_keys_message()}
 
         if result['keys']:
             self.forget_title_ids()
@@ -18019,7 +18140,10 @@ class AutoSyncManager:
     ADD_ON_MODES = (switch_content.MODE_EXTCONTENT, switch_content.MODE_NAND)
 
     def switch_addon_mode(self):
-        """'extcontent' or 'nand' -- how add-ons are made to apply."""
+        """'extcontent' or 'nand' -- how add-ons are made to apply. Ryujinx
+        reads them from the folder and has no other way."""
+        if switch_emulators.active(self.settings) == 'ryujinx':
+            return switch_content.MODE_EXTCONTENT
         mode = (self.settings.get('Emulators', 'switch_addon_mode', '') or '').strip()
         return mode if mode in self.ADD_ON_MODES else switch_content.MODE_EXTCONTENT
 
@@ -18053,8 +18177,14 @@ class AutoSyncManager:
             pass
         return None
 
+    def switch_extcontent_dir(self):
+        """The existing updates/DLC folder, or None."""
+        rom_dir = self.switch_rom_dir()
+        return switch_content.extcontent_dir(rom_dir) if rom_dir else None
+
     def register_switch_extcontent_dir(self):
-        """Create the extcontent folder and tell Eden about it. Returns a status.
+        """Create the extcontent folder and tell the emulator about it.
+        Returns a status.
 
         Statuses are eden_config.register_external_content_dir's, plus
         'no-folder' when there is no Switch ROM directory to put one beside.
@@ -18069,6 +18199,8 @@ class AutoSyncManager:
         target = switch_content.extcontent_dir(rom_dir, create=True)
         if target is None:
             return 'no-folder'
+        if switch_emulators.active(self.settings) == 'ryujinx':
+            return 'ok' if self.refresh_ryujinx_add_ons() else 'no-config'
         status = eden_config.register_external_content_dir(target)
         if status == 'ok':
             self.log(f"📂 Eden will read updates and DLC from {target}")
@@ -18099,9 +18231,19 @@ class AutoSyncManager:
         rom_dir = self.switch_rom_dir()
         folder = switch_content.extcontent_dir(
             rom_dir, create=(mode == switch_content.MODE_EXTCONTENT))
+        if switch_emulators.active(self.settings) == 'ryujinx':
+            # The same fields: "configured" is having a data folder, and its
+            # lists can be written while it runs.
+            ready = self.refresh_ryujinx_add_ons() if register else (
+                ryujinx.data_dir(self.settings) is not None)
+            return {'mode': mode, 'folder': str(folder or ''), 'emulator': 'ryujinx',
+                    'eden_configured': ryujinx.data_dir(self.settings) is not None,
+                    'eden_running': emulator_saves.ryujinx_is_running(),
+                    'eden_registered': bool(folder) and ready}
         status = {
             'mode': mode,
             'folder': str(folder or ''),
+            'emulator': 'eden',
             'eden_configured': eden_config.config_path() is not None,
             'eden_running': emulator_saves.eden_is_running(),
             'eden_registered': bool(folder) and eden_config.is_registered(folder),
@@ -18126,8 +18268,9 @@ class AutoSyncManager:
         records which of the two answered.
         """
         try:
-            prod_keys = emulator_saves.find_prod_keys(
-                (self.settings.get('Emulators', 'eden_data_dir', '') or '').strip() or None)
+            override = '' if emulator_saves.ryujinx_active() else (
+                self.settings.get('Emulators', 'eden_data_dir', '') or '').strip()
+            prod_keys = emulator_saves.find_prod_keys(override or None)
         except Exception:
             prod_keys = None
         local_path = Path(local_path)
@@ -18178,8 +18321,8 @@ class AutoSyncManager:
         elif status == 'current':
             logging.debug(f"{name} is already installed")
         elif status == 'no-emulator':
-            self.log(f"ℹ️ {name} is Switch add-on content, but Eden is not "
-                     f"installed here — it stays in the library folder")
+            self.log(f"ℹ️ {name} is Switch add-on content, but "
+                     f"{switch_emulators.name()} is not installed here — it stays in the library folder")
         elif status == 'no-folder':
             self.log(f"⚠️ Could not create the updates/DLC folder for {name}; "
                      f"it stays beside the game")
@@ -19268,9 +19411,15 @@ class AutoSyncManager:
     # booted here. RomM cannot protect these: with no sync history it compares
     # timestamps, so the save written on first boot looks newer and would upload
     # over the player's progress. Kept on disk so a restart does not forget.
+    @staticmethod
+    def _awaiting_restore_path():
+        """One list per emulator: booting a game in one says nothing about
+        the other."""
+        return cache_dir() / f'{switch_emulators.active()}_awaiting_restore.json'
+
     def _eden_awaiting_restore(self):
         try:
-            data = json.loads((cache_dir() / 'eden_awaiting_restore.json').read_text())
+            data = json.loads(self._awaiting_restore_path().read_text())
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
@@ -19284,7 +19433,7 @@ class AutoSyncManager:
             del awaiting[title_id]
         else:
             awaiting[title_id] = {'rom_id': op.get('rom_id'), 'save_id': op.get('save_id')}
-        path = cache_dir() / 'eden_awaiting_restore.json'
+        path = self._awaiting_restore_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix('.tmp')
         tmp.write_text(json.dumps(awaiting))
@@ -19304,7 +19453,7 @@ class AutoSyncManager:
                 return False
         except Exception as e:
             logging.debug(f"could not check the awaited save for {title_id}: {e}")
-        logging.info(f"Eden save {title_id}: not uploading a first-boot save "
+        logging.info(f"Switch save {title_id}: not uploading a first-boot save "
                      f"over the server's; restoring the server's first")
         return True
 
@@ -19361,16 +19510,14 @@ class AutoSyncManager:
         # the authoritative one -- Eden can start while the download runs --
         # but without this a restore attempted with Eden open pays for the
         # whole save every sync just to be refused at the end.
-        if emulator_saves.eden_is_running():
-            self.log(f"ℹ️ Save-sync: Eden is running; {title_id or file_name} will "
+        name = switch_emulators.name()
+        if emulator_saves.switch_is_running():
+            self.log(f"ℹ️ Save-sync: {name} is running; {title_id or file_name} will "
                      f"restore once it is closed.")
             return False
 
-        try:
-            override = (self.settings.get('Emulators', 'eden_data_dir', '') or '').strip()
-        except Exception:
-            override = ''
-        if title_id and emulator_saves.eden_restore_dir(title_id, override or None) is None:
+        override = self._eden_data_override()
+        if title_id and emulator_saves.switch_restore_dir(title_id, override) is None:
             self._set_eden_awaiting_restore(title_id, op)
             self.log(f"ℹ️ Save-sync: {title_id} hasn't booted here yet; its server "
                      f"save will restore after the first boot.")
@@ -19392,7 +19539,7 @@ class AutoSyncManager:
         import zipfile
         if not zipfile.is_zipfile(staged):
             self.log(f"⚠️ Save-sync: server save {file_name!r} for {title_id} is a "
-                     f"bare .srm, not an Eden save pack — likely a stray upload from "
+                     f"bare .srm, not a Switch save pack — likely a stray upload from "
                      f"a mislabelled sync. Delete it in RomM so the real save can "
                      f"become the slot's latest.")
             staged.unlink(missing_ok=True)
@@ -19408,7 +19555,7 @@ class AutoSyncManager:
         pack_hash = RomMClient.compute_content_hash(staged)
         try:
             result = emulator_saves.unpack_save(
-                staged, title_id, extra_data_dir=override or None,
+                staged, title_id, extra_data_dir=override,
                 backup_dir=cache_dir() / 'save_backups')
         except RuntimeError as e:
             # Eden is open. Not a failure -- retrying after it closes is the

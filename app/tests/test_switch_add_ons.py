@@ -64,6 +64,7 @@ def backend(monkeypatch, tmp_path):
         switch_rom_dir=lambda: switch,
         switch_addon_mode=lambda: 'extcontent',
         switch_add_ons_for_rom=lambda g, library=None: [],
+        refresh_ryujinx_add_ons=lambda: False,
     )
     b._available_games = []
     b._eden_calls = []

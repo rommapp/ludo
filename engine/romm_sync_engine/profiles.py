@@ -308,6 +308,59 @@ def eden_launch_index(data_dir):
     return found['index'] if found else None
 
 
+# ── Ryujinx (Switch) users ─────────────────────────────────────────────────
+#
+# As with Eden: the first profile keeps the user Ryujinx had open, every other
+# profile gets one Ludo adds, and launches pass it with -p.
+
+def ryujinx_user(create=False):
+    """The Ryujinx user the current profile plays as.
+
+    None when profiles are not in use, {'user_id'} for the user, or {'error':
+    reason} when none can be settled yet; saves are then left alone."""
+    if not profiles_in_use():
+        return None
+    from . import emulator_saves, ryujinx
+    base = ryujinx.data_dir()
+    if base is None or not ryujinx.users(base):
+        return {'error': 'Start Ryujinx once so it creates its user list'}
+    current = paths.profile_id()
+    data = load()
+    entry = get(data, current)
+    if entry is None:
+        return {'error': 'Unknown profile'}
+    user_id = entry.get('ryujinx_user')
+    known = {u['user_id'] for u in ryujinx.users(base)}
+    if user_id in known:
+        return {'user_id': user_id}
+    if not user_id and current == DEFAULT:
+        user_id = ryujinx.current_user(base)
+        if user_id not in known:
+            user_id = ryujinx.users(base)[0]['user_id']
+    else:
+        if not create:
+            return {'error': 'This profile has no Ryujinx user yet'}
+        if emulator_saves.ryujinx_is_running():
+            return {'error': 'Close Ryujinx so Ludo can add this profile as a Ryujinx user'}
+        name = entry.get('name') or entry.get('username') or 'Player'
+        try:
+            user_id = ryujinx.add_user(base, name, user_id)
+        except (OSError, ryujinx.RyujinxError) as e:
+            return {'error': str(e)}
+    entry['ryujinx_user'] = user_id
+    save(data)
+    return {'user_id': user_id}
+
+
+def ryujinx_launch_args():
+    """['-p', name] so Ryujinx plays as the current profile's user, or []."""
+    from . import ryujinx
+    user = ryujinx_user(create=True)
+    if not user or 'user_id' not in user:
+        return []
+    return ryujinx.launch_user_args(ryujinx.data_dir(), user['user_id'])
+
+
 # ── Cemu (Wii U) accounts ──────────────────────────────────────────────────
 #
 # Cemu keeps saves per Wii U account, so profiles work as with Eden: the

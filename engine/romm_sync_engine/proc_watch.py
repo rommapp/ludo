@@ -33,7 +33,7 @@ import threading
 import time
 from pathlib import Path
 
-KINDS = ('retroarch', 'eden', 'cemu', 'xemu', 'rpcs3')
+KINDS = ('retroarch', 'eden', 'cemu', 'xemu', 'rpcs3', 'ryujinx')
 
 # Interpreters and shells are never the emulator, and they are exactly what
 # carries "retroarch" in a command line by accident -- a script about
@@ -115,6 +115,8 @@ def classify_comm(comm):
         return 'retroarch'
     if name.startswith('eden'):
         return 'eden'
+    if name.startswith(('ryujinx', 'ryubing', 'kenji')):
+        return 'ryujinx'
     if name.startswith('cemu'):
         return 'cemu'
     if name in ('xemu', 'rpcs3'):

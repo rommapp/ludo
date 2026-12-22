@@ -3,15 +3,24 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote, urljoin
 
-from romm_sync_engine import eden_config, emulator_saves, paths, switch_mods
+from romm_sync_engine import (
+    eden_config, emulator_saves, paths, ryujinx, switch_emulators, switch_mods)
+
+
+def _state_dir():
+    """What Ludo installed, kept apart per emulator: each has its own mod
+    folders, so a package can be in one and not in the other."""
+    name = ('switch-mod-packages-ryujinx' if emulator_saves.ryujinx_active()
+            else 'switch-mod-packages')
+    return paths.machine_dir() / name
 
 
 def pending():
-    return (paths.machine_dir() / 'switch-mod-packages/pending.json').exists()
+    return (_state_dir() / 'pending.json').exists()
 
 
 def recover():
-    if emulator_saves.eden_is_running():
+    if emulator_saves.switch_is_running():
         return {'status': 'running'}
     return installer().recover()
 
@@ -21,13 +30,25 @@ def recover_before_launch():
         return None
     try:
         result = recover()
-        return ('Close Eden and recover the interrupted mod install from Files → Mod packages.'
+        return (f'Close {switch_emulators.name()} and recover the interrupted mod install '
+                'from Files → Mod packages.'
                 if result['status'] != 'ok' else None)
     except Exception as e:
         return 'Recover the interrupted mod install before playing: ' + str(e)
 
 
+def _ryujinx_installer():
+    base = ryujinx.data_dir()
+    if base is None:
+        raise switch_mods.ModError('Open Ryujinx once before installing mods')
+    return switch_mods.Installer(_state_dir(), ryujinx.mods_root(base), ryujinx.sdmc_root(base),
+                                 emulator_saves.ryujinx_is_running, 'Ryujinx',
+                                 lambda title_id: ryujinx.mods_folder(base, title_id))
+
+
 def installer():
+    if emulator_saves.ryujinx_active():
+        return _ryujinx_installer()
     data = emulator_saves.eden_data_dirs()
     if not data:
         raise switch_mods.ModError('Open Eden once before installing mods')
@@ -47,7 +68,7 @@ def installer():
             raise switch_mods.ModError('Relative Eden folders are unsupported')
         if eden_config._setting('[Data%20Storage]', key, config) and not path.is_dir():
             raise switch_mods.ModError('Configured Eden folder is unavailable: ' + str(path))
-    return switch_mods.Installer(paths.machine_dir() / 'switch-mod-packages', load, sdmc,
+    return switch_mods.Installer(_state_dir(), load, sdmc,
                                  emulator_saves.eden_is_running)
 
 
@@ -83,7 +104,7 @@ def state(client, rom_id, title_id):
 
 def install(client, rom_id, title_id, file_id, progress):
     target = installer()
-    if emulator_saves.eden_is_running():
+    if emulator_saves.switch_is_running():
         return {'status': 'running'}
     detail, offered = server_files(client, rom_id)
     entry = next((e for e in offered if e['file_id'] == file_id), None)
@@ -112,13 +133,13 @@ def install(client, rom_id, title_id, file_id, progress):
                     sink.write(block)
                     progress['percent'] = min(100, int(100 * total / size)) if size else 0
         progress['state'] = 'installing'
-        if emulator_saves.eden_is_running():
+        if emulator_saves.switch_is_running():
             return {'status': 'running'}
         return target.install(archive, title_id, entry['package_id'], entry['file_name'])
 
 
 def remove(title_id, package_id, force=False):
-    if emulator_saves.eden_is_running():
+    if emulator_saves.switch_is_running():
         return {'status': 'running'}
     try:
         return installer().remove(package_id, title_id, force=force)

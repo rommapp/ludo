@@ -335,7 +335,7 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
       return;
     }
     if (r?.success && r?.switch_warning) {
-      // Eden starts and then sits there when it has no firmware or no keys.
+      // The emulator starts and then sits there when it has no firmware or no keys.
       // Firmware is not a BIOS file, so the BIOS check above never sees it;
       // this points at the same page, which installs both.
       const w = r.switch_warning;
@@ -347,6 +347,9 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
         duration: 10000,
         onClick: () => libNavigate('/romm-sync-bios'),
       });
+    }
+    if (r?.success && r?.controller_note) {
+      toaster.toast({ title: t('emulators.ryujinxControllerTitle'), body: t('emulators.ryujinxController'), duration: 10000 });
     }
     if (r?.success && r?.bios_warning) {
       // The launch itself succeeded, so this is deliberately not an error: the
@@ -449,7 +452,8 @@ export async function launchGameSmart(romId: number, disc: string | null = null,
           return { success: true, message: 'Launching',
             ...(prep.bios_warning ? { bios_warning: prep.bios_warning } : {}),
             ...(prep.bios_fetched ? { bios_fetched: prep.bios_fetched } : {}),
-            ...(prep.switch_warning ? { switch_warning: prep.switch_warning } : {}) };
+            ...(prep.switch_warning ? { switch_warning: prep.switch_warning } : {}),
+            ...(prep.controller_note ? { controller_note: true } : {}) };
         }
         // launchTile already reset its own session state; fall through to the
         // direct daemon launch below.
