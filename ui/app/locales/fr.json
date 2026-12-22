@@ -1070,6 +1070,7 @@
   "cores.standaloneEmulators": "Émulateur autonome · à la place d'un cœur",
   "cores.standaloneChoice": "{{name}}  ·  autonome",
   "cores.standaloneChoiceMissing": "{{name}}  ·  introuvable sur cet appareil",
+  "cores.standaloneChoiceTooOld": "{{name}}  ·  trop ancien, {{version}} ou plus récent requis",
   "cores.standalonePinned": "{{name}} choisi par vous, à la place d'un cœur : A pour changer",
   "downloads.andMore_one": "et {{count}} de plus…",
   "downloads.andMore_other": "et {{count}} de plus…",

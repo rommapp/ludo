@@ -51,6 +51,8 @@ export function EmulatorsPage() {
           setBuilds((all) => ({ ...all, [key]: { ...set, selected: path } }));
           try {
             await setEmulatorBuild(key, path);
+            // A build Ludo can't use (an old PCSX2) hands its games to the core.
+            loadEmulatorStatus(true);
             toaster.toast({ title: set.name, body: path ? t('emulators.buildSelected') : t('folders.backToAuto') });
           } catch { loadBuilds(); }
         }} />

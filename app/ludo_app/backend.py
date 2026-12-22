@@ -99,7 +99,7 @@ try:
         build_sync_status, is_path_validly_downloaded, detect_retrodeck,
         platform_folder_candidates,
         flatpak_app_installed,
-        STANDALONE_EMULATORS, find_standalone_builds, standalone_spec,
+        find_standalone_builds, standalone_spec,
         _extract_archive, _archive_member_names, archive_launches_as_is, WIIU_SLUGS, resolve_wiiu_rom,
         always_unpacked,
         get_desktop_tile_status, add_desktop_tile, remove_desktop_tile,

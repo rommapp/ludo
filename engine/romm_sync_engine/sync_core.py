@@ -1323,6 +1323,27 @@ def _is_own_appimage(name):
 # folders: LRPS2's older and RetroDECK builds first, then its current buildbot
 # build, then PCEE2 (pcee2_libretro), which follows upstream PCSX2.
 PS2_CORE_NAMES = ('LRPS2', 'ParaLLEl PS2', 'PCEE2')
+# The same names by core key: the folder each core's saves go in.
+PS2_CORE_FOLDERS = {'pcsx2': ('LRPS2', 'ParaLLEl PS2'), 'pcee2': ('PCEE2',)}
+
+
+def ps2_card_by_core(saves, name, core_key):
+    """The card `name` in a save folder RetroArch sorts by core.
+
+    A card the game already has, in any PS2 core's folder, is the one: a new
+    empty card beside it would make the save look lost. Several -- the game was
+    played on two cores -- give the one written last. With none, the card goes
+    in the folder of `core_key`, a key of PS2_CORE_FOLDERS.
+    """
+    had = [c for n in PS2_CORE_NAMES if (c := Path(saves) / n / name).is_file()]
+    if had:
+        return max(had, key=lambda c: c.stat().st_mtime)
+    # LRPS2 reports one of two names, depending on the build: the folder it
+    # already made, else the first.
+    names = PS2_CORE_FOLDERS[core_key]
+    made = next((n for n in names if (Path(saves) / n).is_dir()), names[0])
+    return Path(saves) / made / name
+
 
 # How long a failed core list fetch stands before anything asks again.
 BUILDBOT_RETRY_SECONDS = 300
@@ -1608,7 +1629,9 @@ def find_standalone_executable(key, spec, settings=None):
 
     Order: an explicit user override, then flatpak, then an AppImage in the
     usual places, then PATH. The override wins outright so a user with two
-    copies can say which one Ludo launches.
+    copies can say which one Ludo launches. Without one, a build the spec says
+    is not `usable` is passed over for one that is: a stable PCSX2 flatpak must
+    not hide the nightly AppImage beside it.
     """
     if settings is not None:
         try:
@@ -1635,9 +1658,26 @@ def find_standalone_executable(key, spec, settings=None):
                     f"{key}: configured build {custom!r} is gone, "
                     f"falling back to auto-detection")
 
+    first = ''
+    for exe in _detected_standalone_executables(spec):
+        if standalone_usable(spec, exe):
+            return exe
+        first = first or exe
+    return first
+
+
+def standalone_usable(spec, exe):
+    """True when Ludo can use the build at `exe`: any build, unless the spec
+    has a say (PCSX2 needs -gamecfg)."""
+    usable = spec.get('usable')
+    return bool(exe) and (usable is None or usable(exe))
+
+
+def _detected_standalone_executables(spec):
+    """Every install of this emulator, in the order Ludo prefers them."""
     app_id_ = spec.get('flatpak_id')
     if app_id_ and flatpak_app_installed(app_id_):
-        return f'flatpak:{app_id_}'
+        yield f'flatpak:{app_id_}'
 
     names = tuple(n.lower() for n in spec.get('binaries', ()))
     for location in _standalone_appimage_dirs():
@@ -1655,15 +1695,14 @@ def find_standalone_executable(key, spec, settings=None):
                 # emulator (a launcher, a sibling tool) is not the emulator.
                 if any(stem.startswith(n) for n in names):
                     if entry.is_file() and _ensure_executable(entry):
-                        return str(entry)
+                        yield str(entry)
         except Exception:
             continue
 
     for name in spec.get('binaries', ()):
         found = shutil.which(name)
         if found:
-            return found
-    return ''
+            yield found
 
 
 # ─── RomM slug → ES-DE / RetroDECK ROM folder ────────────────────────────────
@@ -10092,9 +10131,11 @@ class RetroArchInterface:
     def _pinned_standalone_status(self, platform_name, platform_slug=None):
         """The optional standalone emulator the user pinned for a platform, or {}.
 
-        Only once it is installed: a pin to an emulator since removed falls
-        back to the platform's core rather than leaving its games unplayable.
-        The core picker still shows the pin, marked as not found.
+        Only once it is installed, and only a build that can do what Ludo needs
+        (PCSX2 needs -gamecfg): a pin to an emulator since removed, or to a
+        build too old for it, falls back to the platform's core rather than
+        leaving its games unplayable or saving where sync cannot see. The core
+        picker still shows the pin, marked as not found or too old.
         """
         pinned = self.get_core_override(platform_slug) if platform_slug else ''
         for key, spec in OPTIONAL_STANDALONE_EMULATORS.items():
@@ -10110,6 +10151,8 @@ class RetroArchInterface:
                     logging.warning(f"{spec['name']} is pinned for {platform_slug} "
                                     f"but not installed; using the platform's core")
                 return {}
+            if not standalone_usable(spec, exe):
+                return {}       # the spec's check has logged why
             return {'key': key, 'name': spec['name'], 'executable': exe,
                     'installed': True, 'optional': True}
         return {}
@@ -10117,8 +10160,10 @@ class RetroArchInterface:
     def standalone_options_for_platform(self, platform_name, platform_slug=None):
         """Optional standalone emulators the core picker can offer here.
 
-        [{value, key, name, installed}] -- `value` is what set_core_override
-        stores to pick it.
+        [{value, key, name, installed, supported, min_version}] -- `value` is what
+        set_core_override stores to pick it; `supported` is False for a build
+        Ludo cannot use (a PCSX2 without -gamecfg), which the picker leaves out
+        unless it is the current pin.
         """
         out = []
         for key, spec in OPTIONAL_STANDALONE_EMULATORS.items():
@@ -10129,7 +10174,9 @@ class RetroArchInterface:
             except Exception:
                 exe = ''
             out.append({'value': f'standalone:{key}', 'key': key,
-                        'name': spec['name'], 'installed': bool(exe)})
+                        'name': spec['name'], 'installed': bool(exe),
+                        'supported': standalone_usable(spec, exe),
+                        'min_version': spec.get('min_version', '')})
         return out
 
     def _optional_standalone_pinned(self, key):
@@ -10150,7 +10197,9 @@ class RetroArchInterface:
         frontend. Only an emulator that owns its platforms right now carries
         them, as the UI takes the first entry matching a platform: of the
         Switch emulators, the active one; an `optional` one (PCSX2) only while
-        it is pinned in place of the core. 'active' says the same on its own.
+        it is pinned in place of the core, and installed in a build Ludo can
+        use -- otherwise the platform runs on its core. 'active' says the same
+        on its own.
         """
         out = []
         switch_key = switch_emulators.active(self.settings)
@@ -10162,7 +10211,8 @@ class RetroArchInterface:
                 except Exception:
                     exe = ''
                 if optional:
-                    active = self._optional_standalone_pinned(key)
+                    active = (self._optional_standalone_pinned(key)
+                              and standalone_usable(spec, exe))
                 else:
                     active = key not in switch_emulators.KEYS or key == switch_key
                 out.append({'key': key, 'name': spec['name'],
@@ -10261,14 +10311,14 @@ class RetroArchInterface:
             return ['flatpak', 'run', *grants, executable.split(':', 1)[1]] + args
         return [executable] + args
 
-    def _pcsx2_game_config(self, rom_path, disc, executable):
+    def _pcsx2_game_config(self, rom_path, disc, executable,
+                           platform_name=None, platform_slug=None):
         """Write PCSX2's -gamecfg for this game and return (path, grants).
 
         Points slot 1 at the game's RetroArch card -- the one LRPS2 and PCEE2
         use and save sync uploads -- and makes sure PCSX2's Bios folder has a
         BIOS to boot; see pcsx2_standalone. (None, ()) when there is no save
-        folder to put a card in, and PCSX2 then runs on its own settings and
-        cards.
+        folder to put a card in.
         """
         data = pcsx2_standalone.data_dir(executable)
         folders = pcsx2_standalone.folders(data)
@@ -10280,10 +10330,14 @@ class RetroArchInterface:
                              f"PS2 BIOS; copied {', '.join(copied)} from Ludo's")
         except Exception as e:
             logging.warning(f"PCSX2: could not check its BIOS folder: {e}")
-        card = self._pcee2_card_home(rom_path)
+        # Which core's folder a new card goes in matters only when RetroArch
+        # sorts saves by core.
+        core = (self._ps2_core_for_card(rom_path, platform_name, platform_slug)
+                if self.get_save_subdir_mode('saves') == 'core' else None)
+        card = self._pcee2_card_home(rom_path, core)
         if not card:
-            logging.warning("PCSX2: no RetroArch save folder, so this game's "
-                            "saves stay on PCSX2's own memory cards and won't sync")
+            logging.warning("PCSX2: no RetroArch save folder to keep this "
+                            "game's memory card in")
             return None, ()
         if not card.exists():
             # The card PCSX2 would otherwise create itself, written as LRPS2
@@ -10304,16 +10358,25 @@ class RetroArchInterface:
                      + (f", settings from {own.name}" if own else ''))
         return out, [(card.parent, 'rw'), (out.parent, 'ro')]
 
-    def build_pcsx2_launch_command(self, rom_path, executable):
-        """argv for standalone PCSX2, with its game config written."""
+    def build_pcsx2_launch_command(self, rom_path, executable,
+                                   platform_name=None, platform_slug=None):
+        """argv for standalone PCSX2, with its game config written, or None.
+
+        None when the game config could not be written: PCSX2 would then save
+        to its own cards, which nothing syncs, so the caller runs the game on
+        its core instead, as it does when PCSX2 is missing.
+        """
         disc = pcsx2_standalone.disc_to_boot(rom_path)
         try:
-            gamecfg, grants = self._pcsx2_game_config(rom_path, disc, executable)
+            gamecfg, grants = self._pcsx2_game_config(
+                rom_path, disc, executable, platform_name, platform_slug)
         except Exception as e:
-            # Never worth refusing the launch over: the game still runs, on
-            # PCSX2's own settings. Said in the log so a missing save is traceable.
             logging.warning(f"PCSX2: could not prepare the game config: {e}")
             gamecfg, grants = None, ()
+        if not gamecfg:
+            logging.warning("PCSX2: not launched without its game config, whose "
+                            "memory card is the synced one; using the core")
+            return None
         grants = [(Path(disc).parent, 'ro'), *grants]
         return pcsx2_standalone.command(executable, disc, gamecfg, grants)
 
@@ -10354,11 +10417,15 @@ class RetroArchInterface:
                 return (None, err) if err else (
                     retrodeck_rpcs3.command(ps3_games.game_root(rom_path)), None)
             if key == pcsx2_standalone.KEY:
-                return self.build_pcsx2_launch_command(
-                    rom_path, standalone['executable']), None
-            return self.build_standalone_launch_command(
-                rom_path, key, STANDALONE_EMULATORS[key],
-                standalone['executable']), None
+                cmd = self.build_pcsx2_launch_command(
+                    rom_path, standalone['executable'], platform_name, platform_slug)
+                if cmd:
+                    return cmd, None
+                # On to the platform's core, below.
+            else:
+                return self.build_standalone_launch_command(
+                    rom_path, key, STANDALONE_EMULATORS[key],
+                    standalone['executable']), None
 
         if not self.retroarch_executable:
             return None, "RetroArch executable not found"
@@ -10604,22 +10671,36 @@ class RetroArchInterface:
     PCEE2_SLOT1_KEY = 'pcsx2_memcard_slot1_file'
     PCEE2_SLOT2_ENABLE_KEY = 'pcsx2_memcard_slot2_enable'
 
-    def _pcee2_card_home(self, rom_path):
+    def _pcee2_card_home(self, rom_path, core_key):
         """Where this game's card lives in the save folder: the same place LRPS2
         keeps its per-content card, so both cores -- and standalone PCSX2 --
         share one card per game and every part of PS2 save sync (discovery,
-        packing, restore) finds it."""
+        packing, restore) finds it.
+
+        `core_key` is the core whose folder a new card goes in when saves are
+        sorted by core; see ps2_card_by_core.
+        """
         saves = (getattr(self, 'save_dirs', None) or {}).get('saves')
         if not saves:
             return None
         folder = Path(saves)
+        name = f"{Path(rom_path).stem}.ps2"
         mode = self.get_save_subdir_mode('saves')
         if mode == 'core':
-            folder = next((folder / n for n in reversed(PS2_CORE_NAMES)
-                           if (folder / n).is_dir()), folder / 'PCEE2')
-        elif mode == 'content':
+            return ps2_card_by_core(folder, name, core_key)
+        if mode == 'content':
             folder = folder / Path(rom_path).parent.name
-        return folder / f"{Path(rom_path).stem}.ps2"
+        return folder / name
+
+    def _ps2_core_for_card(self, rom_path, platform_name=None, platform_slug=None):
+        """The PS2 core key Ludo would launch this game on, ignoring a pin to a
+        standalone emulator: the core whose folder a new card belongs in."""
+        core, _ = self.suggest_core_for_platform(
+            platform_name or 'PlayStation 2',
+            system_slug=self._system_slug_from_path(rom_path),
+            platform_slug=platform_slug, rom_path=rom_path)
+        # None, or one without .ps2 cards (Play!): LRPS2, the default.
+        return core if core in PS2_CORE_FOLDERS else 'pcsx2'
 
     def _ensure_pcee2_card(self, rom_path, core_path):
         """Give PCEE2 a card per game, like LRPS2's per-content cards.
@@ -10640,7 +10721,7 @@ class RetroArchInterface:
             return
         if not self.bios_manager or not self.bios_manager.system_dir:
             return
-        card = self._pcee2_card_home(rom_path)
+        card = self._pcee2_card_home(rom_path, 'pcee2')
         if not card:
             return
         memcards = Path(self.bios_manager.system_dir) / 'pcsx2' / 'memcards'
@@ -11276,6 +11357,10 @@ class RetroArchInterface:
                                              platform_slug=platform_slug)
         if err:
             return False, err
+        # PCSX2 gave way to the core (build_pcsx2_launch_command): this is a
+        # RetroArch launch, for the window to focus and the message below.
+        if standalone and standalone.get('optional') and '-L' in cmd:
+            standalone = {}
         # Recover the resolved core name for the success message below.
         core_name = core_name or (cmd[cmd.index('-L') + 1] if '-L' in cmd else None)
 

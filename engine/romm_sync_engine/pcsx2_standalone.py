@@ -3,7 +3,7 @@
 The libretro PS2 cores (LRPS2, PCEE2) stay the default. PCSX2 runs the same
 games noticeably smoother on a Steam Deck, so a user can pin it in place of a
 core for the PlayStation 2 platform -- an option, not an owner like Eden is
-for Switch. Its value in [CoreOverrides] is OVERRIDE.
+for Switch. The pin is 'standalone:pcsx2' in [CoreOverrides].
 
 Saves are the point of doing this carefully. Ludo already syncs a PS2 game as
 the RetroArch per-game memory card "<saves>/<folder>/<rom>.ps2" (see
@@ -36,22 +36,30 @@ What Ludo can do is make sure that folder HAS a BIOS: when it holds none,
 Ludo's PS2 BIOS images are copied in (provide_bios), never over a file.
 """
 
-import configparser
-import io
 import logging
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
 KEY = 'pcsx2'
-# The [CoreOverrides] value that picks PCSX2 for a platform. Not a core name:
-# the prefix keeps it out of every lookup of installed cores.
-OVERRIDE = f'standalone:{KEY}'
 
 FLATPAK_CONFIG = Path('~/.var/app/net.pcsx2.PCSX2/config/PCSX2')
+
+# The first PCSX2 with -gamecfg, for messages; supports_gamecfg looks for the
+# option itself, as an AppImage or a PATH build doesn't tell its version.
+MIN_VERSION = 'v2.9.80'
+_GAMECFG = b'-gamecfg'
+# Where flatpak deploys apps: user, system, and system seen from a container.
+_FLATPAK_ROOTS = ('~/.local/share/flatpak', '/var/lib/flatpak',
+                  '/run/host/var/lib/flatpak')
+# (path, mtime, size) of a build -> whether it has -gamecfg. The core page and
+# every status fetch ask, and an AppImage takes a fraction of a second to read.
+_gamecfg_builds = {}
 
 # PCSX2's default folder names, under its data directory, when PCSX2.ini does
 # not name them (Pcsx2Config.cpp, EmuFolders::LoadConfig).
@@ -67,13 +75,112 @@ def covers(platform_name, platform_slug=None):
     return 'playstation 2' in hay or bool(re.search(r'(?<![a-z0-9])ps2(?![a-z0-9])', hay))
 
 
+def _binary_has_gamecfg(path):
+    """Whether the PCSX2 binary at ``path`` knows -gamecfg; None if unreadable.
+
+    Every build that parses the option has its name in the binary, and none
+    before does (v2.8.2 against v2.9.243). Read, not run: pcsx2-qt needs a
+    display even for -help or -version, which Ludo's backend may not have.
+    """
+    tail = b''
+    try:
+        with open(path, 'rb') as f:
+            while block := f.read(1 << 20):
+                block = tail + block
+                if _GAMECFG in block:
+                    return True
+                tail = block[-len(_GAMECFG):]
+    except OSError as e:
+        log.warning("could not read %s: %s", path, e)
+        return None
+    return False
+
+
+def _is_appimage(path):
+    """A type 2 AppImage: an ELF whose header carries 'AI' 0x02 at offset 8."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(11)
+    except OSError:
+        return False
+    return head[:4] == b'\x7fELF' and head[8:] == b'AI\x02'
+
+
+def _appimage_has_gamecfg(appimage):
+    """_binary_has_gamecfg for the PCSX2 inside an AppImage.
+
+    The AppImage's own runtime extracts that one file, without starting PCSX2.
+    It must not inherit the libraries of the bundle Ludo itself may run from.
+    """
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('LD_LIBRARY_PATH', 'LD_PRELOAD')}
+    try:
+        with tempfile.TemporaryDirectory(prefix='ludo-pcsx2-') as tmp:
+            subprocess.run([str(appimage), '--appimage-extract', 'usr/bin/pcsx2-qt'],
+                           cwd=tmp, env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30, check=True)
+            return _binary_has_gamecfg(
+                Path(tmp, 'squashfs-root', 'usr', 'bin', 'pcsx2-qt'))
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("could not look inside %s: %s", appimage, e)
+        return None
+
+
+def _binary_path(executable):
+    """The file behind ``executable``, a path or 'flatpak:<id>', or None."""
+    exe = str(executable)
+    if not exe.startswith('flatpak:'):
+        return Path(os.path.realpath(exe))
+    for root in _FLATPAK_ROOTS:
+        # current/active links to the deployed commit, so an update to the
+        # flatpak changes the resolved path.
+        binary = (Path(root).expanduser() / 'app' / exe.split(':', 1)[1]
+                  / 'current' / 'active' / 'files' / 'bin' / 'pcsx2-qt')
+        if binary.is_file():
+            return Path(os.path.realpath(binary))
+    return None
+
+
+def supports_gamecfg(executable):
+    """True when the PCSX2 at ``executable`` (a path or 'flatpak:<id>') takes
+    -gamecfg, without which it cannot be pointed at the RetroArch card.
+
+    -gamecfg came in v2.9.80 (PCSX2/pcsx2#14915). An older build stops at
+    "Unknown parameter" and, started without it, would save to its own cards,
+    which nothing syncs. A build that can't be read counts as one without it.
+    """
+    binary = _binary_path(executable)
+    try:
+        st = binary.stat() if binary else None
+    except OSError:
+        st = None
+    if not st:
+        return False
+    build = (str(binary), st.st_mtime_ns, st.st_size)
+    if build not in _gamecfg_builds:
+        has = (_appimage_has_gamecfg if _is_appimage(binary)
+               else _binary_has_gamecfg)(binary)
+        if has is None:
+            return False        # not an answer: ask again next time
+        _gamecfg_builds[build] = has
+        if not has:
+            log.warning("PCSX2 at %s has no -gamecfg, it needs %s or later",
+                        executable, MIN_VERSION)
+    return _gamecfg_builds[build]
+
+
 # The shape of sync_core.STANDALONE_EMULATORS, so detection and the build
-# picker treat PCSX2 like Eden and Cemu, plus `covers`: whether the core
-# picker offers it for a platform.
+# picker treat PCSX2 like Eden and Cemu, plus:
+#   covers       whether the core picker offers it for a platform
+#   usable       whether Ludo can use the build at a path; the others are
+#                neither offered nor launched
+#   min_version  what to tell the user when it can't
 SPEC = {
     'name': 'PCSX2',
     'platforms': ('playstation 2', 'ps2'),
     'covers': covers,
+    'usable': supports_gamecfg,
+    'min_version': MIN_VERSION,
     'flatpak_id': 'net.pcsx2.PCSX2',
     # EmuDeck installs ~/Applications/pcsx2-Qt.AppImage; upstream ships
     # pcsx2-v<ver>-linux-appimage-x64-Qt.AppImage. Both start with 'pcsx2'.
@@ -104,35 +211,54 @@ def data_dir(executable):
     return Path(os.path.realpath(xdg_dir))
 
 
-def _read_ini(path):
-    """A ConfigParser over one of PCSX2's ini files, or an empty one.
+_SECTION = re.compile(r'\s*\[([^\]]*)\]')
+_KEY = re.compile(r'\s*([^=;#\s][^=]*?)\s*=\s*(.*?)\s*$')
 
-    PCSX2 writes keys more than once on occasion (EmuDeck's PCSX2.ini carries
-    SaveStates twice), keeps their case, and puts '%' and '$' in values, so the
-    parser is neither strict nor interpolating, and keeps case.
+
+def _ini_lines(text):
+    """(section, key, value, line) for each line of a PCSX2 ini.
+
+    Section and key are lowercased, as PCSX2 ignores their case, and key is
+    None on a line that sets nothing. Not configparser: PCSX2 repeats keys,
+    which it folds into the last one.
     """
-    cfg = configparser.ConfigParser(strict=False, interpolation=None)
-    cfg.optionxform = str
+    section = ''
+    for line in text.replace('\r\n', '\n').removesuffix('\n').split('\n'):
+        if m := _SECTION.match(line):
+            section = m[1].strip().lower()
+            yield section, None, None, line
+        elif m := _KEY.match(line):
+            yield section, m[1].lower(), m[2], line
+        else:
+            yield section, None, None, line
+
+
+def _read_text(path):
+    """The text of one of PCSX2's ini files, line endings kept, or ''."""
     try:
-        cfg.read(path, encoding='utf-8')
-    except (configparser.Error, OSError, UnicodeDecodeError) as e:
+        return Path(path).read_bytes().decode('utf-8-sig')
+    except FileNotFoundError:
+        return ''
+    except (OSError, UnicodeDecodeError) as e:
         log.warning("could not read %s: %s", path, e)
-        cfg = configparser.ConfigParser(strict=False, interpolation=None)
-        cfg.optionxform = str
-    return cfg
+        return ''
 
 
 def folders(data):
     """{'MemoryCards', 'Bios', 'GameSettings'} -> Path, as PCSX2 resolves them.
 
     A folder in PCSX2.ini may be absolute or relative to the data directory;
-    one it does not name is the default under it.
+    one it does not name is the default under it. PCSX2 takes the first value
+    of a key written twice (EmuDeck's PCSX2.ini has some).
     """
     data = Path(data)
-    cfg = _read_ini(data / 'inis' / 'PCSX2.ini')
+    named = {}
+    for section, key, value, _ in _ini_lines(_read_text(data / 'inis' / 'PCSX2.ini')):
+        if section == 'folders' and key:
+            named.setdefault(key, value)
     out = {}
     for key, default in _DEFAULT_FOLDERS.items():
-        value = (cfg.get('Folders', key, fallback='') or '').strip()
+        value = named.get(key.lower())
         path = Path(value).expanduser() if value else Path(default)
         out[key] = path if path.is_absolute() else data / path
     return out
@@ -170,27 +296,44 @@ def user_game_settings(gamesettings_dir, serial):
     return hits[0] if len(hits) == 1 else None
 
 
+def with_memory_cards(text, values):
+    """``text``, a PCSX2 ini, with ``values`` set in [MemoryCards].
+
+    Every other line is kept as it is: repeated keys are normal in these files
+    (one "Enable = <name>" per enabled patch) and must all survive.
+    """
+    ours = [f'{k} = {v}' for k, v in values.items()]
+    replaced = {k.lower() for k in values}
+    out = []
+    placed = False
+    for section, key, _, line in _ini_lines(text) if text else ():
+        if section == 'memorycards' and key in replaced:
+            continue
+        out.append(line)
+        if section == 'memorycards' and not placed:
+            out += ours         # right under the section's header
+            placed = True
+    if not placed:
+        out += ['[MemoryCards]', *ours]
+    return ('\r\n' if '\r\n' in text else '\n').join([*out, ''])
+
+
 def write_game_config(out_path, card, memcards_dir, base_settings=None):
     """Write the -gamecfg file for one launch. Returns its path.
 
     ``base_settings``: the user's own per-game settings file, kept whole -- the
     override replaces it for this run, and a game tuned in PCSX2 must not lose
-    its tuning because Ludo launched it.
+    its tuning (or one of its patches) because Ludo launched it.
     """
-    cfg = (_read_ini(base_settings) if base_settings
-           else configparser.ConfigParser(strict=False, interpolation=None))
-    cfg.optionxform = str
-    if not cfg.has_section('MemoryCards'):
-        cfg.add_section('MemoryCards')
-    cfg.set('MemoryCards', 'Slot1_Enable', 'true')
-    cfg.set('MemoryCards', 'Slot1_Filename', relative_to_folder(card, memcards_dir))
-    cfg.set('MemoryCards', 'Slot2_Enable', 'false')
-    buf = io.StringIO()
-    cfg.write(buf)
+    text = with_memory_cards(_read_text(base_settings) if base_settings else '', {
+        'Slot1_Enable': 'true',
+        'Slot1_Filename': relative_to_folder(card, memcards_dir),
+        'Slot2_Enable': 'false',
+    })
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + '.tmp')
-    tmp.write_text(buf.getvalue(), encoding='utf-8')
+    tmp.write_bytes(text.encode('utf-8'))
     os.replace(tmp, out)
     return out
 
@@ -281,10 +424,7 @@ def command(executable, disc, gamecfg, grants=()):
     card's folder and the config file are granted for this run only, never as
     a lasting `flatpak override`. ``grants`` is ((path, 'ro'|'rw'), ...).
     """
-    args = list(SPEC['args'])
-    if gamecfg:
-        args += ['-gamecfg', str(gamecfg)]
-    args += ['--', str(disc)]
+    args = [*SPEC['args'], '-gamecfg', str(gamecfg), '--', str(disc)]
     if str(executable).startswith('flatpak:'):
         opts = []
         seen = set()

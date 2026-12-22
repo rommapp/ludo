@@ -1070,6 +1070,7 @@
   "cores.standaloneEmulators": "Standalone emulator · instead of a core",
   "cores.standaloneChoice": "{{name}}  ·  standalone",
   "cores.standaloneChoiceMissing": "{{name}}  ·  not found on this device",
+  "cores.standaloneChoiceTooOld": "{{name}}  ·  too old, needs {{version}} or later",
   "cores.standalonePinned": "{{name}} chosen by you, in place of a core — A to change",
   "downloads.andMore_one": "and {{count}} more…",
   "downloads.andMore_other": "and {{count}} more…",

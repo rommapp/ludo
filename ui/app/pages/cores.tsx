@@ -50,10 +50,12 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
   // find any core by typing without toggling "show all" first.
   const others = (showAll || q) ? availableCores.filter((c) => !relevantSet.has(c) && match(c)) : [];
   const current = row?.override || '';
-  // Not installed: still listed when it is the current pin, so the pin can be
-  // seen and undone; otherwise only what can actually run.
+  // Not installed, or a build Ludo can't use (a PCSX2 too old for -gamecfg):
+  // still listed when it is the current pin, so the pin can be seen and
+  // undone; otherwise only what can actually run.
   const standaloneOpts: any[] = (row?.standalone_options || [])
-    .filter((o: any) => (o.installed || current === o.value) && match(o.name));
+    .filter((o: any) => ((o.installed && o.supported !== false) || current === o.value)
+      && match(o.name));
 
   const pick = (core: string) => { closeModal?.(); onPick(core); };
   const grab = (core: string) => { closeModal?.(); onDownload(core); };
@@ -138,8 +140,10 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           {standaloneOpts.map((o: any) => (
             <UserMenuRow key={o.value}
               icon={current === o.value ? <FaCheck size={13} /> : <FaGamepad size={13} />}
-              label={o.installed ? t('cores.standaloneChoice', { name: o.name })
-                                 : t('cores.standaloneChoiceMissing', { name: o.name })}
+              label={!o.installed ? t('cores.standaloneChoiceMissing', { name: o.name })
+                : o.supported === false
+                  ? t('cores.standaloneChoiceTooOld', { name: o.name, version: o.min_version })
+                  : t('cores.standaloneChoice', { name: o.name })}
               onSelect={() => pick(o.value)} />
           ))}
           {/* No installed core runs this platform — say so instead of leaving a
