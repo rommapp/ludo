@@ -9,6 +9,7 @@ import { _forceGamepadFocus } from "./shell";
 import { toaster } from "./toast";
 import { closeEden, getSwitchFetchProgress } from "./rpc";
 import { pollEvery } from "./poll";
+import { _emuStatus, activeSwitchEmulator } from "./emulator";
 
 // ── Choosing a Switch game's update and DLC ─────────────────────────────────
 // The two choices behind the game page's Updates & DLC rows. Both write Eden's
@@ -187,7 +188,7 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
 
   const rows = [
     { key: 'all', icon: <FaLayerGroup size={14} />, title: t('eden.allDlc'),
-      subtitle: `${dlc.filter((d) => on.has(String(d.title_id))).length} of ${dlc.length} active in Eden`,
+      subtitle: t('eden.dlcActiveOf', { active: dlc.filter((d) => on.has(String(d.title_id))).length, total: dlc.length }),
       onClick: () => apply(all ? new Set() : new Set(ids)),
       right: <V2Switch checked={all} /> },
     ...dlc.map((d) => ({
@@ -251,9 +252,12 @@ export function SwitchDlcModal({ romId, dlc: installed, server: offered, enabled
               <V2CardRow key={key} {...r} first={i === 0} divider={i > 0} last={i === rows.length - 1} />
             ))}
           </div>
-          <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.4, padding: '0 4px' }}>
-            {t('eden.dlcExplains')}
-          </div>
+          {/* Ryujinx has a switch per DLC, so there is nothing to explain. */}
+          {activeSwitchEmulator(_emuStatus)?.key !== 'ryujinx' && (
+            <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.4, padding: '0 4px' }}>
+              {t('eden.dlcExplains')}
+            </div>
+          )}
         </Focusable>
       </Focusable>
     </ModalRoot>

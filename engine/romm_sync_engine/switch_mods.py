@@ -205,10 +205,15 @@ class Installer:
     """Receipts own only files created by this installer, never borrowed files.
 
     A persistent journal restores the previous package after an interrupted
-    transaction. Callers must refuse both install and removal while Eden runs.
+    transaction. Callers must refuse both install and removal while the
+    emulator (``name``) runs. ``title_folder`` maps a title ID to the mod
+    folder already there for it, whatever its case, or None.
     """
 
-    def __init__(self, state_dir, load_root, sdmc_root, is_running):
+    def __init__(self, state_dir, load_root, sdmc_root, is_running, name='Eden',
+                 title_folder=None):
+        self.name = name
+        self.title_folder = title_folder or (lambda title_id: None)
         self.state_dir = Path(state_dir)
         if not Path(load_root).is_absolute() or not Path(sdmc_root).is_absolute():
             raise ModError('Emulator folders must be absolute paths')
@@ -235,8 +240,10 @@ class Installer:
         if _target(logical, title_id) != logical:
             raise ModError('Invalid install receipt')
         root, *parts = _parts(logical)
-        base = self.roots[root]
-        path = base
+        path = self.roots[root]
+        existing = self.title_folder(title_id) if root == 'load' else None
+        if existing is not None:
+            parts[0] = Path(existing).name
         for part in parts:
             path = path / part
             if path.is_symlink():
@@ -343,7 +350,7 @@ class Installer:
         try:
             for index, action in enumerate(actions):
                 if self.is_running():
-                    raise ModError('Close Eden before installing or removing mods')
+                    raise ModError(f'Close {self.name} before installing or removing mods')
                 path = self._path(action['target'], title_id)
                 if _hash(path) != action['before_hash']:
                     raise ModError('Destination changed during the install')
@@ -365,7 +372,7 @@ class Installer:
     def install(self, archive, title_id, package_id, name):
         with self._locked():
             if self.is_running():
-                raise ModError('Close Eden before installing or removing mods')
+                raise ModError(f'Close {self.name} before installing or removing mods')
             self._recover()
             plan = inspect(archive, title_id, name)
             title_id = title_id.upper()
@@ -397,7 +404,7 @@ class Installer:
         there before Ludo are still left alone."""
         with self._locked():
             if self.is_running():
-                raise ModError('Close Eden before installing or removing mods')
+                raise ModError(f'Close {self.name} before installing or removing mods')
             self._recover()
             old = self._read(self._receipt_path(package_id))
             if not old or old['title_id'] != title_id.upper():
@@ -419,6 +426,6 @@ class Installer:
     def recover(self):
         with self._locked():
             if self.is_running():
-                raise ModError('Close Eden before recovering an interrupted mod install')
+                raise ModError(f'Close {self.name} before recovering an interrupted mod install')
             self._recover()
             return {'status': 'ok'}

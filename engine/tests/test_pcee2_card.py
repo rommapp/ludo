@@ -8,6 +8,7 @@ user's own card left alone, a stale link repointed, other cores untouched,
 and the RetroDECK 0.11 layout (memcards inside the saves tree) not reporting
 the same card twice.
 """
+import datetime
 import sys
 import tempfile
 import types
@@ -21,6 +22,18 @@ from romm_sync_engine import ps2_memcard  # noqa: E402
 from romm_sync_engine.sync_core import RetroArchInterface as RA  # noqa: E402
 
 FAILURES = []
+
+
+class FixedClock(datetime.datetime):
+    """Cards are stamped to the second, so two made a tick apart differ."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 1, 2, 3, 4, 5, tzinfo=tz)
+
+
+ps2_memcard.datetime = types.SimpleNamespace(
+    datetime=FixedClock, timedelta=datetime.timedelta)
 
 
 def check(label, got, want):

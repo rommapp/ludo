@@ -31,7 +31,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import title_ids
+from . import ryujinx, switch_emulators, title_ids
 from .paths import machine_cache_dir
 
 log = logging.getLogger(__name__)
@@ -146,22 +146,74 @@ def eden_install_data_dir():
     return eden_data_dir_for(exe) if exe else None
 
 
+def ryujinx_active(extra_data_dir=None):
+    """True when the functions below should answer for Ryujinx.
+
+    Ludo works with one Switch emulator at a time (switch_emulators.active).
+    ``extra_data_dir`` always names an Eden folder, so passing one is Eden.
+    """
+    return not extra_data_dir and switch_emulators.active() == 'ryujinx'
+
+
+def _switch_name():
+    """The active Switch emulator's name, for messages."""
+    return switch_emulators.name()
+
+
+def switch_data_dirs(extra_data_dir=None):
+    """Existing data folders of the active Switch emulator."""
+    if ryujinx_active(extra_data_dir):
+        base = ryujinx.data_dir()
+        return [base] if base else []
+    return eden_data_dirs(extra_data_dir)
+
+
+def switch_install_data_dir():
+    """Data folder of the active Switch emulator (it need not exist yet), or
+    None when none is installed."""
+    if ryujinx_active():
+        return ryujinx.data_dir_for(switch_emulators.executable('ryujinx'))
+    return eden_install_data_dir()
+
+
+def _installed_key_file(data_dir, name, extra_data_dir=None):
+    """Path of an installed key file, or None."""
+    if ryujinx_active(extra_data_dir):
+        return ryujinx.key_file(data_dir, name)
+    path = data_dir / 'keys' / name
+    return path if path.is_file() else None
+
+
+def switch_keys_present(extra_data_dir=None):
+    """True when the active Switch emulator has its prod.keys."""
+    return any(_installed_key_file(d, 'prod.keys', extra_data_dir)
+               for d in switch_data_dirs(extra_data_dir))
+
+
 def find_prod_keys(extra_data_dir=None):
-    """Path to Eden's prod.keys, or None.
+    """A prod.keys for READING Switch files, or None.
+
+    The active emulator's if it has one, else the other's: any of them can
+    open a container. Whether the emulator itself can start a game is
+    switch_keys_present.
 
     Sigil needs it to decrypt an NCA header and read a Switch title ID from the
     binary; without it a Switch extraction falls back to scanning the filename.
-    Eden keeps it in its own keys/ directory, which is exactly the file the user
-    already had to supply to run any game at all — so when Switch games are
-    playable, this is present by construction.
 
     Read-only: the key file is the user's, and nothing here copies or moves it.
     """
-    for data_dir in eden_data_dirs(extra_data_dir):
+    for data_dir in switch_data_dirs(extra_data_dir):
+        found = _installed_key_file(data_dir, 'prod.keys', extra_data_dir)
+        if found:
+            return found
+    if extra_data_dir:
+        return None
+    for data_dir in eden_data_dirs():
         candidate = data_dir / 'keys' / 'prod.keys'
         if candidate.is_file():
             return candidate
-    return None
+    base = ryujinx.data_dir()
+    return ryujinx.key_file(base, 'prod.keys') if base else None
 
 
 def _walk_for_titles(root, depth=0):
@@ -301,6 +353,89 @@ def find_eden_saves(extra_data_dir=None):
     return list(best.values())
 
 
+def find_ryujinx_saves(user_id=None):
+    """Every Ryujinx save of one user, shaped like find_eden_saves' answer.
+
+    Without ``user_id`` it is the current profile's user, or the one Ryujinx
+    would start with when profiles are not in use.
+    """
+    base = ryujinx.data_dir()
+    if base is None:
+        return []
+    if user_id is None:
+        from . import profiles
+        # Only the emulator in use gets a user added for this profile.
+        user = profiles.ryujinx_user(create=ryujinx_active())
+        if user and 'error' in user:
+            log.info("Ryujinx saves skipped for this profile: %s", user['error'])
+            return []
+        user_id = user['user_id'] if user else ryujinx.current_user(base)
+    out = []
+    for title_id, folder in ryujinx.save_folders(base, user_id).items():
+        path = ryujinx.committed_dir(folder)
+        modified = _newest_mtime(path) if path.is_dir() else None
+        if modified is not None:
+            out.append({'title_id': title_id, 'path': path, 'modified': modified})
+    return out
+
+
+def ryujinx_restore_dir(title_id):
+    """Where a Ryujinx save for ``title_id`` goes, or None until the game has
+    started once: Ryujinx has no folder for it before that."""
+    from . import profiles
+    base = ryujinx.data_dir()
+    user = profiles.ryujinx_user(create=True)
+    if base is None or (user and 'error' in user):
+        return None
+    user_id = user['user_id'] if user else ryujinx.current_user(base)
+    folder = ryujinx.save_folders(base, user_id).get(str(title_id).upper())
+    return ryujinx.restore_target(folder) if folder else None
+
+
+def find_switch_saves(extra_data_dir=None):
+    """The active Switch emulator's saves."""
+    if ryujinx_active(extra_data_dir):
+        return find_ryujinx_saves()
+    return find_eden_saves(extra_data_dir=extra_data_dir)
+
+
+def switch_restore_dir(title_id, extra_data_dir=None):
+    """Where a save goes in the active Switch emulator, or None if unknown."""
+    if ryujinx_active(extra_data_dir):
+        return ryujinx_restore_dir(title_id)
+    return eden_restore_dir(title_id, extra_data_dir)
+
+
+def switch_firmware_dir(extra_data_dir=None, create=False):
+    """Where the active Switch emulator keeps firmware, or None."""
+    if ryujinx_active(extra_data_dir):
+        return _ryujinx_dir(ryujinx.FIRMWARE_DIR, create)
+    return eden_firmware_dir(extra_data_dir, create)
+
+
+def switch_keys_dir(extra_data_dir=None, create=False):
+    """Where the active Switch emulator keeps its keys, or None."""
+    if ryujinx_active(extra_data_dir):
+        return _ryujinx_dir((ryujinx.KEYS_DIR,), create)
+    return eden_keys_dir(extra_data_dir, create)
+
+
+def _ryujinx_dir(parts, create):
+    base = ryujinx.data_dir()
+    if base is None:
+        return None
+    target = base.joinpath(*parts)
+    if not target.is_dir():
+        if not create:
+            return None
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            log.debug("could not create %s: %s", target, e)
+            return None
+    return target
+
+
 def eden_firmware_dir(extra_data_dir=None, create=False):
     """Where Eden expects installed firmware, or None when Eden is absent.
 
@@ -338,15 +473,25 @@ def eden_keys_dir(extra_data_dir=None, create=False):
 
 def firmware_status(extra_data_dir=None):
     """What firmware is installed: {'path', 'count', 'bytes'}, or None."""
-    target = eden_firmware_dir(extra_data_dir)
+    target = switch_firmware_dir(extra_data_dir)
     if target is None:
         return None
+    if ryujinx_active(extra_data_dir):
+        entries = ryujinx.firmware_entries(target)
+        return {'path': target, 'count': len(entries),
+                'bytes': sum(size for _, size in entries)}
     ncas = [p for p in target.iterdir() if p.is_file() and p.suffix.lower() == '.nca']
     return {
         'path': target,
         'count': len(ncas),
         'bytes': sum(p.stat().st_size for p in ncas),
     }
+
+
+def _marker_name(stem):
+    """Each emulator has its own receipts: what is in one says nothing about
+    the other."""
+    return f'{stem}-ryujinx.json' if ryujinx_active() else f'{stem}.json'
 
 
 def _firmware_marker_path():
@@ -357,7 +502,7 @@ def _firmware_marker_path():
     stray file there is our bookkeeping leaking into another application's
     system tree.
     """
-    return machine_cache_dir() / 'firmware' / 'installed.json'
+    return machine_cache_dir() / 'firmware' / _marker_name('installed')
 
 
 def read_firmware_marker():
@@ -384,7 +529,7 @@ def write_firmware_marker(file_name, md5, nca_count):
 
 
 def _keys_marker_path():
-    return machine_cache_dir() / 'firmware' / 'keys.json'
+    return machine_cache_dir() / 'firmware' / _marker_name('keys')
 
 
 def read_keys_marker():
@@ -450,20 +595,20 @@ def _keys_receipt(entry, marker):
 def keys_completeness(entries, extra_data_dir=None):
     """How the server's key `entries` compare with this disk.
 
-    Returns {'missing': sorted key file names an entry provides that no Eden
-    data dir has, 'outdated': True when every file is here but some entry
+    Returns {'missing': sorted key file names an entry provides that the
+    emulator lacks, 'outdated': True when every file is here but some entry
     changed on the server}. prod.keys alone on disk is not "keys installed"
     when the server also offers title.keys that never landed.
     """
     marker = read_keys_marker()
-    dirs = eden_data_dirs(extra_data_dir)
+    dirs = switch_data_dirs(extra_data_dir)
     missing, outdated = set(), False
     for entry in entries or []:
         if keys_are_current(entry, extra_data_dir):
             continue
         _, names = _keys_receipt(entry, marker)
         absent = [n for n in names
-                  if not any((d / 'keys' / n).is_file() for d in dirs)]
+                  if not any(_installed_key_file(d, n, extra_data_dir) for d in dirs)]
         if absent:
             missing.update(absent)
         else:
@@ -480,8 +625,9 @@ def keys_are_current(entry, extra_data_dir=None):
     """
     marker = read_keys_marker()
     receipt, names = _keys_receipt(entry, marker)
-    dirs = eden_data_dirs(extra_data_dir)
-    if not all(any((d / 'keys' / name).is_file() for d in dirs) for name in names):
+    dirs = switch_data_dirs(extra_data_dir)
+    if not all(any(_installed_key_file(d, name, extra_data_dir) for d in dirs)
+               for name in names):
         return False
     if (receipt or {}).get('legacy') and _is_archive_name(entry.get('file_name')):
         # Receipts from before per-file tracking named the archive but not
@@ -576,9 +722,11 @@ def install_firmware_zip(zip_path, extra_data_dir=None, dry_run=False):
     the opposite, which is why nothing here is reused for them.
     """
     zip_path = Path(zip_path)
-    target = eden_firmware_dir(extra_data_dir, create=True)
+    target = switch_firmware_dir(extra_data_dir, create=True)
     if target is None:
-        raise FileNotFoundError("no Eden installation to install firmware into")
+        raise FileNotFoundError(
+            f"no {_switch_name()} installation to install firmware into")
+    whole_set = ryujinx_active(extra_data_dir)
 
     keys_target = None
     installed = skipped = keys_installed = 0
@@ -589,6 +737,8 @@ def install_firmware_zip(zip_path, extra_data_dir=None, dry_run=False):
             name = Path(member.filename).name
             lowered = name.lower()
             is_key = lowered in _KEY_FILES
+            if whole_set and not is_key:
+                continue  # Ryujinx's firmware is swapped in as one set, below
             if not is_key and not lowered.endswith('.nca'):
                 log.debug("skipping non-firmware member %s", member.filename)
                 continue
@@ -602,8 +752,8 @@ def install_firmware_zip(zip_path, extra_data_dir=None, dry_run=False):
                 # Resolved lazily: an archive with no keys must not create an
                 # empty keys/ directory as a side effect.
                 if keys_target is None:
-                    keys_target = eden_keys_dir(extra_data_dir,
-                                                create=not dry_run)
+                    keys_target = switch_keys_dir(extra_data_dir,
+                                                  create=not dry_run)
                     if keys_target is None:
                         if dry_run:
                             keys_installed += 1
@@ -641,6 +791,10 @@ def install_firmware_zip(zip_path, extra_data_dir=None, dry_run=False):
                 keys_installed += 1
             else:
                 installed += 1
+
+        if whole_set:
+            result = ryujinx.install_firmware(archive, target, dry_run)
+            installed, skipped = result['installed'], result['skipped']
 
     return {'installed': installed, 'skipped': skipped, 'target': target,
             'keys': keys_installed, 'keys_target': keys_target}
@@ -708,6 +862,9 @@ def detected_firmware_version(extra_data_dir=None):
     Only trusted when the log is newer than registered/: firmware swapped in
     since Eden last ran would otherwise be reported as the old version.
     """
+    if ryujinx_active(extra_data_dir):
+        base = ryujinx.data_dir()
+        return ryujinx.detected_firmware_version(base) if base else None
     for data_dir in eden_data_dirs(extra_data_dir):
         registered = data_dir.joinpath(*_EDEN_FIRMWARE_DIR)
         try:
@@ -768,7 +925,8 @@ def highest_master_key(path=None, extra_data_dir=None):
 
 def keys_status(extra_data_dir=None):
     """What key file is installed: {'path', 'master_key'}, or None."""
-    path = find_prod_keys(extra_data_dir)
+    path = next((k for d in switch_data_dirs(extra_data_dir)
+                 if (k := _installed_key_file(d, 'prod.keys', extra_data_dir))), None)
     if path is None:
         return None
     return {'path': path, 'master_key': highest_master_key(path)}
@@ -827,11 +985,12 @@ def install_keys_file(path, extra_data_dir=None, dry_run=False,
     reads a half-written key file.
     """
     path = Path(path)
-    target = eden_keys_dir(extra_data_dir, create=not dry_run)
+    target = switch_keys_dir(extra_data_dir, create=not dry_run)
     if target is None:
         if dry_run:
             return 1
-        raise FileNotFoundError("no Eden installation to install keys into")
+        raise FileNotFoundError(
+            f"no {_switch_name()} installation to install keys into")
 
     def _write(name, read):
         destination = target / name.lower()
@@ -960,6 +1119,31 @@ def eden_is_running():
     return bool(eden_pids())
 
 
+# "ryujinx" also covers its AppImage wrapper ("Ryujinx.AppImag").
+_RYUJINX_COMMS = ('ryujinx', 'ryubing', 'kenji')
+
+
+def ryujinx_pids():
+    """PIDs of the running Ryujinx processes, forks included."""
+    return [pid for comm in _RYUJINX_COMMS for pid in _pids_named(comm)]
+
+
+def ryujinx_is_running():
+    return bool(ryujinx_pids())
+
+
+def switch_is_running(extra_data_dir=None):
+    """True when the active Switch emulator is running."""
+    return ryujinx_is_running() if ryujinx_active(extra_data_dir) else eden_is_running()
+
+
+def close_switch_emulator(timeout=10.0):
+    """close_eden for whichever Switch emulator is active."""
+    if ryujinx_active():
+        return _close(ryujinx_pids, 'Ryujinx', timeout)
+    return close_eden(timeout)
+
+
 def close_eden(timeout=10.0):
     """Ask Eden to quit and wait for it. Returns True once no Eden is left.
 
@@ -967,17 +1151,21 @@ def close_eden(timeout=10.0):
     menu. Whatever game it was running loses unsaved progress either way,
     which is why callers ask the user first.
     """
-    for pid in eden_pids():
+    return _close(eden_pids, 'Eden', timeout)
+
+
+def _close(pids, name, timeout):
+    for pid in pids():
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError as e:
-            log.debug("could not signal Eden (%s): %s", pid, e)
+            log.debug("could not signal %s (%s): %s", name, pid, e)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not eden_pids():
+        if not pids():
             return True
         time.sleep(0.2)
-    return not eden_pids()
+    return not pids()
 
 
 def eden_restore_dir(title_id, extra_data_dir=None):
@@ -1014,6 +1202,20 @@ def eden_restore_dir(title_id, extra_data_dir=None):
     return None
 
 
+def swap_in(staging, existing):
+    """Replace the save folder ``existing`` with its ready sibling ``staging``:
+    the old one is moved aside first and dropped only once the new is in."""
+    retired = existing.with_name(existing.name + '.previous')
+    shutil.rmtree(retired, ignore_errors=True)
+    existing.rename(retired)
+    try:
+        staging.rename(existing)
+    except BaseException:
+        retired.rename(existing)
+        raise
+    shutil.rmtree(retired, ignore_errors=True)
+
+
 def unpack_save(zip_path, title_id, extra_data_dir=None, backup_dir=None):
     """Restore a packed save into Eden's tree for `title_id`.
 
@@ -1039,13 +1241,14 @@ def unpack_save(zip_path, title_id, extra_data_dir=None, backup_dir=None):
     running.
     """
     zip_path = Path(zip_path)
-    if eden_is_running():
-        raise RuntimeError("Eden is running; close it before restoring a save")
+    if switch_is_running(extra_data_dir):
+        raise RuntimeError(
+            f"{_switch_name()} is running; close it before restoring a save")
 
-    existing = eden_restore_dir(title_id, extra_data_dir)
+    existing = switch_restore_dir(title_id, extra_data_dir)
     if existing is None:
         raise FileNotFoundError(
-            f"no Eden save directory for {title_id}; boot the game once first")
+            f"no {_switch_name()} save directory for {title_id}; boot the game once first")
     existing.mkdir(parents=True, exist_ok=True)
 
     backup = None
@@ -1053,7 +1256,7 @@ def unpack_save(zip_path, title_id, extra_data_dir=None, backup_dir=None):
         backup_dir = Path(backup_dir)
         backup_dir.mkdir(parents=True, exist_ok=True)
         backup = backup_dir / f"{title_id}-{int(time.time())}.zip"
-        pack_save(existing, backup)
+        pack_save(existing, backup, prefix=str(title_id).upper())
 
     staging = existing.with_name(existing.name + '.incoming')
     shutil.rmtree(staging, ignore_errors=True)
@@ -1082,20 +1285,12 @@ def unpack_save(zip_path, title_id, extra_data_dir=None, backup_dir=None):
         if not written:
             raise ValueError("archive contained no save files")
 
-        # Swap: move the old aside, put the new in place, then drop the old.
-        # Never a window where the save directory does not exist.
-        retired = existing.with_name(existing.name + '.previous')
-        shutil.rmtree(retired, ignore_errors=True)
-        existing.rename(retired)
-        try:
-            staging.rename(existing)
-        except BaseException:
-            retired.rename(existing)
-            raise
-        shutil.rmtree(retired, ignore_errors=True)
+        swap_in(staging, existing)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+    if ryujinx_active(extra_data_dir):
+        ryujinx.settle_restored(existing)
 
     return {'path': existing, 'files': written, 'backup': backup}
 

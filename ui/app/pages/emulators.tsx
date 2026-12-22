@@ -1,6 +1,6 @@
 import { cloneElement, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
-import { EmulatorBuild, listEmulatorBuilds, setEmulatorBuild } from "../rpc";
+import { EmulatorBuild, listEmulatorBuilds, setEmulatorBuild, setSwitchEmulator } from "../rpc";
 import { Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { FaCheck, FaChevronLeft, FaChevronRight, FaGamepad, FaSync } from "react-icons/fa";
 import { toaster } from "../toast";
@@ -9,7 +9,7 @@ import { V2_FOCUS_STYLE, v2Page } from "../focus";
 import { libBack, libNavigate } from "../nav";
 import { GameActionButton, MODAL_SCRIM_INSET, UserMenuRow, V2CardRow, V2SettingsSection } from "../kit";
 import { _forceGamepadFocus } from "../shell";
-import { emulatorAdvice, useEmulatorStatus } from "../emulator";
+import { EmuStandalone, activeSwitchEmulator, emulatorAdvice, loadEmulatorStatus, switchEmulators, useEmulatorStatus } from "../emulator";
 // Settings ▸ Emulators — every emulator Ludo drives, one row each in the same
 // shape: the name, where it lives, and a line about how it was found. A opens
 // that emulator's own page (RetroArch/RetroDECK: its cores) or its build choice
@@ -56,6 +56,30 @@ export function EmulatorsPage() {
         }} />
     );
   };
+
+  // Copying the saves takes a moment; a second pick meanwhile would race it.
+  const switching = useRef(false);
+  const pickSwitchEmulator = async (e: EmuStandalone) => {
+    if (switching.current) return;
+    switching.current = true;
+    try {
+      const r = await setSwitchEmulator(e.key);
+      if (r?.success) {
+        await loadEmulatorStatus(true);
+        toaster.toast({ title: t('emulators.switchChanged', { name: e.name }),
+                        body: r.copied ? t('emulators.savesCopied', { count: r.copied }) : '' });
+      } else if (r?.status === 'running') {
+        toaster.toast({ title: t('emulators.switchRunning'), body: t('emulators.switchRunningBody') });
+      } else {
+        toaster.toast({ title: t('emulators.switchFailed'),
+                        body: r?.status === 'not-installed' ? t('emulators.notInstalled') : '' });
+      }
+    } catch {
+      toaster.toast({ title: t('emulators.switchFailed'), body: '' });
+    } finally { switching.current = false; }
+  };
+  const switchInstalled = switchEmulators(status).filter((e) => e.installed);
+  const switchActive = activeSwitchEmulator(status);
 
   const rows: any[] = [];
   if (status) {
@@ -121,26 +145,41 @@ export function EmulatorsPage() {
           }))}
         </div>
       </V2SettingsSection>
+      {/* One question only when there is one: with a single one installed,
+          that is the one Ludo uses. */}
+      {switchInstalled.length > 1 && switchActive && (
+        <V2SettingsSection title={t('emulators.switchHeading')}>
+          <div style={{
+            display: 'flex', flexDirection: 'column',
+            borderRadius: V2.radiusCard, background: V2.surface,
+            border: `1px solid ${V2.border}`, overflow: 'hidden',
+          }}>
+            <V2CardRow icon={<FaGamepad size={15} />} first last
+              title={t('emulators.switchWith')}
+              subtitle={<span>{switchActive.name}
+                <span style={{ color: V2.fgFaint }}>{'  ·  '}{t('emulators.switchFollows')}</span></span>}
+              onClick={() => showModal(
+                <SwitchEmulatorModal emulators={switchInstalled} active={switchActive.key} onPick={pickSwitchEmulator} />)}
+              right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />} />
+          </div>
+        </V2SettingsSection>
+      )}
     </Focusable>
   );
 }
 
-// Which build of a standalone emulator to launch, in the same chrome as
-// FolderActionsModal — a folder row and this one ask the same shape of
-// question, so they answer it the same way rather than inventing a picker.
-export function EmulatorBuildModal({ builds, selected, name, onPick, closeModal }: {
-  builds: EmulatorBuild[]; selected: string; name: string;
-  onPick: (path: string) => void; closeModal?: () => void;
+// The chrome both choices below share, the same as FolderActionsModal's: a
+// folder row and these ask the same shape of question.
+function ChoiceModal({ title, explains, footer, closeModal, children }: {
+  title: string; explains: string; footer: any; children: any; closeModal?: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const t = setTimeout(() => { if (panelRef.current) _forceGamepadFocus(panelRef.current); }, 60);
     return () => clearTimeout(t);
   }, []);
-  const act = (path: string) => { closeModal?.(); onPick(path); };
-  const auto = builds.find((b) => b.current);
   return (
-    <ModalRoot aria-label={name} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
+    <ModalRoot aria-label={title} bHideCloseIcon onCancel={closeModal} onEscKeypress={closeModal}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
       <Focusable noFocusRing className="romm-ui"
         onCancelButton={() => closeModal?.()}
@@ -171,34 +210,66 @@ export function EmulatorBuildModal({ builds, selected, name, onPick, closeModal 
           animation: 'umIn 0.18s cubic-bezier(0.22,1,0.36,1)',
         }}>
           <div style={{ padding: '8px 10px 10px', minWidth: 0 }}>
-            <div style={{ fontSize: '14px', fontWeight: 700, lineHeight: 1.3 }}>{name}</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, lineHeight: 1.3 }}>{title}</div>
             <div style={{ fontSize: '11px', color: V2.fgMuted, marginTop: '3px', lineHeight: 1.4 }}>
-              {/* The one question anybody actually has before switching. */}
-              {t('emulators.buildsShareSaves')}
+              {explains}
             </div>
           </div>
           <div style={{ height: '1px', background: V2.border, margin: '0 4px 4px' }} />
-          {/* Automatic names the build it resolves to, rather than describing
-              the rule and leaving the user to work out which one that is. */}
-          <UserMenuRow icon={selected ? <FaSync size={14} /> : <FaCheck size={14} />}
-            label={auto ? `${t('emulators.automatic')} — ${auto.label}` : t('emulators.automatic')}
-            onSelect={() => act('')} />
-          {builds.map((b) => (
-            <UserMenuRow key={b.path}
-              icon={selected === b.path ? <FaCheck size={14} /> : <FaGamepad size={14} />}
-              label={b.label} onSelect={() => act(b.path)} />
-          ))}
-          {/* The paths, quietly, under the names they belong to: two AppImages
-              called Eden are told apart by where they are. */}
+          {children}
           <div style={{ padding: '4px 12px 8px', fontSize: '10.5px', color: V2.fgFaint, lineHeight: 1.5 }}>
-            {builds.map((b) => (
-              <div key={b.path} style={{ wordBreak: 'break-all' }}>
-                {b.label}: {b.kind === 'flatpak' ? b.path.replace('flatpak:', '') : b.path}
-              </div>
-            ))}
+            {footer}
           </div>
         </Focusable>
       </Focusable>
     </ModalRoot>
+  );
+}
+
+// Which build of a standalone emulator to launch.
+export function EmulatorBuildModal({ builds, selected, name, onPick, closeModal }: {
+  builds: EmulatorBuild[]; selected: string; name: string;
+  onPick: (path: string) => void; closeModal?: () => void;
+}) {
+  const act = (path: string) => { closeModal?.(); onPick(path); };
+  const auto = builds.find((b) => b.current);
+  return (
+    // The one question anybody actually has before switching.
+    <ChoiceModal title={name} explains={t('emulators.buildsShareSaves')} closeModal={closeModal}
+      // The paths, quietly, under the names they belong to: two AppImages
+      // called Eden are told apart by where they are.
+      footer={builds.map((b) => (
+        <div key={b.path} style={{ wordBreak: 'break-all' }}>
+          {b.label}: {b.kind === 'flatpak' ? b.path.replace('flatpak:', '') : b.path}
+        </div>
+      ))}>
+      {/* Automatic names the build it resolves to, rather than describing
+          the rule and leaving the user to work out which one that is. */}
+      <UserMenuRow icon={selected ? <FaSync size={14} /> : <FaCheck size={14} />}
+        label={auto ? `${t('emulators.automatic')} — ${auto.label}` : t('emulators.automatic')}
+        onSelect={() => act('')} />
+      {builds.map((b) => (
+        <UserMenuRow key={b.path}
+          icon={selected === b.path ? <FaCheck size={14} /> : <FaGamepad size={14} />}
+          label={b.label} onSelect={() => act(b.path)} />
+      ))}
+    </ChoiceModal>
+  );
+}
+
+// Eden or Ryujinx for Switch games, when both are installed.
+function SwitchEmulatorModal({ emulators, active, onPick, closeModal }: {
+  emulators: EmuStandalone[]; active: string;
+  onPick: (e: EmuStandalone) => void; closeModal?: () => void;
+}) {
+  return (
+    <ChoiceModal title={t('emulators.switchWith')} explains={t('emulators.switchExplains')}
+      footer={t('emulators.ryujinxController')} closeModal={closeModal}>
+      {emulators.map((e) => (
+        <UserMenuRow key={e.key}
+          icon={e.key === active ? <FaCheck size={14} /> : <FaGamepad size={14} />}
+          label={e.name} onSelect={() => { closeModal?.(); if (e.key !== active) onPick(e); }} />
+      ))}
+    </ChoiceModal>
   );
 }

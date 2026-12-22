@@ -165,7 +165,7 @@ def eden(d):
 
         # Next sync restores, keeps the first-boot copy, then records the sync.
         with mock.patch.object(E, 'pack_save',
-                               side_effect=lambda s, p: Path(p).write_bytes(b'b') or p):
+                               side_effect=lambda s, p, prefix=None: Path(p).write_bytes(b'b') or p):
             check('restored', m._restore_standalone_save(op, 'dev', None), True)
         check('server save in place', (save / 'Autosave.save').read_bytes(), b'SERVER')
         check('fetch itself records nothing', client.downloads, [None])

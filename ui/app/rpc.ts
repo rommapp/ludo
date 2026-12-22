@@ -67,6 +67,9 @@ export const listEmulatorBuilds = callable<[string], {
   success: boolean; key?: string; name?: string; builds: EmulatorBuild[];
   selected: string; shares_state?: boolean;
 }>("list_emulator_builds");
+// Eden or Ryujinx for Switch games. Copies the saves over to the one picked.
+export const setSwitchEmulator = callable<[string], {
+  success: boolean; status: string; copied?: number }>("set_switch_emulator");
 export const setEmulatorBuild = callable<[string, string], any>("set_emulator_build");
 export const getSyncIndicator = callable<[], any>("get_sync_indicator");
 // Notification switches: the master mute and the connect/disconnect pair.

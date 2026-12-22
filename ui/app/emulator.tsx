@@ -1,6 +1,6 @@
 import { emulatorInstallState, getEmulatorStatus, getPlatformSync, installEmulator, refreshFromRomm, setPlatformSync } from "./rpc";
 import { useEffect, useRef, useState } from "react";
-import { t } from "./i18n";
+import { t, setTextDefault } from "./i18n";
 import { toaster } from "./toast";
 import { _broadcastLibRefresh } from "./events";
 import { PlatformIcon, V2SettingsRow, V2Switch } from "./kit";
@@ -76,6 +76,8 @@ export type EmuStandalone = {
   key: string; name: string; installed: boolean; executable: string;
   // Lowercase tokens matched against a game's platform name and slug.
   platforms: string[];
+  // False for the Switch emulator not in use when both are known.
+  active?: boolean;
 };
 
 // ── Emulator status ─────────────────────────────────────────────────────────
@@ -133,8 +135,17 @@ export async function loadEmulatorStatus(refresh = false): Promise<EmuStatus | n
   return run;
 }
 
+const SWITCH_KEYS = ['eden', 'ryujinx'];
+export const switchEmulators = (s: EmuStatus | null) =>
+  (s?.standalone || []).filter((e) => SWITCH_KEYS.includes(e.key));
+/** The one Switch games open in, whose saves, updates and mods Ludo works with. */
+export const activeSwitchEmulator = (s: EmuStatus | null) =>
+  switchEmulators(s).find((e) => e.active !== false);
+
 export function publishEmulatorStatus(s: EmuStatus | null) {
   _emuStatus = s;
+  const sw = activeSwitchEmulator(s);
+  if (sw) setTextDefault('switchEmu', sw.name);
   [..._emuSubs].forEach((f) => f());
 }
 

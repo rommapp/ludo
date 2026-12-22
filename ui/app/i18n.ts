@@ -79,6 +79,11 @@ export function useLocale(): string {
   return useSyncExternalStore(subscribe, getLocale, getLocale);
 }
 
+// Placeholders any string may use without its caller passing them.
+// {{switchEmu}} is the Switch emulator in use, Eden or Ryujinx (emulator.tsx).
+const _defaults: Record<string, string> = { switchEmu: 'Eden' };
+export function setTextDefault(name: string, value: string) { _defaults[name] = value; }
+
 const _warned = new Set<string>();
 
 /** The string for `key` in the current locale, with {{placeholders}} filled
@@ -97,7 +102,8 @@ export function t(key: string, vars?: Record<string, string | number | undefined
     if (!_warned.has(key)) { _warned.add(key); try { console.warn(`[RomM] i18n: no string for ${key}`); } catch { /* ignore */ } }
     return key;
   }
-  return vars ? text.replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] == null ? '' : String(vars[k]))) : text;
+  return text.includes('{{')
+    ? text.replace(/\{\{(\w+)\}\}/g, (_, k) => String(vars?.[k] ?? _defaults[k] ?? '')) : text;
 }
 
 /** The locale dates and times are written in: the system's own when it speaks

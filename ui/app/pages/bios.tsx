@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { activeSwitchEmulator, useEmulatorStatus } from "../emulator";
 import { t } from "../i18n";
 import { downloadBios, getBiosInventory, getSwitchAddonMode, setSwitchAddonMode, switchFirmwareStatus } from "../rpc";
 import { Focusable, ModalRoot, showModal } from "@ludo/host";
@@ -168,6 +169,7 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
   // place that already knows this platform is Switch, so the choice lives here
   // rather than in a global settings list where it would mean nothing.
   const [addOn, setAddOn] = useState<any>(null);
+  const isRyujinx = activeSwitchEmulator(useEmulatorStatus())?.key === 'ryujinx';
   const [addOnBusy, setAddOnBusy] = useState(false);
   useEffect(() => { const t = setTimeout(() => { if (panelRef.current) _forceGamepadFocus(panelRef.current); }, 60); return () => clearTimeout(t); }, []);
 
@@ -345,14 +347,15 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
                   {/* The pill sizes to its labels. In a column flex parent it
                       would otherwise stretch edge to edge, which reads as a
                       progress bar rather than a two-way choice. */}
-                  <div style={{ display: 'flex' }}>
+                  {/* Ryujinx only reads the folder. */}
+                  {!isRyujinx && <div style={{ display: 'flex' }}>
                     <V2Segment name={t('addons.updatesAndDlc')}
                       options={[{ id: 'extcontent', label: t('bios.folderMode') },
                                 { id: 'nand', label: t('bios.nandMode') }]}
                       value={addOn?.mode || 'extcontent'}
                       disabled={addOnBusy}
                       onChange={changeAddOnMode} />
-                  </div>
+                  </div>}
                   <div style={{ fontSize: '11.5px', color: V2.fgMuted, lineHeight: 1.45 }}>
                     {addOn?.mode === 'nand'
                       ? t('bios.nandExplains')
@@ -362,6 +365,8 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
                       ? t('bios.folderNoGame')
                       : !addOn?.eden_configured
                       ? t('bios.folderRunEden')
+                      : isRyujinx
+                      ? t('bios.folderFailedRyujinx')
                       : addOn?.eden_running
                       ? t('bios.folderEdenOpen')
                       : t('bios.folderWriteFailed')}
