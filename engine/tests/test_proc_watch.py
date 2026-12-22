@@ -191,7 +191,7 @@ def test_poll_cheap_while_running():
     w = proc_watch.ProcWatch(own_app_id='ludo', clock=clock, self_pid=1)
     up = w.poll()
     check('idle: nothing up', up, {'retroarch': False, 'eden': False, 'cemu': False, 'xemu': False,
-                                'rpcs3': False, 'ryujinx': False})
+                                'rpcs3': False, 'ryujinx': False, 'xenia': False})
     check('idle: every poll is a full scan', (w.poll(), w.full_scans)[1], 2)
     check('idle interval is slower', w.next_interval(False), proc_watch.IDLE_INTERVAL)
 
@@ -263,7 +263,7 @@ def test_expect_launch():
 
 
 class ScriptedWatch:
-    """Stands in for ProcWatch: replays a list of (retroarch, eden, cemu, xemu, rpcs3, ryujinx)."""
+    """Stands in for ProcWatch: replays a list of (retroarch, eden, cemu, xemu, rpcs3, ryujinx, xenia)."""
 
     def __init__(self, steps, done):
         self.steps, self.done, self.i = steps, done, 0
@@ -282,10 +282,11 @@ class ScriptedWatch:
 def test_monitor_loop():
     """Close events, game events and the network query, end to end."""
     from romm_sync_engine import sync_core
-    idle = (0,) * 6
-    steps = [idle, (1, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0), idle, (0, 1, 0, 0, 0, 0), idle,
-             (0, 0, 1, 0, 0, 0), idle, (0, 0, 0, 1, 0, 0), idle, (0, 0, 0, 0, 1, 0), idle,
-             (0, 0, 0, 0, 0, 1), idle, idle]
+    idle = (0,) * 7
+    steps = [idle, (1, 0, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0, 0), idle, (0, 1, 0, 0, 0, 0, 0), idle,
+             (0, 0, 1, 0, 0, 0, 0), idle, (0, 0, 0, 1, 0, 0, 0), idle, (0, 0, 0, 0, 1, 0, 0), idle,
+             (0, 0, 0, 0, 0, 1, 0), idle,
+             (0, 0, 0, 0, 0, 0, 1), idle, idle]
     done = threading.Event()
     m = AutoSyncManager.__new__(AutoSyncManager)
     m.should_stop = done
@@ -332,9 +333,9 @@ def test_monitor_loop():
         sync_core._events.publish = real_publish
     check('close syncs fire for each emulator', syncs,
           ['RetroArch closed', 'Eden closed', 'Cemu closed', 'xemu closed',
-           'RPCS3 closed', 'Ryujinx closed'])
+           'RPCS3 closed', 'Ryujinx closed', 'Xenia closed'])
     check('network asked only while RetroArch runs', len(net), 2)
-    check('game event on each change only', len(published), 12)
+    check('game event on each change only', len(published), 14)
     check('play sessions see every tick', observed[:len(steps)],
           [any(s) for s in steps])
 

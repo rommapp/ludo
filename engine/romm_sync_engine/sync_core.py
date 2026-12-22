@@ -33,7 +33,7 @@ from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_s
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
                ps3_games, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
-               title_ids, xbox_saves, xbox_sign)
+               title_ids, xbox_saves, xbox_sign, xenia)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -1360,6 +1360,17 @@ STANDALONE_EMULATORS = {
         'resolve_rom': 'wiiu',
         'prelaunch': 'cemu_audio_repair',
     },
+    'xenia': {
+        'name': 'Xenia Canary',
+        'platforms': ('xbox 360', 'xbox360', 'xbox-360', 'x360'),
+        # Upstream's Linux build is a program in a .tar.xz, no flatpak or
+        # AppImage: found where it was unpacked (_plain_binaries).
+        'binaries': ('xenia_canary', 'xenia-canary'),
+        'folder': 'xenia',
+        # The game's path has to be absolute.
+        'args': ('--fullscreen=true', '{rom}'),
+        'resolve_rom': 'xbox360',
+    },
 }
 
 
@@ -1501,9 +1512,40 @@ def _standalone_build_label(spec, stem):
     name = spec.get('name') or stem
     parts = re.split(r'[-_. ]+', stem.lower())
     for marker in _STANDALONE_DEV_MARKERS:
-        if marker in parts:
+        if marker in parts and marker not in name.lower():
             return f"{name} {marker}"
     return name
+
+
+# Where a build unpacked from upstream's archive keeps its program.
+_BUILD_OUTPUT = Path('build/bin/Linux/Release')
+
+
+def _plain_binaries(spec):
+    """Programs of an emulator that ships as an archive to unpack: in the
+    usual places themselves, or in a folder there named after it."""
+    prefix = spec.get('folder')
+    if not prefix:
+        return
+    names = tuple(n.lower() for n in spec.get('binaries', ()))
+    for location in _standalone_appimage_dirs():
+        try:
+            folders = [location, location / _BUILD_OUTPUT]
+            for entry in sorted(location.iterdir()):
+                if entry.name.lower().startswith(prefix) and entry.is_dir():
+                    for root, dirs, _files in os.walk(entry):
+                        folders.append(Path(root))
+                        # Not into its saves and caches (a portable install).
+                        dirs[:] = (sorted(d for d in dirs if d != 'content')
+                                   if len(Path(root).relative_to(entry).parts) < 5 else [])
+            for folder in folders:
+                if not folder.is_dir():
+                    continue
+                for f in sorted(folder.iterdir()):
+                    if f.name.lower() in names and f.is_file() and _ensure_executable(f):
+                        yield str(f)
+        except OSError:
+            continue
 
 
 def find_standalone_builds(key, spec, settings=None):
@@ -1553,6 +1595,9 @@ def find_standalone_builds(key, spec, settings=None):
                         'appimage')
         except Exception:
             continue
+
+    for found in _plain_binaries(spec):
+        add(found, spec.get('name') or key, 'path')
 
     for name in spec.get('binaries', ()):
         found = shutil.which(name)
@@ -1644,6 +1689,9 @@ def find_standalone_executable(key, spec, settings=None):
                         return str(entry)
         except Exception:
             continue
+
+    for found in _plain_binaries(spec):
+        return found
 
     for name in spec.get('binaries', ()):
         found = shutil.which(name)
@@ -2814,25 +2862,27 @@ _ARCHIVE_COMPANION_SUFFIXES = ('.m3u', '.nfo', '.sfv', '.md5', '.sha1',
 def always_unpacked(platform_slug):
     """Platforms whose emulator opens no archive at all (PS3 as in Argosy too)."""
     slug = str(platform_slug or '').lower()
-    return slug in WIIU_SLUGS or ps3_games.is_ps3(slug)
+    return slug in WIIU_SLUGS or ps3_games.is_ps3(slug) or xenia.is_xbox360(slug)
 
 
 def _unpack_download(archive_path, platform_slug, on_progress=None):
-    """Unpack a Wii U or PS3 .zip/.7z into a folder named after it. (ok, message).
+    """Unpack a Wii U, PS3 or Xbox 360 .zip/.7z into a folder named after it. (ok, message).
 
     The folder is <archive stem> next to the archive; the archive is removed
     only once it has unpacked, so a failure leaves the download in place.
-    resolve_wiiu_rom / ps3_games.resolve_rom then pick the launch file inside it.
+    resolve_wiiu_rom / ps3_games.resolve_rom / xenia.resolve_rom then pick the
+    launch file inside it.
     """
+    emulator = ('RPCS3' if ps3_games.is_ps3(platform_slug) else
+                'Xenia' if xenia.is_xbox360(platform_slug) else 'Cemu')
     archive_path = Path(archive_path)
     dest = archive_path.parent / archive_path.stem
     if not _extract_archive(archive_path, dest, on_progress):
         return False, (f"Downloaded {archive_path.name} but could not unpack it "
                        "(a .7z needs 7z or py7zr); "
-                       f"{'RPCS3' if ps3_games.is_ps3(platform_slug) else 'Cemu'} "
-                       "cannot open an archive")
-    # A PS3 dump has .jpg files of its own further down.
-    for f in (dest.iterdir() if ps3_games.is_ps3(platform_slug) else dest.rglob('*')):
+                       f"{emulator} cannot open an archive")
+    # A PS3 or Xbox 360 dump has .jpg files of its own further down.
+    for f in (dest.rglob('*') if emulator == 'Cemu' else dest.iterdir()):
         if f.is_file() and f.suffix.lower() in _ARCHIVE_COMPANION_SUFFIXES:
             try:
                 f.unlink()
@@ -10148,6 +10198,9 @@ class RetroArchInterface:
         grant_root = Path(rom_path).parent
         if spec.get('resolve_rom') == 'wiiu':
             rom_path, grant_root = resolve_wiiu_rom(rom_path)
+        elif spec.get('resolve_rom') == 'xbox360':
+            rom_path = Path(xenia.resolve_rom(rom_path) or rom_path).absolute()
+            grant_root = rom_path.parent
         args = [a.replace('{rom}', str(rom_path)) for a in spec['args']]
         if key == 'eden':
             args = self._eden_user_args(executable) + args
@@ -10159,6 +10212,8 @@ class RetroArchInterface:
                 logging.warning(f"Ryujinx updates/DLC not refreshed: {e}")
         elif key == 'cemu':
             args = self._cemu_account_args(executable) + args
+        elif key == 'xenia':
+            args = xenia.launch_args(xenia.data_dir(executable)) + args
         if spec.get('prelaunch') == 'cemu_audio_repair':
             repair_cemu_audio_device(executable)
         if executable.startswith('flatpak:'):
@@ -14629,6 +14684,7 @@ class AutoSyncManager:
             xemu_was_running = False
             rpcs3_was_running = False
             ryujinx_was_running = False
+            xenia_was_running = False
             last_network_state = False  # Local variable, not self._last_network_state
             startup_grace_period = True
             network_retry_count = 0
@@ -14638,9 +14694,10 @@ class AutoSyncManager:
                     current_time = time.time()
 
                     # 1. Which emulators are up: one /proc pass for all
-                    # (RetroArch, Eden, Cemu, xemu, RPCS3), or just the PIDs already known.
+                    # (RetroArch, Eden, Cemu, xemu, RPCS3, ...), or just the PIDs already known.
                     (retroarch_running, eden_running, cemu_running,
-                     xemu_running, rpcs3_running, ryujinx_running) = self._emulators_running()
+                     xemu_running, rpcs3_running, ryujinx_running,
+                     xenia_running) = self._emulators_running()
 
                     # 2. Check if RetroArch network is responding (also returns content path).
                     # With no RetroArch process there is nothing to answer, and
@@ -14675,7 +14732,8 @@ class AutoSyncManager:
                     # the save is both final and worth confirming to the user.
                     now_running = bool(retroarch_running or eden_running
                                        or cemu_running or xemu_running
-                                       or rpcs3_running or ryujinx_running)
+                                       or rpcs3_running or ryujinx_running
+                                       or xenia_running)
                     if now_running != self.game_running:
                         self.game_running = now_running
                         _events.publish('game')
@@ -14721,6 +14779,13 @@ class AutoSyncManager:
                             self.log("🎮 Ryujinx closed")
                             self.trigger_session_save_sync("Ryujinx closed")
                         ryujinx_was_running = ryujinx_running
+                    if xenia_running != xenia_was_running:
+                        if xenia_running:
+                            self.log("🎮 Xenia launched")
+                        else:
+                            self.log("🎮 Xenia closed")
+                            self.trigger_session_save_sync("Xenia closed")
+                        xenia_was_running = xenia_running
 
                     # 3. PRIORITY: Network state detection (content loaded/unloaded)
                     if network_responding != last_network_state:
@@ -14822,17 +14887,18 @@ class AutoSyncManager:
         self._play_watch.start()
 
     def _emulators_running(self):
-        """(retroarch, eden, cemu, xemu, rpcs3, ryujinx) running, for the monitor and the
-        play watch."""
+        """(retroarch, eden, cemu, xemu, rpcs3, ryujinx, xenia) running, for the
+        monitor and the play watch."""
         a_game = not retrodeck_rpcs3.installing.is_set()
         watch = getattr(self, '_proc_watch', None)
         if watch is not None:
             up = watch.poll()
             return (up['retroarch'], up['eden'], up['cemu'], up['xemu'],
-                    up['rpcs3'] and a_game, up['ryujinx'])
+                    up['rpcs3'] and a_game, up['ryujinx'], up['xenia'])
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
                 emulator_saves.cemu_is_running(), xbox_saves.is_running(),
-                a_game and ps3_games.is_running(), emulator_saves.ryujinx_is_running())
+                a_game and ps3_games.is_running(), emulator_saves.ryujinx_is_running(),
+                xenia.is_running())
 
     def _monitor_interval(self, running):
         watch = getattr(self, '_proc_watch', None)
@@ -16788,6 +16854,7 @@ class AutoSyncManager:
         units.extend(self._wii_units())
         units.extend(self._xbox_units())
         units.extend(self._ps3_units())
+        units.extend(self._xbox360_units())
         return units
 
     # ── Wii saves: Dolphin's title folders, through Sigil ────────────────────
@@ -17156,6 +17223,69 @@ class AutoSyncManager:
             raise failure
         return f"the PS3 save for {game.title_id}"
 
+    # ── Xbox 360 saves: Xenia's content folder ───────────────────────────────
+
+    def _xenia_data_dir(self):
+        """Where the Xenia here keeps its files, or None without one."""
+        exe = find_standalone_executable(
+            xenia.KEY, STANDALONE_EMULATORS[xenia.KEY], self.settings)
+        return xenia.data_dir(exe) if exe else None
+
+    def _xbox360_title(self, rom_id):
+        """The game's title id: from its file, else RomM's scan. Read once."""
+        game = self._game_for_rom(rom_id) or {}
+        local = Path(game.get('local_path') or '')
+        cache = self.__dict__.setdefault('_xbox360_titles', {})
+        try:
+            key = (str(local), local.stat().st_mtime)
+        except OSError:
+            key = None
+        if key and key not in cache:
+            cache[key] = xenia.title_id(local)
+        if cache.get(key):
+            return cache[key]
+        data = game.get('romm_data') or {}
+        for value in (data.get('save_target'), data.get('title_id')):
+            value = str(value or '').strip().upper()
+            if re.fullmatch(r'[0-9A-F]{8}', value):
+                return value
+        return None
+
+    def _xbox360_units(self):
+        """Folder-save units for every downloaded Xbox 360 game with a save.
+
+        Nothing while Xenia runs, as for PS3: the sync after it closes picks
+        the save up.
+        """
+        units = []
+        games = [g for g in (self.get_games() or [])
+                 if g.get('is_downloaded') and _platform_of(g) == 'xbox360']
+        base = self._xenia_data_dir() if games else None
+        if base is None or xenia.is_running():
+            return units
+        for g in games:
+            rom_id = g.get('rom_id')
+            title = self._xbox360_title(rom_id)
+            saves = xenia.save_folder(base, title) if title else None
+            if xenia.has_save(saves):
+                units.append(('xbox360', rom_id, title,
+                              lambda d, s=saves, t=title: xenia.pack(s, t, d), [saves]))
+        return units
+
+    def _restore_xbox360_save(self, rom_id, staged, backups):
+        """Write a server save into Xenia's folder; what was restored."""
+        title = self._xbox360_title(rom_id)
+        if not title:
+            raise ValueError('no title id for it')
+        base = self._xenia_data_dir()
+        if base is None:
+            raise ValueError('Xenia is not here yet')
+        saves = xenia.save_folder(base, title)
+        if saves is None:
+            raise ValueError('Xenia has no profile yet. Create one in Xenia first')
+        count = xenia.restore(staged, saves, title, Path(backups) / 'xbox360')
+        return f"{count} Xbox 360 save(s) for {title}"
+
     def _folder_inventory_entries(self):
         """Inventory rows for PSP and 3DS saves, one zip per game.
 
@@ -17183,7 +17313,8 @@ class AutoSyncManager:
                 'slot': 'autosave',
                 'emulator': {'psp': 'ppsspp', 'wii': 'dolphin',
                              'xbox': xbox_saves.EMULATOR,
-                             'ps3': ps3_games.EMULATOR}.get(kind, 'citra'),
+                             'ps3': ps3_games.EMULATOR,
+                             'xbox360': xenia.EMULATOR}.get(kind, 'citra'),
                 'content_hash': RomMClient.compute_content_hash(packed),
                 # Xbox and PS3 units bring their own time.
                 'updated_at': datetime.datetime.fromtimestamp(
@@ -17207,7 +17338,7 @@ class AutoSyncManager:
     def _is_folder_op(self, op):
         """A server save that is a PSP or 3DS game's save folders."""
         return (str(op.get('file_name') or '').lower().endswith('.zip')
-                and _platform_of(self._game_for_rom(op.get('rom_id'))) in ('psp', '3ds', 'wii', 'xbox', 'ps3'))
+                and _platform_of(self._game_for_rom(op.get('rom_id'))) in _FOLDER_SAVE_PLATFORMS)
 
     def _rom_save_id(self, rom_id, platform):
         """The game's own save id: RomM's scan of it, else Sigil reading the ROM."""
@@ -17350,6 +17481,10 @@ class AutoSyncManager:
             self.log("ℹ️ Save-sync: RPCS3 is running; the save will restore "
                      "once it is closed.")
             return False
+        if platform == 'xbox360' and xenia.is_running():
+            self.log("ℹ️ Save-sync: Xenia is running; the save will restore "
+                     "once it is closed.")
+            return False
         file_name = Path(op.get('file_name') or 'save.zip').name
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
@@ -17363,6 +17498,8 @@ class AutoSyncManager:
                 raise ValueError('not a zip')
             if platform == 'ps3':
                 what = self._restore_ps3_save(rom_id, staged.read_bytes(), backups)
+            elif platform == 'xbox360':
+                what = self._restore_xbox360_save(rom_id, staged, backups)
             elif platform == 'xbox':
                 what = self._restore_xbox_save(rom_id, staged.read_bytes(), backups)
             elif platform == 'psp':
@@ -21043,7 +21180,7 @@ class AutoSyncManager:
                 # Same for GameCube: a game's GCIs are one save, whether a
                 # client uploaded them zipped, as one raw GCI, or (Ludo before
                 # it packed them) one row per GCI.
-                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', 'psp', '3ds', 'wii', 'xbox', 'ps3'):
+                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', *_FOLDER_SAVE_PLATFORMS):
                     saves_to_process = [get_latest_file(
                         [x for x in user_saves if isinstance(x, dict)], "save")]
                 saves_to_process = [s for s in saves_to_process if s]
@@ -21075,9 +21212,12 @@ class AutoSyncManager:
                     # touched. So the PLATFORM decides too, and it decides
                     # first: nothing on Switch is RetroArch's, whatever the
                     # tag says.
-                    if (self._is_standalone_emulator(romm_emulator)
+                    # Xbox 360 is Xenia's, but its zip is one of the folder
+                    # saves handled further down.
+                    if (_platform_of(game) != 'xbox360' and (
+                            self._is_standalone_emulator(romm_emulator)
                             or standalone_emulator_for_platform(
-                                game.get('platform_name'), _platform_slug)):
+                                game.get('platform_name'), _platform_slug))):
                         self.log(f"  ⏭️ {romm_emulator} save for a "
                                  f"{_platform_slug or 'standalone'} game is "
                                  f"handled by the standalone restore path, "
@@ -21124,7 +21264,7 @@ class AutoSyncManager:
                                 downloads_successful += 1
                         continue
 
-                    if (_platform_of(game) in ('psp', '3ds', 'wii', 'xbox', 'ps3')
+                    if (_platform_of(game) in _FOLDER_SAVE_PLATFORMS
                             and original_filename.lower().endswith('.zip')):
                         device_id = self.settings.get('Device', 'device_id', '') or None
                         op = {'rom_id': rom_id, 'file_name': original_filename,
@@ -21726,7 +21866,13 @@ def _platform_of(game):
     slug = str((game or {}).get('platform_slug')
                or ((game or {}).get('romm_data') or {}).get('platform_slug') or '').lower()
     return {'dc': 'dreamcast', 'ngc': 'gamecube', 'gc': 'gamecube',
-            'n3ds': '3ds', 'nintendo-3ds': '3ds', 'wii-u': 'wiiu'}.get(slug, slug)
+            'n3ds': '3ds', 'nintendo-3ds': '3ds', 'wii-u': 'wiiu',
+            'xbox-360': 'xbox360', 'x360': 'xbox360',
+            'microsoft-xbox-360': 'xbox360'}.get(slug, slug)
+
+
+# Platforms whose save is an emulator's folders, zipped (_folder_units).
+_FOLDER_SAVE_PLATFORMS = ('psp', '3ds', 'wii', 'xbox', 'ps3', 'xbox360')
 
 
 def _flycast_card_id(product_number):
