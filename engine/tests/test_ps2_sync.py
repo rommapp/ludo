@@ -73,6 +73,11 @@ class Retro:
     def get_save_subdir_mode(self, save_type):
         return self.mode
 
+    core = 'pcsx2'
+
+    def _ps2_core_for_card(self, rom_path, platform_name=None, platform_slug=None):
+        return self.core
+
 
 def manager(tmp, games, cards=(), mode='flat', running=False, server=None,
             pcsx2=False):
@@ -183,6 +188,17 @@ def main():
         check('the last launched file names the card',
               m._ps2_card_path(zip_op, str(tmp / 'saves')).name,
               'Rogue Galaxy (USA) (Disc 1).ps2')
+
+        # PCEE2's folder existing says nothing about the core in use.
+        by_core = tmp / 'by-core'
+        (by_core / 'PCEE2').mkdir(parents=True)
+        name = 'Rogue Galaxy (USA).ps2'
+        m = manager(tmp, games, [], mode='core')
+        check("no card yet, LRPS2 in use: LRPS2's folder, though PCEE2's exists",
+              m._ps2_card_path(zip_op, str(by_core)), by_core / 'LRPS2' / name)
+        m.retroarch.core = 'pcee2'
+        check("PCEE2 in use: PCEE2's", m._ps2_card_path(zip_op, str(by_core)),
+              by_core / 'PCEE2' / name)
 
         fresh = tmp / 'saves' / 'LRPS2' / 'Rogue Galaxy (USA).ps2'
         m = manager(tmp, games, [], mode='core', server=zip_of(SAVE))

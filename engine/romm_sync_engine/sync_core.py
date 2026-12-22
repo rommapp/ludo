@@ -16949,11 +16949,13 @@ class AutoSyncManager:
         folder = Path(saves_dir)
         mode = self.retroarch.get_save_subdir_mode('saves')
         if mode == 'core':
-            # The core's reported name, which depends on the build. Only the
-            # build in use has made its folder.
-            folder = next((folder / n for n in reversed(PS2_CORE_NAMES)
-                           if (folder / n).is_dir()), folder / PS2_CORE_NAMES[0])
-        elif mode == 'content' and local.name:
+            # Where the core the game launches on will look, not whichever
+            # core's folder happens to exist.
+            game = game or {}
+            return ps2_card_by_core(folder, f"{stem}.ps2", self.retroarch._ps2_core_for_card(
+                local if local.name else None, game.get('platform'),
+                game.get('platform_slug')))
+        if mode == 'content' and local.name:
             folder = folder / local.parent.name
         return folder / f"{stem}.ps2"
 
