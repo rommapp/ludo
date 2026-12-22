@@ -33,8 +33,22 @@ from . import emulator_saves
 # ProSystem, Handy, PUAE) takes firmware flat. Paths verified against the
 # libretro core docs, August 2026 — the omissions are checked facts, not gaps.
 BIOS_SUBDIR_BY_PLATFORM = {
-    'Sega - Dreamcast': 'dc',            # flycast; Naomi/Atomiswave zips too
+    'Sega - Dreamcast': 'dc',            # flycast
+    # flycast reads naomi.zip / awbios.zip from the same dc/ folder
+    'Sega - Naomi': 'dc',
+    'Sega - Naomi 2': 'dc',
+    'Sega - Naomi GD-ROM': 'dc',
+    'Atomiswave': 'dc',
     'Sony - PlayStation 2': 'pcsx2/bios',  # lrps2; both components lowercase
+}
+
+# The names RomM lists these under, matched exactly: 'naomi' is inside
+# 'naomi 2', so a substring match would hand one board the other's firmware.
+FLYCAST_ARCADE_NAMES = {
+    'Sega - Naomi': ('naomi', 'sega naomi'),
+    'Sega - Naomi 2': ('naomi 2', 'naomi2', 'sega naomi 2'),
+    'Sega - Naomi GD-ROM': ('sega naomi gd-rom', 'naomi gd-rom', 'naomigd'),
+    'Atomiswave': ('atomiswave', 'sammy atomiswave'),
 }
 
 
@@ -75,11 +89,9 @@ class BiosManager:
             'segacd': 'Sega - Mega-CD - Sega CD',
             'dreamcast': 'Sega - Dreamcast',
             'dc': 'Sega - Dreamcast',
-            # flycast reads naomi.zip / awbios.zip from the same dc/ folder
-            'naomi': 'Sega - Dreamcast',
-            'naomi2': 'Sega - Dreamcast',
-            'naomigd': 'Sega - Dreamcast',
-            'atomiswave': 'Sega - Dreamcast',
+            **{alias.replace(' ', '-'): canonical
+               for canonical, names in FLYCAST_ARCADE_NAMES.items()
+               for alias in names},
             'neo-geo': 'SNK - Neo Geo',
             'neogeo': 'SNK - Neo Geo',
             'nintendo-ds': 'Nintendo - Nintendo DS',
@@ -413,6 +425,17 @@ class BiosManager:
             platforms = self._fetch_platforms()
             if platforms is None:
                 return None
+
+            if platform_name in FLYCAST_ARCADE_NAMES:
+                aliases = FLYCAST_ARCADE_NAMES[platform_name]
+                for platform in platforms:
+                    labels = {str(platform.get(k) or '').strip().lower()
+                              for k in ('name', 'slug')}
+                    if labels & set(aliases) and platform.get('firmware'):
+                        return platform['firmware']
+                # Servers where the arcade files were put under Dreamcast,
+                # the only place Ludo used to look.
+                platform_name = 'Sega - Dreamcast'
 
             # Platform name variations for matching
             # Keyed by the canonical name normalize_platform_name() returns,

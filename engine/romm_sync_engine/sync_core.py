@@ -925,6 +925,7 @@ class GameDataCache:
             'naomi2': 'Sega Naomi 2',
             'atomiswave': 'Atomiswave',
             'stv': 'Sega ST-V',
+            'model2': 'Sega Model 2',
             'model3': 'Sega Model 3',
             'neogeo': 'Neo Geo',
             'neogeoaes': 'Neo Geo AES',
@@ -2682,7 +2683,7 @@ def _extract_archive(archive_path, dest_dir, on_progress=None):
 ARCADE_SLUGS = ('arcade', 'mame', 'mame-advmame', 'hbmame', 'fbneo', 'fba', 'fbalpha',
                 'neogeo', 'neogeoaes', 'neogeomvs', 'neo-geo-aes', 'neo-geo-mvs',
                 'cps1', 'cps2', 'cps3',
-                'naomi', 'naomi2', 'naomigd', 'atomiswave', 'stv', 'model3')
+                'naomi', 'naomi2', 'naomigd', 'atomiswave', 'stv', 'model2', 'model3')
 
 
 # Headroom on top of what a download measurably needs: filesystem overhead,
@@ -2743,7 +2744,7 @@ def download_space_shortfall(rom_details, files, download_path, filename,
     unpacks = unpacks_folder or (
         not file_ids
         and Path(str(filename)).suffix.lower() in _UNPACKED_SUFFIXES
-        and str(rom_details.get('platform_slug') or '').lower() not in ARCADE_SLUGS)
+        and str(rom_details.get('platform_slug') or '').lower() not in ARCADE_SLUGS + _DOSBOX_ZIP_SLUGS)
     needed = int(size * (UNPACK_FACTOR if unpacks else 1) * (1 + SPACE_HEADROOM))
     free = free_bytes(download_path)
     if free is None or free >= needed:
@@ -2761,6 +2762,23 @@ def arcade_romset_stays_zipped(platform_slug, member_names):
         return False
     return not any(Path(m).suffix.lower() in ('.zip', '.7z', '.chd')
                    for m in member_names)
+
+
+# DOSBox Pure mounts a .zip or .dosz itself, as the game's C: drive.
+_DOSBOX_ZIP_SLUGS = ('win3x',)
+
+
+def archive_launches_as_is(platform_slug, member_names):
+    """True for an archive its core opens itself: an arcade romset, or a
+    Windows 3.x bundle. An outer archive holding only bundles is a wrapper."""
+    if arcade_romset_stays_zipped(platform_slug, member_names):
+        return True
+    if str(platform_slug or '').lower() not in _DOSBOX_ZIP_SLUGS:
+        return False
+    files = [m for m in member_names if m and not m.endswith('/')
+             and Path(m).suffix.lower() != '.m3u']
+    return bool(files) and not all(
+        Path(m).suffix.lower() in ('.zip', '.7z', '.dosz') for m in files)
 
 
 # A Wii U download is always unpacked, as in argosy-launcher (its wiiu entry in
@@ -6291,7 +6309,7 @@ class RomMClient:
                     has_subdirs = any('/' in f and not f.endswith('/') for f in file_list)
                     has_pc_game_files = any(f.lower().endswith(('.exe', '.bat', '.cfg', '.ini', '.dll')) for f in file_list)
                     should_extract = (has_subdirs and has_pc_game_files
-                                      and not arcade_romset_stays_zipped(
+                                      and not archive_launches_as_is(
                                           rom_details.get('platform_slug'), file_list))
 
                     if should_extract:
@@ -9980,6 +9998,8 @@ class RetroArchInterface:
             'naomi': ['flycast'],
             'atomiswave': ['flycast'],
             'st-v': ['kronos'],
+            'model 2': ['mame', 'fbneo'],
+            'model2': ['mame', 'fbneo'],
             'model 3': ['supermodel'],
             'model3': ['supermodel'],
             'neo geo': ['fbneo', 'mame', 'fbalpha'],
@@ -9994,6 +10014,10 @@ class RetroArchInterface:
             # through to the PS1 cores.
             'playstation 3': ['rpcs3'],
             'ps3': ['rpcs3'],
+            # RomM's "PC Win3.xx" and our own "Windows 3.x". Not Win9x, which
+            # needs an installed Windows image.
+            'win3': ['dosbox_pure'],
+            'windows 3.': ['dosbox_pure'],
     }
 
     def standalone_emulator_status(self, platform_name, platform_slug=None):
@@ -11784,6 +11808,7 @@ class RetroArchInterface:
             'fba': 'fbalpha',
             'naomi': 'flycast',
             'atomiswave': 'flycast',
+            'model2': 'mame',
             'model3': 'supermodel',
             'atari2600': 'stella',
         }
