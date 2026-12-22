@@ -1,3 +1,4 @@
+import { connectionNotice, RECHECK_MS } from "./connectionNotice";
 import { watchTopic } from "./push";
 import { ackLibraryAnnouncement, drainNotifications, getServiceStatusLite, getSyncIndicator } from "./rpc";
 import { Navigation } from "@ludo/host";
@@ -199,16 +200,11 @@ function LibraryFetchToastLogo({ snapshot }: { snapshot?: any }) {
   );
 }
 
-export let _prevConn: string | null = null;
-
-// Consecutive offline samples seen since the last online one. The toast needs
-// two (~4s at this interval), because a SINGLE bad sample is routinely not an
-// outage: the reachability probe times out under load, and every deliberate sync
-// restart (a path repair, an emulator install) tears the client down and rebuilds
-// it. Both produced a "Can't reach RomM server" toast on a server that was never
-// down — reported from inside the setup wizard, where installing RetroArch
-// saturates the connection AND restarts sync at the same moment.
-export let _offSamples = 0;
+// Decides when an outage has lasted long enough to be worth a toast, and holds
+// the state for it. A short one is routinely not an outage at all: Wi-Fi
+// rejoining after sleep, a probe timing out under load, a sync restart.
+const _connNotice = connectionNotice();
+let _connRecheck: ReturnType<typeof setTimeout> | undefined;
 
 export let _fetchSamples = 0;
 
@@ -296,42 +292,33 @@ const checkConnection = async () => {
     try {
       const st = await getServiceStatusLite();
       const conn = st?.connection ?? null;
-      if (conn && conn !== 'connecting') {
-        const isOff = conn === 'offline_cached' || conn === 'disconnected';
-        _offSamples = isOff ? _offSamples + 1 : 0;
-        // Going offline has to be CONFIRMED before it counts as the current
-        // state — and while an emulator install runs it never counts, since that
-        // restarts sync itself and already narrates its own progress. Leaving
-        // _prevConn untouched (rather than just skipping the toast) is what stops
-        // an unreported blip from being followed by a baffling "Back online".
-        const confirmed = !isOff || (_offSamples >= 2 && !_emuInstall.active);
-        // The second sample used to come from the next 2s tick. Pushed, the
-        // next nudge may be a long way off, so take it ourselves.
-        if (isOff && !confirmed && !_emuInstall.active) setTimeout(() => { checkConnection(); }, 2500);
-        if (confirmed) {
-          if (_prevConn === 'online' && isOff) {
-            const r = st?.unreachable_reason;
-            const noNet = r === 'no_network' || r === 'airplane_mode';
-            toaster.toast({
-              title: r === 'airplane_mode' ? t('offline.airplane')
-                : noNet ? t('offline.noInternet')
-                : r === 'auth_rejected' ? t('offline.signInAgain') : t('notif.cantReachRomm'),
-              body: noNet
-                ? t('notif.showingDownloadedSync')
-                : r === 'auth_rejected'
-                  ? t('notif.pairAgain')
-                  : t('notif.serverNotResponding'),
-              duration: 5000,
-              category: 'connection',
-            });
-          } else if ((_prevConn === 'offline_cached' || _prevConn === 'disconnected') && conn === 'online') {
-            toaster.toast({
-              title: t('notif.backOnline'), body: t('notif.reconnected'),
-              duration: 4000, category: 'connection',
-            });
-          }
-          _prevConn = conn;
-        }
+      const r = st?.unreachable_reason;
+      // performance.now, not Date.now: on SteamOS it stands still during sleep,
+      // so a night suspended doesn't count as a night offline.
+      const { notice, waiting } = _connNotice(conn, r, !!_emuInstall.active, performance.now());
+      // Pushed, the next nudge may be a long way off, so take the next sample
+      // ourselves. One timer, however many nudges arrive meanwhile.
+      clearTimeout(_connRecheck);
+      if (waiting) _connRecheck = setTimeout(() => { checkConnection(); }, RECHECK_MS);
+      if (notice === 'lost') {
+        const noNet = r === 'no_network' || r === 'airplane_mode';
+        toaster.toast({
+          title: r === 'airplane_mode' ? t('offline.airplane')
+            : noNet ? t('offline.noInternet')
+            : r === 'auth_rejected' ? t('offline.signInAgain') : t('notif.cantReachRomm'),
+          body: noNet
+            ? t('notif.showingDownloadedSync')
+            : r === 'auth_rejected'
+              ? t('notif.pairAgain')
+              : t('notif.serverNotResponding'),
+          duration: 5000,
+          category: 'connection',
+        });
+      } else if (notice === 'restored') {
+        toaster.toast({
+          title: t('notif.backOnline'), body: t('notif.reconnected'),
+          duration: 4000, category: 'connection',
+        });
       }
       // Library-fetch toast: raised while a fetch is in flight, dismissed when
       // it clears. Deliberately outside the connection block above — a fetch
