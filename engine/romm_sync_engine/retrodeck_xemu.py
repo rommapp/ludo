@@ -20,13 +20,15 @@ def covers(platform_name, platform_slug=None):
                for x in (platform_slug, platform_name))
 
 
-def component(name, home=None):
-    """One RetroDECK emulator's folder as seen from outside the flatpak, or None."""
+def component(name, home=None, binary=None):
+    """One RetroDECK emulator's folder as seen from outside the flatpak, or None.
+
+    ``binary``: its program's name in bin/, when that isn't the folder's."""
     home = Path(home or Path.home())
     rel = f'app/{APP_ID}/current/active/files/retrodeck/components/{name}'
     for root in (home / '.local/share/flatpak', Path('/var/lib/flatpak'),
                  Path('/run/host/var/lib/flatpak')):
-        if (root / rel / 'bin' / name).is_file():
+        if (root / rel / 'bin' / (binary or name)).is_file():
             return root / rel
     return None
 

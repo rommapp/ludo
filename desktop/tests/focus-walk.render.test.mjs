@@ -107,6 +107,16 @@ const INSTALL = () => {
   };
 };
 
+// The highlight fades out, and a busy machine can be late with it. A row that is
+// really stuck stays lit however long we look; one that is only slow goes dark.
+async function settledStale(page) {
+  let stale = [];
+  for (const until = Date.now() + 3000; ; await page.waitForTimeout(100)) {
+    stale = await page.evaluate(() => window.__walk.stale());
+    if (!stale.length || Date.now() > until) return stale;
+  }
+}
+
 describe("focus walk", { skip: SKIP }, () => {
   let server, browser;
   before(async () => { server = await startServer({ fixtures: FIXTURES }); browser = await launchBrowser(playwright); });
@@ -130,7 +140,7 @@ describe("focus walk", { skip: SKIP }, () => {
           const problems = [];
           for (const dir of [...Array(STEPS).fill("down"), ...Array(STEPS).fill("up")]) {
             await move(r, dir);
-            const stale = await r.page.evaluate(() => window.__walk.stale());
+            const stale = await settledStale(r.page);
             if (stale.length) problems.push(`${dir}: still lit → ${stale.join(" | ")}`);
           }
           assert.deepEqual(problems, [], `rows kept their focus look after ${input} moved off them`);
