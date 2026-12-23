@@ -111,6 +111,7 @@ try:
         romm_io_cancellation,
     )
     from romm_sync_engine import ps3_games
+    from romm_sync_engine import xenia
     SYNC_CORE_AVAILABLE = True
 except ImportError as e:
     logging.warning(f"sync_core not available: {e}")
@@ -2027,7 +2028,13 @@ class LudoBackend:
             rd = g2.get('romm_data')
             if isinstance(rd, dict) and rd.get('files'):
                 rd = dict(rd)
-                rd['files'] = self._project(rd['files'], self._SNAPSHOT_FILE_KEYS)
+                files = self._project(rd['files'], self._SNAPSHOT_FILE_KEYS)
+                # Only when true, which is rare: a packed save's channel is
+                # never keyed to a file that is gone (rom_file_for_game).
+                for f, full in zip(files, rd['files']):
+                    if isinstance(full, dict) and full.get('missing_from_fs'):
+                        f['missing_from_fs'] = True
+                rd['files'] = files
                 g2['romm_data'] = rd
             if g2.get('_sibling_files'):
                 g2['_sibling_files'] = self._project(
@@ -9386,6 +9393,10 @@ class LudoBackend:
             p = Path(local_path)
             if not p.is_dir():
                 return []
+            # No playlists on Xbox 360: Xenia opens one disc at a time.
+            if xenia.is_xbox360(platform_slug):
+                return [{'name': f.name, 'path': str(f), 'is_m3u': False,
+                         'is_region': False} for f in xenia.images(p)]
             discs = []
             for f in sorted(p.rglob('*'), key=lambda x: x.name.lower()):
                 if f.is_file() and f.suffix.lower() in self._LAUNCHABLE_DISC_EXTS:
@@ -9463,6 +9474,11 @@ class LudoBackend:
         # A PS3 dump likewise: hundreds of files, one of which starts it.
         if p.is_dir() and ps3_games.is_ps3(platform_slug):
             target = ps3_games.resolve_rom(p)
+            return str(target) if target else None
+        # And an Xbox 360 one, unless it is a game on several discs.
+        if (p.is_dir() and xenia.is_xbox360(platform_slug)
+                and len(xenia.images(p)) < 2):
+            target = xenia.resolve_rom(p)
             return str(target) if target else None
         discs = self._list_local_discs(local_path, platform_slug)
         if not discs:
@@ -9552,7 +9568,9 @@ class LudoBackend:
             g = self._games_index().get(rom_id)
             if not g or not g.get('is_downloaded') or not g.get('local_path'):
                 return {'success': True, 'discs': [], 'last': ''}
-            if always_unpacked(g.get('platform_slug')):
+            slug = g.get('platform_slug')
+            if always_unpacked(slug) and not (
+                    xenia.is_xbox360(slug) and len(xenia.images(g['local_path'])) > 1):
                 # One launch file per Wii U or PS3 title; there is nothing to pick.
                 return {'success': True, 'discs': [], 'last': ''}
             discs = self._list_local_discs(g['local_path'], g.get('platform_slug'))

@@ -48,7 +48,9 @@ class SaveHashes:
     identity: str
 
     def same_save_as(self, other):
-        return other is not None and self.identity == other.identity
+        # Equal bytes are the same save even when a server names no identity.
+        return other is not None and (self.identity == other.identity
+                                      or self.content == other.content)
 
 
 @dataclass(frozen=True)
@@ -113,7 +115,11 @@ def decide(held, current, local, states_dirty=False):
 
 # ── Which file ────────────────────────────────────────────────────────────
 
-def rom_file_for_save(files, save_stem):
+# Files an emulator boots that only point at the data beside them.
+LOADER_EXTS = ('.m3u', '.cue', '.gdi', '.ccd', '.mds')
+
+
+def rom_file_for_save(files, save_stem, prefer_loader=False):
     """The RomM file entry a save belongs to, or None.
 
     A channel is keyed to one file, not the ROM entry, so a revision and a
@@ -122,20 +128,45 @@ def rom_file_for_save(files, save_stem):
     one file owns every save filed under it. A disc set saves under its
     .m3u, which is one of its files too. Anything else is ambiguous and
     stays on the legacy path.
+
+    A .cue and its .bin share a stem, and RomM and Argosy key the channel to
+    the sheet. ``prefer_loader`` does too; without it the first listed wins,
+    which is what platforms with channels already in use were keyed by.
     """
     files = [f for f in (files or []) if f.get('id') is not None]
     if not files:
         return None
     stem = (save_stem or '').lower()
-    for f in files:
-        if Path(f.get('file_name') or '').stem.lower() == stem:
-            return f
+    same = [f for f in files if Path(f.get('file_name') or '').stem.lower() == stem]
+    if same:
+        loaders = [f for f in same
+                   if Path(f['file_name']).suffix.lower() in LOADER_EXTS]
+        return (loaders if prefer_loader and loaders else same)[0]
     if len(files) == 1:
         return files[0]
     m3u = [f for f in files if (f.get('file_name') or '').lower().endswith('.m3u')]
     if len(m3u) == 1:
         return m3u[0]
     return None
+
+
+def rom_file_for_game(files, launched_stem=None):
+    """The RomM file entry a packed save's channel is keyed to, or None.
+
+    A packed save is named after the game's own id, not a file, so the key is
+    the file the game boots: ``launched_stem`` when RomM lists it, else a disc
+    sheet, else the first game file by name. RomM (sync_file) and Argosy pick
+    the same way; RomM counts no .m3u as a sheet, so neither does this.
+    """
+    files = sorted((f for f in (files or [])
+                    if f.get('id') is not None and not f.get('missing_from_fs')
+                    and str(f.get('category') or 'game').lower() == 'game'),
+                   key=lambda f: str(f.get('file_name') or '').lower())
+    sheets = lambda fs: [f for f in fs if Path(f.get('file_name') or '').suffix.lower()
+                         in ('.cue', '.gdi', '.ccd', '.mds', '.toc')]
+    stem = (launched_stem or '').lower()
+    launched = [f for f in files if stem and Path(f.get('file_name') or '').stem.lower() == stem]
+    return next(iter(sheets(launched) or launched or sheets(files) or files), None)
 
 
 # ── Device state ──────────────────────────────────────────────────────────
@@ -578,6 +609,7 @@ class ChannelOutcome:
       'hardcore'    a softcore save would replace a hardcore current; skipped
       'rejected'    the server refused the file itself (413 too large, 422
                     unreadable or not this game's); retrying won't help
+      'no_channel'  nothing pushed yet, and the caller asked not to start it
       'offline'     the server couldn't be reached
       'failed'      anything else; ``reason`` says what
     """
@@ -607,11 +639,13 @@ class ChannelSync:
         self._local_states = None
 
     def sync(self, rom_file_id, local, load_unit, emulator=None, core=None,
-             choose=None, uploading=None, states=None):
+             choose=None, uploading=None, states=None, start_channel=True):
         """local: SaveHashes of the save on disk, or None. load_unit: a
         callable returning the SaveUnit to push, called only when pushing.
         states: the LocalStates to bank with the save, or None to leave the
-        snapshot's states as they are."""
+        snapshot's states as they are. start_channel False answers
+        'no_channel' instead of making the first push to an empty channel,
+        for a save the older path may hold a newer copy of."""
         self._uploading = uploading or contextlib.nullcontext
         self._local_states = states
         channels = self.api.list_channels([rom_file_id])
@@ -650,6 +684,8 @@ class ChannelSync:
         if action.kind == 'download':
             return ChannelOutcome('download', snapshot=current_snap, channel=channel)
         if action.kind == 'push':
+            if current_snap is None and not start_channel:
+                return ChannelOutcome('no_channel', channel=channel)
             return self._push(rom_file_id, channel, action, load_unit, emulator,
                               core, choose, current_snap)
         return self._settle(rom_file_id, channel, current_snap, held, load_unit,

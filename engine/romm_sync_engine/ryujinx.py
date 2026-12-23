@@ -280,6 +280,13 @@ def read_extra_data(folder):
 def save_folders(base, user_id):
     """{title_id: save folder} for one user. A game's save for the whole
     console counts when it keeps none per user."""
+    return {title_id: next(iter(parts.values()))
+            for title_id, parts in save_parts(base, user_id).items()}
+
+
+def save_parts(base, user_id):
+    """{title_id: {'account': folder, 'device': folder}}, those a game has: one
+    user's saves and the ones the whole console shares."""
     found = {}
     try:
         folders = sorted(p for p in Path(base).joinpath(*SAVE_ROOT).iterdir()
@@ -291,10 +298,11 @@ def save_folders(base, user_id):
         if not info or not title_ids.is_switch_title_id(info['title_id']):
             continue
         if info['type'] == _SAVE_ACCOUNT and info['user_id'] == user_id:
-            found[info['title_id']] = folder
+            found.setdefault(info['title_id'], {})['account'] = folder
         elif info['type'] == _SAVE_DEVICE:
-            found.setdefault(info['title_id'], folder)
-    return found
+            found.setdefault(info['title_id'], {}).setdefault('device', folder)
+    return {t: {p: parts[p] for p in ('account', 'device') if p in parts}
+            for t, parts in found.items()}
 
 
 def committed_dir(folder):

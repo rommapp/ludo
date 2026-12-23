@@ -44,6 +44,22 @@ log = logging.getLogger(__name__)
 # searches for the title-ID-shaped component at any depth within _MAX_DEPTH.
 _EDEN_SAVE_ROOT = ('nand', 'user', 'save')
 
+# A Switch game keeps a save per user (its account save), one the whole console
+# shares (its device save), or both. Eden files the second under this user.
+_DEVICE_USER = '0' * 32
+
+# Eden's and its forks' own note of a save's size, in the save folder. It says
+# nothing about the save, so it never travels and is left where it is.
+_SIZE_FILES = frozenset(('.yuzu_save_size', '.citron_save_size', '.sudachi_save_size',
+                         '.suyu_save_size'))
+
+# Games that keep only a device save (Argosy's list): a pack of one from before
+# packs told the two apart has the save under the bare title id.
+_DEVICE_SAVE_TITLES = frozenset((
+    '01006F8002326000', '0100D2F00D5C0000', '01000320000CC000', '01002FF008C24000',
+    '0100C4B0034B2000', '01009AB0034E0000', '01001E9003502000', '0100165003504000',
+    '0100C1800A9B6000'))
+
 # Installed system firmware. Flat: a live install holds 229 .nca files here and
 # no subdirectories at all.
 _EDEN_FIRMWARE_DIR = ('nand', 'system', 'Contents', 'registered')
@@ -284,6 +300,8 @@ def _newest_mtime(directory):
     for path in directory.rglob('*'):
         try:
             if path.is_file():
+                if path.name in _SIZE_FILES:
+                    continue
                 has_file = True
             stamps.append(path.stat().st_mtime)
         except OSError:
@@ -304,14 +322,18 @@ def _profile_eden_user():
 
 
 def find_eden_saves(extra_data_dir=None):
-    """Every Eden save on disk, as dicts of {title_id, path, modified}.
+    """Every Eden save on disk, as dicts of {title_id, path, modified, parts}.
+
+    ``parts`` holds the game's 'account' and 'device' save folders, those it
+    has; ``path`` is the first of them.
 
     Empty save directories are skipped — Eden creates one for a game the moment
     it boots, whether or not the game ever writes anything, and an empty save
     is not worth a sync round trip.
 
     With profiles, only the current profile's Eden user is looked at: the
-    other users' saves belong to other people's RomM accounts.
+    other users' saves belong to other people's RomM accounts, and a device
+    save to all of them.
     """
     best = {}
     user = _profile_eden_user()
@@ -335,22 +357,28 @@ def find_eden_saves(extra_data_dir=None):
                 # whether or not it ever writes — nothing to sync.
                 continue
             # One game legitimately appears more than once: Eden keeps a save
-            # per Switch USER, so a title played under a real profile and
-            # touched under the all-zero one has a directory under each, and a
-            # machine with two install kinds can double them again. Picking the
-            # first would let an untouched placeholder shadow the real save —
-            # observed on a live install, where 0100152000022000 existed under
-            # both "00000000…00" and a real user ID. The newest wins, which is
-            # the same question the sync engine itself is asking.
-            previous = best.get(title_id)
-            if previous and previous['modified'] >= modified:
-                continue
-            best[title_id] = {
-                'title_id': title_id,
-                'path': directory,
-                'modified': modified,
-            }
-    return list(best.values())
+            # per Switch USER beside the one the console shares, and a machine
+            # with two install kinds can double them again. The newest of each
+            # part wins, the question the sync engine itself is asking.
+            part = _eden_part(root, directory)
+            found = best.setdefault(title_id, {})
+            if part not in found or found[part][1] < modified:
+                found[part] = (directory, modified)
+    return [_save_row(title_id, found) for title_id, found in best.items()]
+
+
+def _eden_part(root, directory):
+    """Is this save folder a user's ('account') or the console's ('device')?"""
+    above = directory.relative_to(root).parts[:-1]
+    user = any(len(p) == 32 and p.strip('0') for p in above) or 'account' in above
+    return 'account' if user else 'device'
+
+
+def _save_row(title_id, found):
+    """A save as find_switch_saves lists it, from {part: (folder, modified)}."""
+    parts = {p: found[p][0] for p in ('account', 'device') if p in found}
+    return {'title_id': title_id, 'path': next(iter(parts.values())), 'parts': parts,
+            'modified': max(when for _folder, when in found.values())}
 
 
 def find_ryujinx_saves(user_id=None):
@@ -371,15 +399,19 @@ def find_ryujinx_saves(user_id=None):
             return []
         user_id = user['user_id'] if user else ryujinx.current_user(base)
     out = []
-    for title_id, folder in ryujinx.save_folders(base, user_id).items():
-        path = ryujinx.committed_dir(folder)
-        modified = _newest_mtime(path) if path.is_dir() else None
-        if modified is not None:
-            out.append({'title_id': title_id, 'path': path, 'modified': modified})
+    for title_id, folders in ryujinx.save_parts(base, user_id).items():
+        found = {}
+        for part, folder in folders.items():
+            path = ryujinx.committed_dir(folder)
+            modified = _newest_mtime(path) if path.is_dir() else None
+            if modified is not None:
+                found[part] = (path, modified)
+        if found:
+            out.append(_save_row(title_id, found))
     return out
 
 
-def ryujinx_restore_dir(title_id):
+def ryujinx_restore_dir(title_id, part=None):
     """Where a Ryujinx save for ``title_id`` goes, or None until the game has
     started once: Ryujinx has no folder for it before that."""
     from . import profiles
@@ -388,7 +420,8 @@ def ryujinx_restore_dir(title_id):
     if base is None or (user and 'error' in user):
         return None
     user_id = user['user_id'] if user else ryujinx.current_user(base)
-    folder = ryujinx.save_folders(base, user_id).get(str(title_id).upper())
+    folders = ryujinx.save_parts(base, user_id).get(str(title_id).upper()) or {}
+    folder = folders.get(part) if part else next(iter(folders.values()), None)
     return ryujinx.restore_target(folder) if folder else None
 
 
@@ -399,11 +432,71 @@ def find_switch_saves(extra_data_dir=None):
     return find_eden_saves(extra_data_dir=extra_data_dir)
 
 
-def switch_restore_dir(title_id, extra_data_dir=None):
-    """Where a save goes in the active Switch emulator, or None if unknown."""
+def switch_restore_dir(title_id, extra_data_dir=None, part=None):
+    """Where a save goes in the active Switch emulator, or None if unknown.
+    ``part``: its 'account' or 'device' save, by default the one it has."""
     if ryujinx_active(extra_data_dir):
-        return ryujinx_restore_dir(title_id)
-    return eden_restore_dir(title_id, extra_data_dir)
+        return ryujinx_restore_dir(title_id, part)
+    return eden_restore_dir(title_id, extra_data_dir, part)
+
+
+def device_saves_synced(extra_data_dir=None):
+    """False when a game's device save stays out of sync: Eden's is shared by
+    every profile here, and each profile has its own RomM account."""
+    from . import profiles
+    return ryujinx_active(extra_data_dir) or not profiles.profiles_in_use()
+
+
+def pack_parts_of(names, title_id):
+    """{'account' | 'device': prefix} for the saves a pack's members are.
+
+    A pack holds "<title id>/..." for the account save and "device/<title
+    id>/..." (or "<title id>_device/...") for the device save. {'account': ''}
+    is one zipped without its folder. ValueError when it is another game's.
+    """
+    title = str(title_id).lower()
+    found = {}
+    for name in names:
+        parts = name.split('/')
+        head = parts[0].lower()
+        if len(parts) > 1 and head == title:
+            found['account'] = f'{parts[0]}/'
+        elif len(parts) > 1 and head == f'{title}_device':
+            found['device'] = f'{parts[0]}/'
+        elif len(parts) > 2 and head == 'device' and title_ids.is_switch_title_id(parts[1]):
+            if parts[1].lower() != title:
+                raise ValueError(f'the save is for {parts[1]}, not {title_id}')
+            found['device'] = f'{parts[0]}/{parts[1]}/'
+        else:
+            return {'account': ''}
+    return found
+
+
+def stray_device_save(targets):
+    """Is the device part of {part: folder it goes in or None} one the game
+    doesn't use? Eden can have a leftover folder that looks like one. Ryujinx
+    makes every save folder a game has at its first start, so one with only an
+    account folder has no device save."""
+    return bool(targets.get('account')) and targets.get('device', '') is None
+
+
+def restore_parts(names, title_id, extra_data_dir=None):
+    """{part: (prefix in the pack, folder it goes in or None)} for a pack.
+
+    A device save packed under the bare title id, as Ludo and Argosy both once
+    did, is told by the game: one known to keep only that kind, or one with a
+    device save and no account save here.
+    """
+    found = pack_parts_of(names, title_id)
+    where = {p: switch_restore_dir(title_id, extra_data_dir, p) for p in ('account', 'device')}
+    if set(found) == {'account'} and not (where['account'] and where['account'].is_dir()):
+        if (str(title_id).upper() in _DEVICE_SAVE_TITLES
+                or (where['device'] and _newest_mtime(where['device']) is not None)):
+            found = {'device': found['account']}
+    if not device_saves_synced(extra_data_dir) or stray_device_save(
+            {part: where[part] for part in found}):
+        found.pop('device', None)
+    return {part: (prefix, where[part]) for part, prefix in found.items()}
 
 
 def switch_firmware_dir(extra_data_dir=None, create=False):
@@ -1168,17 +1261,26 @@ def _close(pids, name, timeout):
     return not pids()
 
 
-def eden_restore_dir(title_id, extra_data_dir=None):
+def eden_restore_dir(title_id, extra_data_dir=None, part=None):
     """Where a save for ``title_id`` belongs on this device, or None if unknown.
 
     A title that has a save uses that directory. One that has never booted can
     still be placed when this Eden has exactly one real user: the folder is
     then a fact, not a guess. No profile or several means Eden has to boot it
     first, because a save under the wrong user is invisible to the player.
+
+    ``part`` asks for the 'account' or the 'device' save, by default the one
+    the game has. A device save has one place, whoever plays.
     """
     for save in find_eden_saves(extra_data_dir):
         if save['title_id'].lower() == title_id.lower():
-            return save['path']
+            found = save['parts'].get(part) if part else save['path']
+            if found:
+                return found
+    if part == 'device':
+        dirs = eden_data_dirs(extra_data_dir)
+        return (dirs[0].joinpath(*_EDEN_SAVE_ROOT, '0' * 16, _DEVICE_USER, title_id.upper())
+                if dirs else None)
     user = _profile_eden_user()
     if user:
         # A profile's own Eden user: the folder is known, never a guess.
@@ -1245,54 +1347,68 @@ def unpack_save(zip_path, title_id, extra_data_dir=None, backup_dir=None):
         raise RuntimeError(
             f"{_switch_name()} is running; close it before restoring a save")
 
-    existing = switch_restore_dir(title_id, extra_data_dir)
-    if existing is None:
-        raise FileNotFoundError(
-            f"no {_switch_name()} save directory for {title_id}; boot the game once first")
-    existing.mkdir(parents=True, exist_ok=True)
-
-    backup = None
-    if backup_dir is not None and _newest_mtime(existing) is not None:
-        backup_dir = Path(backup_dir)
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        backup = backup_dir / f"{title_id}-{int(time.time())}.zip"
-        pack_save(existing, backup, prefix=str(title_id).upper())
-
-    staging = existing.with_name(existing.name + '.incoming')
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True)
+    title = str(title_id).upper()
+    staged = []
     written = 0
     try:
         with zipfile.ZipFile(zip_path) as archive:
-            strip = _save_archive_prefix(archive, title_id)
-            for member in archive.infolist():
-                if member.is_dir():
-                    continue
-                name = member.filename[len(strip):] if strip else member.filename
-                if not name:
-                    continue
-                # Resolve inside staging and confirm it stayed there.
-                destination = (staging / name).resolve()
-                if staging.resolve() not in destination.parents:
-                    log.warning("refusing archive member outside the save: %s",
-                                member.filename)
-                    continue
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(member) as source, open(destination, 'wb') as sink:
-                    shutil.copyfileobj(source, sink, 1024 * 1024)
-                written += 1
-
+            members = [m for m in archive.infolist() if not m.is_dir()]
+            if not members:
+                raise ValueError("archive contained no save files")
+            parts = restore_parts([m.filename for m in members], title_id, extra_data_dir)
+            if not parts:
+                raise ValueError("it holds only a device save, which profiles don't sync")
+            if any(existing is None for _prefix, existing in parts.values()):
+                raise FileNotFoundError(f"no {_switch_name()} save directory for {title_id}; "
+                                        f"boot the game once first")
+            for prefix, existing in parts.values():
+                existing.mkdir(parents=True, exist_ok=True)
+                staging = existing.with_name(existing.name + '.incoming')
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                staged.append((staging, existing))
+                for member in members:
+                    if not member.filename.startswith(prefix):
+                        continue
+                    name = member.filename[len(prefix):]
+                    if not name or name in _SIZE_FILES:
+                        continue
+                    # Resolve inside staging and confirm it stayed there.
+                    destination = (staging / name).resolve()
+                    if staging.resolve() not in destination.parents:
+                        log.warning("refusing archive member outside the save: %s",
+                                    member.filename)
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(member) as source, open(destination, 'wb') as sink:
+                        shutil.copyfileobj(source, sink, 1024 * 1024)
+                    written += 1
+                for name in _SIZE_FILES:
+                    if (existing / name).is_file():
+                        shutil.copy2(existing / name, staging / name)
         if not written:
             raise ValueError("archive contained no save files")
 
-        swap_in(staging, existing)
+        backup = None
+        replaced = {part: existing for part, (_prefix, existing) in parts.items()
+                    if _newest_mtime(existing) is not None}
+        if backup_dir is not None and replaced:
+            backup_dir = Path(backup_dir)
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            backup = backup_dir / f"{title_id}-{int(time.time())}.zip"
+            pack_parts(replaced, title, backup)
+
+        for staging, existing in staged:
+            swap_in(staging, existing)
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        for staging, _existing in staged:
+            shutil.rmtree(staging, ignore_errors=True)
         raise
     if ryujinx_active(extra_data_dir):
-        ryujinx.settle_restored(existing)
+        for _staging, existing in staged:
+            ryujinx.settle_restored(existing)
 
-    return {'path': existing, 'files': written, 'backup': backup}
+    return {'path': staged[0][1], 'files': written, 'backup': backup}
 
 
 def _save_archive_prefix(archive, title_id):
@@ -1335,8 +1451,11 @@ def pack_title_id(zip_path):
         with zipfile.ZipFile(zip_path) as archive:
             tops = {m.filename.split('/', 1)[0] for m in archive.infolist()
                     if '/' in m.filename}
+            tops |= {m.filename.split('/')[1] for m in archive.infolist()
+                     if m.filename.startswith('device/') and m.filename.count('/') > 1}
     except (OSError, zipfile.BadZipFile):
         return None
+    tops = {t[:-len('_device')] if t.endswith('_device') else t for t in tops - {'device'}}
     if len(tops) != 1:
         return None
     top = tops.pop()
@@ -1372,24 +1491,36 @@ def pack_save(directory, destination, prefix=None):
     see a new hash and re-upload a save nobody touched.
     """
     directory = Path(directory)
-    destination = Path(destination)
     prefix = (prefix if prefix is not None else directory.name).strip('/')
+    return _pack_folders([(prefix, directory)], destination)
+
+
+def pack_parts(parts, title_id, destination):
+    """Zip a game's save, its ``parts`` as find_switch_saves lists them, into
+    one pack: "<title id>/..." and "device/<title id>/...", as Argosy does."""
+    title = str(title_id).upper()
+    return _pack_folders([(title if part == 'account' else f'device/{title}', folder)
+                          for part, folder in parts.items()], destination)
+
+
+def _pack_folders(folders, destination):
+    destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    members = sorted(
-        (p for p in directory.rglob('*') if p.is_file() and not p.is_symlink()),
-        key=lambda p: p.relative_to(directory).as_posix(),
-    )
+    members = []
+    for prefix, directory in folders:
+        directory = Path(directory)
+        found = {p.relative_to(directory).as_posix(): p for p in directory.rglob('*')
+                 if p.is_file() and not p.is_symlink()}
+        members += [(f'{prefix}/{name}' if prefix else name, p)
+                    for name, p in sorted(found.items()) if name not in _SIZE_FILES]
 
     # Build beside the target and move into place, so an interrupted pack never
     # leaves a truncated zip where a valid one is expected.
     staging = destination.with_name(destination.name + '.part')
     try:
         with zipfile.ZipFile(staging, 'w', zipfile.ZIP_DEFLATED) as archive:
-            for member in members:
-                name = member.relative_to(directory).as_posix()
-                if prefix:
-                    name = f'{prefix}/{name}'
+            for name, member in members:
                 # A fixed DOS epoch timestamp; the mtime that matters is the
                 # save file's own, tracked separately in the inventory.
                 info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))

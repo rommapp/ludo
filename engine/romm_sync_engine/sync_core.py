@@ -32,9 +32,9 @@ from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                pcsx2_standalone, play_sessions, ps2_memcard, save_channels,
                save_convert, switch_content,
-               ps3_games, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
+               ps3_games, unit_channels, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
-               title_ids, xbox_saves, xbox_sign)
+               title_ids, xbox_saves, xbox_sign, xenia)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -1382,6 +1382,17 @@ STANDALONE_EMULATORS = {
         'resolve_rom': 'wiiu',
         'prelaunch': 'cemu_audio_repair',
     },
+    'xenia': {
+        'name': 'Xenia Canary',
+        'platforms': ('xbox 360', 'xbox360', 'xbox-360', 'x360'),
+        # Upstream's Linux build is a program in a .tar.xz, no flatpak or
+        # AppImage: found where it was unpacked (_plain_binaries).
+        'binaries': ('xenia_canary', 'xenia-canary'),
+        'folder': 'xenia',
+        # The game's path has to be absolute.
+        'args': ('--fullscreen=true', '{rom}'),
+        'resolve_rom': 'xbox360',
+    },
 }
 
 # Standalone emulators a platform MAY use instead of its libretro core: the
@@ -1536,9 +1547,40 @@ def _standalone_build_label(spec, stem):
     name = spec.get('name') or stem
     parts = re.split(r'[-_. ]+', stem.lower())
     for marker in _STANDALONE_DEV_MARKERS:
-        if marker in parts:
+        if marker in parts and marker not in name.lower():
             return f"{name} {marker}"
     return name
+
+
+# Where a build unpacked from upstream's archive keeps its program.
+_BUILD_OUTPUT = Path('build/bin/Linux/Release')
+
+
+def _plain_binaries(spec):
+    """Programs of an emulator that ships as an archive to unpack: in the
+    usual places themselves, or in a folder there named after it."""
+    prefix = spec.get('folder')
+    if not prefix:
+        return
+    names = tuple(n.lower() for n in spec.get('binaries', ()))
+    for location in _standalone_appimage_dirs():
+        try:
+            folders = [location, location / _BUILD_OUTPUT]
+            for entry in sorted(location.iterdir()):
+                if entry.name.lower().startswith(prefix) and entry.is_dir():
+                    for root, dirs, _files in os.walk(entry):
+                        folders.append(Path(root))
+                        # Not into its saves and caches (a portable install).
+                        dirs[:] = (sorted(d for d in dirs if d != 'content')
+                                   if len(Path(root).relative_to(entry).parts) < 5 else [])
+            for folder in folders:
+                if not folder.is_dir():
+                    continue
+                for f in sorted(folder.iterdir()):
+                    if f.name.lower() in names and f.is_file() and _ensure_executable(f):
+                        yield str(f)
+        except OSError:
+            continue
 
 
 def find_standalone_builds(key, spec, settings=None):
@@ -1588,6 +1630,9 @@ def find_standalone_builds(key, spec, settings=None):
                         'appimage')
         except Exception:
             continue
+
+    for found in _plain_binaries(spec):
+        add(found, spec.get('name') or key, 'path')
 
     for name in spec.get('binaries', ()):
         found = shutil.which(name)
@@ -1698,6 +1743,8 @@ def _detected_standalone_executables(spec):
                         yield str(entry)
         except Exception:
             continue
+
+    yield from _plain_binaries(spec)
 
     for name in spec.get('binaries', ()):
         found = shutil.which(name)
@@ -2867,25 +2914,27 @@ _ARCHIVE_COMPANION_SUFFIXES = ('.m3u', '.nfo', '.sfv', '.md5', '.sha1',
 def always_unpacked(platform_slug):
     """Platforms whose emulator opens no archive at all (PS3 as in Argosy too)."""
     slug = str(platform_slug or '').lower()
-    return slug in WIIU_SLUGS or ps3_games.is_ps3(slug)
+    return slug in WIIU_SLUGS or ps3_games.is_ps3(slug) or xenia.is_xbox360(slug)
 
 
 def _unpack_download(archive_path, platform_slug, on_progress=None):
-    """Unpack a Wii U or PS3 .zip/.7z into a folder named after it. (ok, message).
+    """Unpack a Wii U, PS3 or Xbox 360 .zip/.7z into a folder named after it. (ok, message).
 
     The folder is <archive stem> next to the archive; the archive is removed
     only once it has unpacked, so a failure leaves the download in place.
-    resolve_wiiu_rom / ps3_games.resolve_rom then pick the launch file inside it.
+    resolve_wiiu_rom / ps3_games.resolve_rom / xenia.resolve_rom then pick the
+    launch file inside it.
     """
+    emulator = ('RPCS3' if ps3_games.is_ps3(platform_slug) else
+                'Xenia' if xenia.is_xbox360(platform_slug) else 'Cemu')
     archive_path = Path(archive_path)
     dest = archive_path.parent / archive_path.stem
     if not _extract_archive(archive_path, dest, on_progress):
         return False, (f"Downloaded {archive_path.name} but could not unpack it "
                        "(a .7z needs 7z or py7zr); "
-                       f"{'RPCS3' if ps3_games.is_ps3(platform_slug) else 'Cemu'} "
-                       "cannot open an archive")
-    # A PS3 dump has .jpg files of its own further down.
-    for f in (dest.iterdir() if ps3_games.is_ps3(platform_slug) else dest.rglob('*')):
+                       f"{emulator} cannot open an archive")
+    # A PS3 or Xbox 360 dump has .jpg files of its own further down.
+    for f in (dest.rglob('*') if emulator == 'Cemu' else dest.iterdir()):
         if f.is_file() and f.suffix.lower() in _ARCHIVE_COMPANION_SUFFIXES:
             try:
                 f.unlink()
@@ -10280,6 +10329,9 @@ class RetroArchInterface:
         grant_root = Path(rom_path).parent
         if spec.get('resolve_rom') == 'wiiu':
             rom_path, grant_root = resolve_wiiu_rom(rom_path)
+        elif spec.get('resolve_rom') == 'xbox360':
+            rom_path = Path(xenia.resolve_rom(rom_path) or rom_path).absolute()
+            grant_root = rom_path.parent
         args = [a.replace('{rom}', str(rom_path)) for a in spec['args']]
         if key == 'eden':
             args = self._eden_user_args(executable) + args
@@ -10291,6 +10343,8 @@ class RetroArchInterface:
                 logging.warning(f"Ryujinx updates/DLC not refreshed: {e}")
         elif key == 'cemu':
             args = self._cemu_account_args(executable) + args
+        elif key == 'xenia':
+            args = xenia.launch_args(xenia.data_dir(executable)) + args
         if spec.get('prelaunch') == 'cemu_audio_repair':
             repair_cemu_audio_device(executable)
         if executable.startswith('flatpak:'):
@@ -14861,6 +14915,7 @@ class AutoSyncManager:
             xemu_was_running = False
             rpcs3_was_running = False
             ryujinx_was_running = False
+            xenia_was_running = False
             pcsx2_was_running = False
             last_network_state = False  # Local variable, not self._last_network_state
             startup_grace_period = True
@@ -14871,10 +14926,10 @@ class AutoSyncManager:
                     current_time = time.time()
 
                     # 1. Which emulators are up: one /proc pass for all
-                    # (RetroArch, Eden, Cemu, xemu, RPCS3, PCSX2), or just the PIDs already known.
+                    # (RetroArch, Eden, Cemu, xemu, RPCS3, ...), or just the PIDs already known.
                     (retroarch_running, eden_running, cemu_running,
                      xemu_running, rpcs3_running, ryujinx_running,
-                     pcsx2_running) = self._emulators_running()
+                     xenia_running, pcsx2_running) = self._emulators_running()
 
                     # 2. Check if RetroArch network is responding (also returns content path).
                     # With no RetroArch process there is nothing to answer, and
@@ -14910,7 +14965,7 @@ class AutoSyncManager:
                     now_running = bool(retroarch_running or eden_running
                                        or cemu_running or xemu_running
                                        or rpcs3_running or ryujinx_running
-                                       or pcsx2_running)
+                                       or xenia_running or pcsx2_running)
                     if now_running != self.game_running:
                         self.game_running = now_running
                         _events.publish('game')
@@ -14968,6 +15023,13 @@ class AutoSyncManager:
                             self.log("🎮 Ryujinx closed")
                             self.trigger_session_save_sync("Ryujinx closed")
                         ryujinx_was_running = ryujinx_running
+                    if xenia_running != xenia_was_running:
+                        if xenia_running:
+                            self.log("🎮 Xenia launched")
+                        else:
+                            self.log("🎮 Xenia closed")
+                            self.trigger_session_save_sync("Xenia closed")
+                        xenia_was_running = xenia_running
 
                     # 3. PRIORITY: Network state detection (content loaded/unloaded)
                     if network_responding != last_network_state:
@@ -15069,18 +15131,18 @@ class AutoSyncManager:
         self._play_watch.start()
 
     def _emulators_running(self):
-        """(retroarch, eden, cemu, xemu, rpcs3, ryujinx, pcsx2) running, for the
+        """(retroarch, eden, cemu, xemu, rpcs3, ryujinx, xenia, pcsx2) running, for the
         monitor and the play watch."""
         a_game = not retrodeck_rpcs3.installing.is_set()
         watch = getattr(self, '_proc_watch', None)
         if watch is not None:
             up = watch.poll()
             return (up['retroarch'], up['eden'], up['cemu'], up['xemu'],
-                    up['rpcs3'] and a_game, up['ryujinx'], up['pcsx2'])
+                    up['rpcs3'] and a_game, up['ryujinx'], up['xenia'], up['pcsx2'])
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
                 emulator_saves.cemu_is_running(), xbox_saves.is_running(),
                 a_game and ps3_games.is_running(), emulator_saves.ryujinx_is_running(),
-                self._pcsx2_running())
+                xenia.is_running(), self._pcsx2_running())
 
     @staticmethod
     def _pcsx2_running():
@@ -16591,6 +16653,7 @@ class AutoSyncManager:
             # the server sees.
             upload_path, file_name = path, entry['name']
             is_ps2_card = slugs.get(rom_id) == 'ps2' and path.suffix.lower() == '.ps2'
+            unit_kind, unit_paths = ('ps2', [str(path)]) if is_ps2_card else (None, [])
             if is_ps2_card:
                 packed = self._pack_ps2_card(path, rom_id)
                 if packed is None:
@@ -16608,6 +16671,7 @@ class AutoSyncManager:
                 gci_units.add(unit)
                 upload_path = self._pack_gci_unit(members, rom_id)
                 file_name = upload_path.name
+                unit_kind, unit_paths = 'gamecube', [str(p) for p in members]
                 updated_at = _dt.datetime.fromtimestamp(
                     max(m.stat().st_mtime for m in members),
                     tz=_dt.timezone.utc).isoformat()
@@ -16651,8 +16715,13 @@ class AutoSyncManager:
                 '_autocleanup_limit': _limit,
                 # A game's own battery save, as the emulator wrote it: what
                 # the first pass of channel sync takes (see
-                # _run_channel_save_sync). Packed units, VMUs and named slots
-                # stay on negotiate until channels learn their shapes.
+                # _run_channel_save_sync). VMUs and named slots stay on
+                # negotiate until channels learn their shapes.
+                # A packed save goes as its platform's unit (unit_channels);
+                # _unit_paths are the files the emulator has it in.
+                '_channel_unit': unit_kind if slot == 'autosave' else None,
+                '_unit_paths': unit_paths,
+                '_ps2_card': str(path) if is_ps2_card else None,
                 '_channel_ok': (slot == 'autosave' and upload_path == path
                                 and path.suffix.lower() != gamecube_saves.GCI_SUFFIX
                                 and not _is_vmu_save(path)),
@@ -16786,6 +16855,16 @@ class AutoSyncManager:
                            or platform_folder_name(game.get('platform_slug')) or 'gc')
         return gamecube_saves.card_dir(base / 'User', code)
 
+    def _stage_save(self, op, staged, device_id, session_id):
+        """Put a server save's bytes at ``staged``: the ones ``op`` carries, a
+        save channel's, else downloaded. True when they are there."""
+        if op.get('_data') is not None:
+            staged.write_bytes(op['_data'])
+            return True
+        return self.romm_client.download_save_by_id(
+            op.get('save_id'), 'saves', staged,
+            device_id=device_id, session_id=session_id)
+
     def _restore_gci_save(self, op, device_id, session_id):
         """Put a GameCube save from the server into the game's card folder.
 
@@ -16799,9 +16878,7 @@ class AutoSyncManager:
         file_name = op.get('file_name') or 'save.gci'
         staged = cache_dir() / 'incoming_saves' / Path(file_name).name
         staged.parent.mkdir(parents=True, exist_ok=True)
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=device_id, session_id=session_id):
+        if not self._stage_save(op, staged, device_id, session_id):
             return False
         try:
             members = gamecube_saves.incoming_members(staged)
@@ -16922,7 +16999,7 @@ class AutoSyncManager:
         return (str(op.get('file_name') or '').lower().endswith('.zip')
                 and self._platform_slug_of(op.get('rom_id')) == 'ps2')
 
-    def _ps2_card_path(self, op, saves_dir):
+    def _ps2_card_path(self, op, saves_dir, saves=None):
         """Where this game's LRPS2 card is, or would be created.
 
         An existing card already matched to the game wins. Otherwise the core
@@ -16932,7 +17009,9 @@ class AutoSyncManager:
         no guide here: a zip from Argosy carries its emulator's name.
         """
         rom_id = op.get('rom_id')
-        for entry in (self.retroarch.get_save_files() or {}).get('saves', []):
+        if saves is None:
+            saves = (self.retroarch.get_save_files() or {}).get('saves', [])
+        for entry in saves:
             path = Path(entry['path'])
             if path.suffix.lower() == '.ps2' and self.rom_id_for_save(path) == rom_id:
                 return path
@@ -17030,10 +17109,9 @@ class AutoSyncManager:
             os.replace(fresh, out)
         return out
 
-    def _folder_units(self):
-        """[(platform, rom_id, key, packer, folders)] for every PSP and 3DS save here."""
+    def _psp_units(self):
+        """[(rom_id, serial, folders)] for every PSP save here."""
         units = []
-        roots = self._folder_save_roots()
         # A game can have a save in RetroArch's core folder AND standalone
         # PPSSPP's (it was played both ways): the newest one is the save.
         newest = {}
@@ -17045,8 +17123,15 @@ class AutoSyncManager:
         for serial, (_when, folders) in sorted(newest.items()):
             rom_id = self._rom_id_for_title_id(serial)
             if rom_id:
-                units.append(('psp', rom_id, serial,
-                              lambda d, f=folders: folder_saves.psp_pack(f, d), folders))
+                units.append((rom_id, serial, folders))
+        return units
+
+    def _folder_units(self):
+        """[(platform, rom_id, key, packer, folders)] for every folder save here."""
+        roots = self._folder_save_roots()
+        units = [('psp', rom_id, serial,
+                  lambda d, f=folders: folder_saves.psp_pack(f, d), folders)
+                 for rom_id, serial, folders in self._psp_units()]
         for sd_root in folder_saves.n3ds_sd_roots(roots):
             for tid, unit in folder_saves.n3ds_units(sd_root).items():
                 rom_id = self._rom_id_for_title_id(tid)
@@ -17057,6 +17142,7 @@ class AutoSyncManager:
         units.extend(self._wii_units())
         units.extend(self._xbox_units())
         units.extend(self._ps3_units())
+        units.extend(self._xbox360_units())
         return units
 
     # ── Wii saves: Dolphin's title folders, through Sigil ────────────────────
@@ -17140,9 +17226,9 @@ class AutoSyncManager:
             if not got:
                 continue
             game, result = got
-            category = game.save_id.split('/')[0] if '/' in game.save_id else '00010000'
+            category, _, code = game.save_id.lower().rpartition('/')
             data_dir = (Path(self._wii_save_base(rom_id)) / 'User' / 'Wii' / 'title'
-                        / category / game.title_id.lower() / 'data')
+                        / (category or '00010000') / code / 'data')
 
             def pack(dest, data=result.data):
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -17249,6 +17335,7 @@ class AutoSyncManager:
             if not best:
                 continue
             when, game, data, image = best
+            self.__dict__.setdefault('_xbox_held_by', {})[rom_id] = image
 
             def pack(dest, data=data, rom_id=rom_id, image=image):
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -17383,6 +17470,7 @@ class AutoSyncManager:
                     continue
                 if got and (best is None or got[1] > best[1]):
                     best = got
+                    self.__dict__.setdefault('_ps3_held_by', {})[rom_id] = base
             if not best:
                 continue
             data, when = best
@@ -17425,8 +17513,71 @@ class AutoSyncManager:
             raise failure
         return f"the PS3 save for {game.title_id}"
 
+    # ── Xbox 360 saves: Xenia's content folder ───────────────────────────────
+
+    def _xenia_data_dir(self):
+        """Where the Xenia here keeps its files, or None without one."""
+        exe = find_standalone_executable(
+            xenia.KEY, STANDALONE_EMULATORS[xenia.KEY], self.settings)
+        return xenia.data_dir(exe) if exe else None
+
+    def _xbox360_title(self, rom_id):
+        """The game's title id: from its file, else RomM's scan. Read once."""
+        game = self._game_for_rom(rom_id) or {}
+        local = Path(game.get('local_path') or '')
+        cache = self.__dict__.setdefault('_xbox360_titles', {})
+        try:
+            key = (str(local), local.stat().st_mtime)
+        except OSError:
+            key = None
+        if key and key not in cache:
+            cache[key] = xenia.title_id(local)
+        if cache.get(key):
+            return cache[key]
+        data = game.get('romm_data') or {}
+        for value in (data.get('save_target'), data.get('title_id')):
+            value = str(value or '').strip().upper()
+            if re.fullmatch(r'[0-9A-F]{8}', value):
+                return value
+        return None
+
+    def _xbox360_units(self):
+        """Folder-save units for every downloaded Xbox 360 game with a save.
+
+        Nothing while Xenia runs, as for PS3: the sync after it closes picks
+        the save up.
+        """
+        units = []
+        games = [g for g in (self.get_games() or [])
+                 if g.get('is_downloaded') and _platform_of(g) == 'xbox360']
+        base = self._xenia_data_dir() if games else None
+        if base is None or xenia.is_running():
+            return units
+        for g in games:
+            rom_id = g.get('rom_id')
+            title = self._xbox360_title(rom_id)
+            saves = xenia.save_folder(base, title) if title else None
+            if xenia.has_save(saves):
+                units.append(('xbox360', rom_id, title,
+                              lambda d, s=saves, t=title: xenia.pack(s, t, d), [saves]))
+        return units
+
+    def _restore_xbox360_save(self, rom_id, staged, backups):
+        """Write a server save into Xenia's folder; what was restored."""
+        title = self._xbox360_title(rom_id)
+        if not title:
+            raise ValueError('no title id for it')
+        base = self._xenia_data_dir()
+        if base is None:
+            raise ValueError('Xenia is not here yet')
+        saves = xenia.save_folder(base, title)
+        if saves is None:
+            raise ValueError('Xenia has no profile yet. Create one in Xenia first')
+        count = xenia.restore(staged, saves, title, Path(backups) / 'xbox360')
+        return f"{count} Xbox 360 save(s) for {title}"
+
     def _folder_inventory_entries(self):
-        """Inventory rows for PSP and 3DS saves, one zip per game.
+        """Inventory rows for the saves _folder_units finds, one zip per game.
 
         Their saves are folders, which get_save_files -- a walk for save-file
         extensions -- never reports. Packed the way Argosy packs them; see
@@ -17452,7 +17603,8 @@ class AutoSyncManager:
                 'slot': 'autosave',
                 'emulator': {'psp': 'ppsspp', 'wii': 'dolphin',
                              'xbox': xbox_saves.EMULATOR,
-                             'ps3': ps3_games.EMULATOR}.get(kind, 'citra'),
+                             'ps3': ps3_games.EMULATOR,
+                             'xbox360': xenia.EMULATOR}.get(kind, 'citra'),
                 'content_hash': RomMClient.compute_content_hash(packed),
                 # Xbox and PS3 units bring their own time.
                 'updated_at': datetime.datetime.fromtimestamp(
@@ -17463,6 +17615,8 @@ class AutoSyncManager:
                 '_upload_name': f'{AUTOSAVE_UPLOAD_STEM}.zip',
                 '_autocleanup': True,
                 '_autocleanup_limit': 10,
+                '_channel_unit': kind if kind in unit_channels.UNITS else None,
+                '_folders': folders,
             })
         return entries
 
@@ -17476,7 +17630,7 @@ class AutoSyncManager:
     def _is_folder_op(self, op):
         """A server save that is a PSP or 3DS game's save folders."""
         return (str(op.get('file_name') or '').lower().endswith('.zip')
-                and _platform_of(self._game_for_rom(op.get('rom_id'))) in ('psp', '3ds', 'wii', 'xbox', 'ps3'))
+                and _platform_of(self._game_for_rom(op.get('rom_id'))) in _FOLDER_SAVE_PLATFORMS)
 
     def _rom_save_id(self, rom_id, platform):
         """The game's own save id: RomM's scan of it, else Sigil reading the ROM."""
@@ -17619,12 +17773,14 @@ class AutoSyncManager:
             self.log("ℹ️ Save-sync: RPCS3 is running; the save will restore "
                      "once it is closed.")
             return False
+        if platform == 'xbox360' and xenia.is_running():
+            self.log("ℹ️ Save-sync: Xenia is running; the save will restore "
+                     "once it is closed.")
+            return False
         file_name = Path(op.get('file_name') or 'save.zip').name
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=device_id, session_id=session_id):
+        if not self._stage_save(op, staged, device_id, session_id):
             return False
         backups = cache_dir() / 'save_backups'
         try:
@@ -17632,6 +17788,8 @@ class AutoSyncManager:
                 raise ValueError('not a zip')
             if platform == 'ps3':
                 what = self._restore_ps3_save(rom_id, staged.read_bytes(), backups)
+            elif platform == 'xbox360':
+                what = self._restore_xbox360_save(rom_id, staged, backups)
             elif platform == 'xbox':
                 what = self._restore_xbox_save(rom_id, staged.read_bytes(), backups)
             elif platform == 'psp':
@@ -17717,6 +17875,13 @@ class AutoSyncManager:
                      f"{switch_emulators.name()}")
         return {'copied': len(result['copied']), 'held': result['held']}
 
+    @staticmethod
+    def _pack_switch_save(save):
+        """A save from find_switch_saves, zipped into our cache."""
+        title_id = save['title_id']
+        return emulator_saves.pack_parts(
+            save['parts'], title_id, cache_dir() / 'packed_saves' / f'{title_id}.zip')
+
     def _eden_inventory_entries(self):
         """Inventory rows for the Switch saves, packed one zip per game. Eden's
         or, when that is the active emulator, Ryujinx's.
@@ -17782,7 +17947,6 @@ class AutoSyncManager:
         if not saves:
             return entries
 
-        pack_dir = cache_dir() / 'packed_saves'
         awaiting = self._eden_awaiting_restore()
         for save in saves:
             title_id = save['title_id']
@@ -17800,8 +17964,7 @@ class AutoSyncManager:
                 logging.debug(f"{name} save {title_id} matches no known ROM; skipping")
                 continue
             try:
-                packed = emulator_saves.pack_save(
-                    save['path'], pack_dir / f'{title_id}.zip', prefix=title_id)
+                packed = self._pack_switch_save(save)
                 stat = packed.stat()
             except Exception as e:
                 self.log(f"⚠️ Could not pack the {name} save for {title_id}: {e}")
@@ -17824,6 +17987,7 @@ class AutoSyncManager:
                 '_path': str(packed),
                 '_autocleanup': True,
                 '_autocleanup_limit': 10,
+                '_channel_unit': 'switch',
             })
         logging.debug("[AUTO-SYNC] ⏱️ switch inventory: discovery %.2fs, "
                       "pack+hash %.2fs (%d saves, %d matched)",
@@ -17856,6 +18020,12 @@ class AutoSyncManager:
             return None
         return inst, (pid if pid is not None else cemu_saves.active_account(inst))
 
+    @staticmethod
+    def _pack_cemu_save(title_id, unit):
+        """A save from cemu_saves.units, zipped into our cache."""
+        return cemu_saves.pack(
+            unit, title_id, cache_dir() / 'packed_saves' / 'cemu' / f'{title_id}.zip')
+
     def _cemu_inventory_entries(self):
         """Inventory rows for Cemu's Wii U saves, one zip per game.
 
@@ -17876,14 +18046,13 @@ class AutoSyncManager:
         if not target:
             return entries
         inst, pid = target
-        pack_dir = cache_dir() / 'packed_saves' / 'cemu'
         for title_id, unit in cemu_saves.units(inst.mlc, pid).items():
             rom_id = self._save_rom_id(self._rom_id_for_title_id(title_id))
             if not rom_id:
                 logging.debug(f"Cemu save {title_id} matches no known ROM; skipping")
                 continue
             try:
-                packed = cemu_saves.pack(unit, title_id, pack_dir / f'{title_id}.zip')
+                packed = self._pack_cemu_save(title_id, unit)
                 if not packed:
                     continue
                 entries.append({
@@ -17899,6 +18068,7 @@ class AutoSyncManager:
                     '_path': str(packed),
                     '_autocleanup': True,
                     '_autocleanup_limit': 10,
+                    '_channel_unit': 'wiiu',
                 })
             except Exception as e:
                 self.log(f"⚠️ Could not pack the Cemu save for {title_id}: {e}")
@@ -17943,9 +18113,7 @@ class AutoSyncManager:
         staged.parent.mkdir(parents=True, exist_ok=True)
         # No device_id: RomM would record this device as synced before the
         # restore below has worked. Confirmed afterwards instead.
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=None, session_id=session_id):
+        if not self._stage_save(op, staged, None, session_id):
             return False
         try:
             if not _zipfile.is_zipfile(staged):
@@ -18863,6 +19031,18 @@ class AutoSyncManager:
         fp_dirty = False
 
         for entry in inventory:
+            if entry.get('_channel_unit'):
+                game = games.get(entry['rom_id'])
+                if not game:
+                    continue
+                unit = unit_channels.UNITS[entry['_channel_unit']](self, game, entry)
+                result = self._sync_unit_channel(sync, unit, summary)
+                if result:
+                    keys.add((entry['rom_id'], entry['slot']))
+                    if result == 'errored':
+                        errored.update((entry['_path'], *entry.get('_unit_paths', ())))
+                    fp_dirty = True
+                continue
             if not entry.get('_channel_ok') or not entry.get('content_hash'):
                 continue
             rom_id, path = entry['rom_id'], Path(entry['_path'])
@@ -18982,6 +19162,401 @@ class AutoSyncManager:
             # before it, and these saves are already settled.
             self._save_upload_fingerprints()
         return keys, errored
+
+    # ── PS2 cards through save channels ──────────────────────────────────────
+
+    # Sigil's layout for the PS2 cores, told that each game has its own card.
+    _PS2_LAYOUT = 'pcsx2'
+    _PS2_LAYOUT_OPTIONS = {'pcsx2_shared_memory_cards': 'disabled'}
+
+    def _ps2_sigil(self, rom_id, *cards):
+        """(Sigil game, its save serials) for a PS2 game, or None. The serials
+        are the disc's own plus those on ``cards`` (card or zip bytes), for a
+        game that saves under another edition's."""
+        if not sigil_saves.available():
+            return None
+        found = self._disc_game(rom_id, 'ps2')
+        if not found:
+            return None
+        game = found[0]
+        ids = [game.title_id]
+        for data in cards:
+            for folder in ps2_memcard.save_contents(data):
+                m = re.match(r'B[AEI]([A-Z]{4})-?(\d{5})', folder, re.IGNORECASE)
+                serial = m and f'{m.group(1).upper()}-{m.group(2)}'
+                if serial and serial not in ids:
+                    ids.append(serial)
+        return game, ids
+
+    def _ps2_channel_unit(self, card_path, rom_id):
+        """This game's save as RomM's channels carry it: a card of its own
+        holding just this game, the unit Argosy pushes. None when Sigil can't
+        build it (no serial on the disc, no save on the card); the game then
+        stays on the older path."""
+        card_path = Path(card_path)
+        try:
+            data = card_path.read_bytes()
+            found = self._ps2_sigil(rom_id, data)
+            if not found:
+                return None
+            game, ids = found
+            got = sigil_saves.collect(
+                game, self._PS2_LAYOUT, card_path.name, str(card_path.parent),
+                listing=[card_path.name], options=self._PS2_LAYOUT_OPTIONS, game_ids=ids)
+        except (sigil_saves.SigilError, ps2_memcard.CardError, OSError) as e:
+            logging.debug(f"[PS2] no channel unit from {card_path.name}: {e}")
+            return None
+        if not got.data:
+            return None
+        return save_channels.SaveUnit(got.data, card_path.name, got.content_hash,
+                                      got.identity_hash or got.content_hash,
+                                      format='neutral')
+
+    def _ps2_card_hashes(self, card_path, rom_id):
+        """The hashes of this game's channel unit, or None when it has none.
+        Kept while the card is untouched: building the unit takes a tenth of
+        a second, for every PS2 game, on every sync."""
+        try:
+            st = Path(card_path).stat()
+        except OSError:
+            return None
+        key = (st.st_size, st.st_mtime_ns)
+        cache = self.__dict__.setdefault('_ps2_unit_hashes', {})
+        known = cache.get(str(card_path))
+        if known and known[0] == key:
+            return known[1]
+        unit = self._ps2_channel_unit(card_path, rom_id)
+        if unit is None:
+            return None
+        hashes = save_channels.SaveHashes(unit.content_hash, unit.identity_hash)
+        cache[str(card_path)] = (key, hashes)
+        return hashes
+
+    def _unit_core(self, game):
+        """(core as RetroArch names it, its library name) for a game."""
+        core = self._core_for_game(game) if game else None
+        return core, (self.retroarch.core_library_id(core) if core else None) or core
+
+    def _unit_rom_file(self, game):
+        """The file a packed save's channel is keyed to: the one Play boots."""
+        return save_channels.rom_file_for_game(
+            (game.get('romm_data') or {}).get('files'),
+            _content_stems(game.get('local_path'))[1])
+
+    @staticmethod
+    def _content_hash(path):
+        return RomMClient.compute_content_hash(path)
+
+    def _channel_contents(self, sync, unit, save):
+        """What a channel's packed save holds, or None if unreadable. The last
+        few are kept, so a conflict left unanswered isn't fetched every sync."""
+        cache = self.__dict__.setdefault('_channel_saves_read', {})
+        if save.get('id') not in cache:
+            data = sync.api.save_content(save['id'])
+            if data is None:
+                return None
+            try:
+                self._remember_channel_contents(save['id'], unit.contents(data))
+            except unit_channels.UnreadableSave as e:
+                logging.debug(f"[CHANNELS] save {save['id']} of {unit.name}: {e}")
+                return None
+        return cache[save['id']]
+
+    def _remember_channel_contents(self, save_id, contents):
+        cache = self.__dict__.setdefault('_channel_saves_read', {})
+        while len(cache) >= 4:
+            cache.pop(next(iter(cache)))
+        cache[save_id] = contents
+
+    def _sync_unit_channel(self, sync, unit, summary):
+        """Sync one game's packed save through its save channel.
+
+        'ok' or 'errored' when the channel handled it; None leaves the entry
+        to negotiate. That is also the answer while the channel is empty: an
+        older save on the server may be newer than this one, so negotiate
+        compares them first and calls _start_channel once this one wins.
+        """
+        rom_id, game, entry = unit.rom_id, unit.game, unit.entry
+        rom_file = unit.rom_file()
+        hashes = unit.hashes() if rom_file else None
+        if hashes is None:
+            return None
+        if self._upload_rejected_unchanged(unit.path):
+            summary['rejected'] = summary.get('rejected', 0) + 1
+            return 'ok'
+        try:
+            states = self._channel_states(game, self._unit_core(game)[0])
+        except Exception as e:
+            logging.warning(f"[CHANNELS] states of {unit.name} not read: {e}")
+            states = None
+        emulator, core = unit.stamp()
+
+        def choose(current):
+            # Two packs can differ and still hold one save: another client's
+            # packing, or a save nobody played on yet. Neither is worth asking.
+            save = (current or {}).get('save')
+            server = self._channel_contents(sync, unit, save) if save else {}
+            if server == {}:
+                return 'local'
+            local = unit.load() if server else None
+            if local and server == unit.contents(local.data):
+                return 'local'
+            device = ((current or {}).get('device') or {}).get('name')
+            self.log(f"⚠️ {unit.name} changed here and on {device or 'another device'}")
+            return self._resolve_save_conflict(
+                {'server_updated_at': (current or {}).get('created_at'),
+                 'rom_id': rom_id, 'device_name': device},
+                entry['_path'], entry.get('updated_at'))
+
+        def push(start_channel):
+            out = sync.sync(
+                rom_file['id'], hashes, unit.load,
+                emulator=emulator, core=core, choose=choose,
+                uploading=lambda: self._activity_upload(rom_id, entry['_path']),
+                states=states, start_channel=start_channel)
+            if out.kind == 'download':
+                out = self._write_unit_channel(sync, rom_file['id'], unit, out, states)
+            elif out.kind in ('up_to_date', 'adopted') and states is not None and out.snapshot:
+                self._write_channel_states(sync, game, states, out.snapshot, overwrite=False)
+            return out
+
+        def settle(start_channel):
+            try:
+                out = push(start_channel)
+            except Exception as e:
+                out = save_channels.ChannelOutcome('failed', reason=str(e))
+            in_channel = self.__dict__.setdefault('_unit_channel_roms', set())
+            if out.kind == 'no_channel':
+                in_channel.discard(rom_id)
+                return None
+            if out.channel:
+                in_channel.add(rom_id)
+            if states is not None and states.folder:
+                self.__dict__.setdefault('_channel_state_dirs', {}).setdefault(
+                    rom_id, set()).add(str(Path(states.folder).resolve()))
+            return self._count_unit_outcome(out, unit, summary)
+
+        result = settle(False)
+        if result is None:
+            entry['_start_channel'] = lambda: settle(True)
+        return result
+
+    def _count_unit_outcome(self, out, unit, summary):
+        rom_id, name = unit.rom_id, unit.name
+        if out.kind == 'pushed':
+            summary['uploaded'] += 1
+            summary['_per_game'][rom_id]['up'] += 1
+        elif out.kind == 'downloaded':
+            summary['downloaded'] += 1
+            summary['_per_game'][rom_id]['down'] += 1
+            return 'ok'  # the write recorded the new save
+        elif out.kind in ('up_to_date', 'adopted'):
+            summary['no_op'] += 1
+        elif out.kind == 'conflict':
+            summary['conflicts'].append({
+                'rom_id': rom_id, 'slot': 'autosave', 'file_name': name,
+                'channel': (out.channel or {}).get('label'),
+                'server_updated_at': (out.snapshot or {}).get('created_at')})
+            return 'errored'
+        elif out.kind == 'deferred':
+            summary['deferred'] = summary.get('deferred', 0) + 1
+            return 'errored'
+        elif out.kind == 'rejected':
+            summary['rejected'] = summary.get('rejected', 0) + 1
+            self._note_upload_rejected(unit.path)
+            self.log(f"⚠️ RomM refused {name} ({out.reason}) — not "
+                     f"retrying until it changes")
+            _record_activity('save', Msg('engine.activity.saveNotUploaded', 'Save not uploaded'),
+                             Msg('engine.activity.rommRefused',
+                                 f"RomM refused {name}: {out.reason}",
+                                 file=name, reason=out.reason))
+        elif out.kind == 'hardcore':
+            self.log(f"⚠️ Not replacing the hardcore save of {name} with "
+                     f"a softcore one")
+            summary['skipped_hardcore'] = summary.get('skipped_hardcore', 0) + 1
+            return 'errored'
+        else:
+            self.log(f"❌ Channel sync for {name}: {out.kind} {out.reason}")
+            summary['errors'] += 1
+            return 'errored'
+        if unit.entry:
+            self._record_synced(unit.entry['_path'])
+        if unit.path:
+            self._record_synced(str(unit.path))
+        return 'ok'
+
+    def _write_unit_channel(self, sync, rom_file_id, unit, out, states=None):
+        """Put a channel's current packed save where the emulator reads it.
+
+        Deferred while the emulator runs: it holds the save open and writes
+        it back as it plays. A game sync found no save for (no inventory row)
+        is left alone when one turns out to sit there.
+        """
+        outcome = save_channels.ChannelOutcome
+        running = unit.busy()
+        if running:
+            self.log(f"ℹ️ Save-sync: {running} is running; {unit.name} will "
+                     f"restore once it is closed.")
+            return outcome('deferred', channel=out.channel)
+        save = (out.snapshot or {}).get('save')
+        waiting = self.__dict__.setdefault('_channel_saves_waiting', {})
+        if save and save['id'] in waiting and unit.waits(waiting[save['id']]):
+            return outcome('deferred', channel=out.channel)
+        data = sync.api.save_content(save['id']) if save else None
+        if save and data is None:
+            return outcome('failed', reason='download failed')
+        incoming = None
+        if save:
+            try:
+                incoming = unit.contents(data)
+                self._remember_channel_contents(save['id'], incoming)
+                refused = unit.refuses(data, incoming) if incoming else ''
+                why = unit.waits(list(incoming)) if incoming and not refused else ''
+                if why:
+                    waiting[save['id']] = list(incoming)
+                    self.log(f"ℹ️ Save-sync: {unit.name} will restore later: {why}")
+                    return outcome('deferred', channel=out.channel)
+                if incoming and not refused and unit.entry is None and unit.occupied(incoming):
+                    self.__dict__.setdefault('_channel_saves_left', set()).add(save['id'])
+                    self.log(f"ℹ️ {unit.name}: a save Ludo can't match to a game is "
+                             f"already there — left as it is")
+                    return outcome('up_to_date', channel=out.channel)
+            except unit_channels.UnreadableSave as e:
+                return outcome('failed', reason=str(e))
+            if refused:
+                return outcome('failed', reason=refused)
+        if states is not None and not self._write_channel_states(
+                sync, unit.game, states, out.snapshot, overwrite=True, backup=out.backup):
+            return outcome('failed', reason='state download failed')
+        if incoming:
+            failed = unit.restore(data, incoming, out.backup)
+            if failed:
+                return outcome('failed', reason=failed)
+        sync.finish_download(rom_file_id, out.channel, out.snapshot)
+        if incoming:
+            # Held under what the save packs to here: another client's packing
+            # hashes differently, and would read as local play.
+            hashes = unit.hashes()
+            state = sync.store.get(rom_file_id)
+            if hashes and state:
+                state.held_content_hash = hashes.content
+                state.held_identity_hash = hashes.identity
+                sync.store._save()
+            self.log(f"⬇️ {unit.name} ← channel {(out.channel or {}).get('label')!r}")
+        return outcome('downloaded' if incoming or not save else 'up_to_date',
+                       snapshot=out.snapshot, channel=out.channel)
+
+    @staticmethod
+    def _list_channels_by_file(api, file_ids):
+        """{file id: its channels, or None if they couldn't be read}.
+
+        Asked for together, then one by one if that fails: RomM answers 404
+        for the whole list when a single file in it is gone. A channel two
+        copies of a file share names only one of them, so when any channel
+        can't be placed each file is asked about on its own.
+        """
+        channels = api.list_channels(file_ids)
+        if channels is not None and all(c.get('rom_file_id') in file_ids for c in channels):
+            return {i: [c for c in channels if c['rom_file_id'] == i] for i in file_ids}
+        if len(file_ids) == 1:
+            return {file_ids[0]: channels}
+        return {i: api.list_channels([i]) for i in file_ids}
+
+    def _save_in_channel(self, rom_id, device_id):
+        """True when this game's packed save lives in a channel, fetching it
+        first if this device has none."""
+        if not device_id or not (getattr(self.romm_client, 'server_features', None)
+                                 or {}).get('save_snapshots'):
+            return False
+        if rom_id in self.__dict__.get('_unit_channel_roms', ()):
+            return True
+        summary = {'uploaded': 0, 'downloaded': 0, 'conflicts': [], 'no_op': 0, 'errors': 0,
+                   '_per_game': defaultdict(lambda: {'up': 0, 'down': 0})}
+        try:
+            return rom_id in self._pull_unit_channels(device_id, summary, {rom_id},
+                                                      at_play=True)
+        except Exception as e:
+            logging.warning(f"[CHANNELS] save of rom {rom_id} not checked: {e}")
+            return False
+
+    def _unit_without_save(self, game, saves):
+        """The ChannelUnit of an installed game no save is known for here, or
+        None when its platform isn't packed or the save has nowhere to go."""
+        kind = _platform_of(game)
+        if kind not in unit_channels.UNITS:
+            return None
+        if kind == 'ps2':
+            card = self._ps2_card_path({'rom_id': game.get('rom_id')},
+                                       (self.retroarch.save_dirs or {}).get('saves'), saves)
+            return unit_channels.Ps2Unit(self, game, card=card) if card else None
+        return unit_channels.UNITS[kind](self, game)
+
+    def _pull_unit_channels(self, device_id, summary, rom_ids=None, have=(),
+                            at_play=False):
+        """Fetch the channel save of each installed game that has none here,
+        for the platforms whose save is packed (unit_channels).
+
+        Such a game is in no inventory, and RomM leaves a save pushed to a
+        channel out of negotiate, so nothing else would offer it. Returns the
+        rom ids whose channel has a save, which the older path must not
+        restore an older copy over. ``at_play`` includes a game whose save was
+        deleted here on purpose: starting it asks for one again.
+        """
+        wanted, handled = {}, set()
+        saves = (self.retroarch.get_save_files() or {}).get('saves', [])
+        for game in (self.get_games() or []):
+            rom_id = game.get('rom_id')
+            if (rom_id in have or not game.get('is_downloaded')
+                    or (rom_ids is not None and rom_id not in rom_ids)
+                    or (not at_play and rom_id in self.save_download_blocked)
+                    # The version played here is another ROM of the tile, whose
+                    # save is filed under that one.
+                    or self._save_rom_id(rom_id) != rom_id):
+                continue
+            unit = self._unit_without_save(game, saves)
+            rom_file = unit and unit.rom_file()
+            if rom_file:
+                wanted[int(rom_file['id'])] = unit
+        sync = self._channel_sync(device_id) if wanted else None
+        ids = list(wanted)
+        for start in range(0, len(ids), 50):
+            batch = ids[start:start + 50]
+            listed = self._list_channels_by_file(sync.api, batch)
+            for file_id in batch:
+                unit = wanted[file_id]
+                if listed.get(file_id) is None:
+                    # Unknown is not empty: leave this one alone this time.
+                    handled.add(unit.rom_id)
+                    continue
+                state = sync.store.get(file_id)
+                channel = save_channels.pick_channel(listed[file_id], state)
+                snapshot = (channel or {}).get('current') or {}
+                save = snapshot.get('save')
+                if not save:
+                    continue
+                handled.add(unit.rom_id)
+                try:
+                    if self.__dict__.get('_channel_saves_read', {}).get(save['id']) == {}:
+                        continue  # holds no save, already looked at
+                    if not at_play and save['id'] in self.__dict__.get('_channel_saves_left', ()):
+                        continue
+                    if isinstance(unit, unit_channels.Ps2Unit) and unit.occupied():
+                        continue
+                    if (not at_play and state and state.held_snapshot_id == snapshot.get('id')
+                            and unit.busy()):
+                        # Held already. Most emulators' saves are in no
+                        # inventory while they run, which is not a lost save.
+                        continue
+                    states = self._channel_states(unit.game, self._unit_core(unit.game)[0])
+                    out = self._write_unit_channel(
+                        sync, file_id, unit,
+                        save_channels.ChannelOutcome('download', snapshot=snapshot,
+                                                     channel=channel, backup=True),
+                        states)
+                except Exception as e:
+                    out = save_channels.ChannelOutcome('failed', reason=str(e))
+                self._count_unit_outcome(out, unit, summary)
+        return handled
 
     def _download_through_channel(self, op, target, device_id, game=None):
         """Fetch a save this device has no copy of from its channel, so it
@@ -19279,6 +19854,15 @@ class AutoSyncManager:
         if channels_on:
             channel_keys, channel_errored = self._run_channel_save_sync(
                 inventory, device_id, summary)
+            try:
+                channel_keys |= {(r, 'autosave') for r in self._pull_unit_channels(
+                    device_id, summary, scope, have={e['rom_id'] for e in inventory})}
+            except Exception as e:
+                logging.warning(f"[CHANNELS] packed saves not checked: {e}")
+            # A grouped game's other ROMs share its save folder: an older save
+            # on one of them would land over the channel's.
+            for r in {r for r, slot in channel_keys if slot == 'autosave'}:
+                channel_keys |= {(i, 'autosave') for i in self._tile_scope(r)}
             inventory = [e for e in inventory
                          if (e['rom_id'], e['slot']) not in channel_keys]
         session_id, operations = self.romm_client.negotiate_sync(device_id, inventory)
@@ -19344,6 +19928,14 @@ class AutoSyncManager:
                     # Already in sync with the server — record the current
                     # fingerprint so the pending-saves count doesn't flag it.
                     entry = inv_by_key.get((rom_id, slot))
+                    if entry and entry.get('_start_channel'):
+                        # The older path agrees with this card, so it can
+                        # start the game's channel.
+                        summary['no_op'] -= 1
+                        if entry['_start_channel']() == 'errored':
+                            _errored_paths.update((entry['_path'], *entry.get('_unit_paths', ())))
+                        _fp_dirty = True
+                        continue
                     if entry and self._record_synced(entry['_path']):
                         _fp_dirty = True
 
@@ -19352,6 +19944,11 @@ class AutoSyncManager:
                     if not entry:
                         self.log(f"⚠️ Save-sync: no local file for upload op rom={rom_id} slot={slot!r}")
                         summary['errors'] += 1
+                        continue
+                    if entry.get('_start_channel'):
+                        if entry['_start_channel']() == 'errored':
+                            _errored_paths.update((entry['_path'], *entry.get('_unit_paths', ())))
+                        _fp_dirty = True
                         continue
                     # Refused before for a reason the file itself carries (its
                     # name or size). Unchanged since, it will be refused again,
@@ -19523,6 +20120,11 @@ class AutoSyncManager:
                         if not entry:
                             summary['errors'] += 1
                             continue
+                        if entry.get('_start_channel'):
+                            if entry['_start_channel']() == 'errored':
+                                _errored_paths.update((entry['_path'], *entry.get('_unit_paths', ())))
+                            _fp_dirty = True
+                            continue
                         with self._activity_upload(rom_id, entry['_path']):
                             if self.romm_client.upload_save(
                                 rom_id, 'saves', entry['_path'], emulator=entry.get('emulator'),
@@ -19549,14 +20151,17 @@ class AutoSyncManager:
                             except Exception:
                                 pass
                         target = self._resolve_download_target(op, saves_dir)
-                        if target is None and self._is_ps2_card_op(op):
-                            if self._restore_ps2_card(op, device_id, session_id):
+                        if target is None:
+                            # Merged or unpacked by its own restore, never
+                            # written as a file. Left out, choosing the
+                            # server's copy changed nothing and it asked again.
+                            if self._restore_standalone_save(op, device_id, session_id):
                                 summary['downloaded'] += 1
                                 _bump(rom_id, 'down')
                             else:
                                 summary['deferred'] = summary.get('deferred', 0) + 1
                             continue
-                        if target is None or target is DEFER_DOWNLOAD:
+                        if target is DEFER_DOWNLOAD:
                             # Nowhere RetroArch reads to put it yet; the
                             # conflict stands until the game is launched.
                             summary['deferred'] = summary.get('deferred', 0) + 1
@@ -19693,7 +20298,7 @@ class AutoSyncManager:
         except (OSError, ValueError):
             return {}
 
-    def _set_eden_awaiting_restore(self, title_id, op=None):
+    def _set_eden_awaiting_restore(self, title_id, op=None, rom_file_id=None):
         awaiting = self._eden_awaiting_restore()
         title_id = title_id.upper()
         if op is None:
@@ -19702,11 +20307,22 @@ class AutoSyncManager:
             del awaiting[title_id]
         else:
             awaiting[title_id] = {'rom_id': op.get('rom_id'), 'save_id': op.get('save_id')}
+            if rom_file_id:
+                awaiting[title_id]['rom_file_id'] = rom_file_id
         path = self._awaiting_restore_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix('.tmp')
         tmp.write_text(json.dumps(awaiting))
         os.replace(tmp, path)
+
+    def _channel_holds_save(self, rom_file_id):
+        """Does this ROM file's channel have a save? Unknown counts as yes."""
+        if not rom_file_id or not (getattr(self.romm_client, 'server_features', None)
+                                   or {}).get('save_snapshots'):
+            return False
+        listed = self._channel_sync(self.settings.get('Device', 'device_id', '')
+                                    ).api.list_channels([rom_file_id])
+        return listed is None or any((c.get('current') or {}).get('save') for c in listed)
 
     def _eden_restore_still_owed(self, title_id, entry):
         """False once the server no longer has a save to restore for this title.
@@ -19717,7 +20333,8 @@ class AutoSyncManager:
         try:
             url = urljoin(self.romm_client.base_url, f"/api/roms/{entry.get('rom_id')}")
             r = self.romm_client.session.get(url, timeout=15)
-            if r.status_code == 200 and not (r.json().get('user_saves') or []):
+            if (r.status_code == 200 and not (r.json().get('user_saves') or [])
+                    and not self._channel_holds_save(entry.get('rom_file_id'))):
                 self._set_eden_awaiting_restore(title_id)
                 return False
         except Exception as e:
@@ -19786,7 +20403,9 @@ class AutoSyncManager:
             return False
 
         override = self._eden_data_override()
-        if title_id and emulator_saves.switch_restore_dir(title_id, override) is None:
+        # A save channel's was already checked, part by part.
+        if (title_id and op.get('_data') is None
+                and emulator_saves.switch_restore_dir(title_id, override) is None):
             self._set_eden_awaiting_restore(title_id, op)
             self.log(f"ℹ️ Save-sync: {title_id} hasn't booted here yet; its server "
                      f"save will restore after the first boot.")
@@ -19796,9 +20415,7 @@ class AutoSyncManager:
         # synced to the save, which is only true after the unpack below works.
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=None, session_id=session_id):
+        if not self._stage_save(op, staged, None, session_id):
             return False
 
         # A save this client once mislabelled ('switch' instead of 'eden') was
@@ -21281,8 +21898,10 @@ class AutoSyncManager:
             self.log(f"  [DEBUG] content_dir resolved: {_content_dir!r} for {_rom_file_name!r}")
 
             # Process saves
-            if 'saves' in self.retroarch.save_dirs:
-                save_base_dir = self.retroarch.save_dirs['saves']
+            # A folder save lives in its own emulator's tree, so it restores
+            # even on a machine with no RetroArch at all.
+            save_base_dir = self.retroarch.save_dirs.get('saves')
+            if save_base_dir or _platform_of(game) in _FOLDER_SAVE_PLATFORMS:
                 user_saves = rom_details.get('user_saves', [])
 
                 # Per-member selection: a multi-file/region ROM holds one save per
@@ -21312,7 +21931,7 @@ class AutoSyncManager:
                 # Same for GameCube: a game's GCIs are one save, whether a
                 # client uploaded them zipped, as one raw GCI, or (Ludo before
                 # it packed them) one row per GCI.
-                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', 'psp', '3ds', 'wii', 'xbox', 'ps3'):
+                if _platform_slug == 'ps2' or _platform_of(game) in ('gamecube', *_FOLDER_SAVE_PLATFORMS):
                     saves_to_process = [get_latest_file(
                         [x for x in user_saves if isinstance(x, dict)], "save")]
                 saves_to_process = [s for s in saves_to_process if s]
@@ -21344,13 +21963,19 @@ class AutoSyncManager:
                     # touched. So the PLATFORM decides too, and it decides
                     # first: nothing on Switch is RetroArch's, whatever the
                     # tag says.
-                    if (self._is_standalone_emulator(romm_emulator)
+                    # Xbox 360 is Xenia's, but its zip is one of the folder
+                    # saves handled further down.
+                    if (_platform_of(game) != 'xbox360' and (
+                            self._is_standalone_emulator(romm_emulator)
                             or standalone_emulator_for_platform(
-                                game.get('platform_name'), _platform_slug)):
+                                game.get('platform_name'), _platform_slug))):
                         self.log(f"  ⏭️ {romm_emulator} save for a "
                                  f"{_platform_slug or 'standalone'} game is "
                                  f"handled by the standalone restore path, "
                                  f"not RetroArch's")
+                        if _platform_of(game) in unit_channels.UNITS:
+                            self._save_in_channel(
+                                rom_id, self.settings.get('Device', 'device_id', '') or None)
                         continue
 
                     # A PS2 save zip is the game's card folders, not a file:
@@ -21361,6 +21986,11 @@ class AutoSyncManager:
                     if (_platform_slug == 'ps2'
                             and original_filename.lower().endswith(('.zip', '.ps2'))):
                         device_id = self.settings.get('Device', 'device_id', '') or None
+                        # The game's channel, once it has one, is where its
+                        # save lives; this row is an older client's copy.
+                        if self._save_in_channel(rom_id, device_id):
+                            skipped_count += 1
+                            continue
                         current = any(
                             sync.get('device_id') == device_id and sync.get('is_current')
                             for sync in (latest_save.get('device_syncs') or []))
@@ -21393,9 +22023,13 @@ class AutoSyncManager:
                                 downloads_successful += 1
                         continue
 
-                    if (_platform_of(game) in ('psp', '3ds', 'wii', 'xbox', 'ps3')
+                    if (_platform_of(game) in _FOLDER_SAVE_PLATFORMS
                             and original_filename.lower().endswith('.zip')):
                         device_id = self.settings.get('Device', 'device_id', '') or None
+                        if (_platform_of(game) in unit_channels.UNITS
+                                and self._save_in_channel(rom_id, device_id)):
+                            skipped_count += 1
+                            continue
                         op = {'rom_id': rom_id, 'file_name': original_filename,
                               'save_id': latest_save.get('id'), 'emulator': romm_emulator}
                         current = any(
@@ -21411,9 +22045,16 @@ class AutoSyncManager:
                                 downloads_successful += 1
                         continue
 
+                    if not save_base_dir:
+                        continue  # everything below writes into RetroArch's folder
+
                     if (_platform_of(game) == 'gamecube'
                             and original_filename.lower().endswith(('.gci', '.zip'))):
                         device_id = self.settings.get('Device', 'device_id', '') or None
+                        if (_platform_of(game) in unit_channels.UNITS
+                                and self._save_in_channel(rom_id, device_id)):
+                            skipped_count += 1
+                            continue
                         op = {'rom_id': rom_id, 'file_name': original_filename,
                               'save_id': latest_save.get('id'), 'emulator': romm_emulator}
                         current = any(
@@ -21995,7 +22636,13 @@ def _platform_of(game):
     slug = str((game or {}).get('platform_slug')
                or ((game or {}).get('romm_data') or {}).get('platform_slug') or '').lower()
     return {'dc': 'dreamcast', 'ngc': 'gamecube', 'gc': 'gamecube',
-            'n3ds': '3ds', 'nintendo-3ds': '3ds', 'wii-u': 'wiiu'}.get(slug, slug)
+            'n3ds': '3ds', 'nintendo-3ds': '3ds', 'wii-u': 'wiiu',
+            'xbox-360': 'xbox360', 'x360': 'xbox360',
+            'microsoft-xbox-360': 'xbox360'}.get(slug, slug)
+
+
+# Platforms whose save is an emulator's folders, zipped (_folder_units).
+_FOLDER_SAVE_PLATFORMS = ('psp', '3ds', 'wii', 'xbox', 'ps3', 'xbox360')
 
 
 def _flycast_card_id(product_number):

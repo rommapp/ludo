@@ -54,19 +54,20 @@ def _saves(key, eden_data_dir):
     return {s['title_id']: s for s in found}
 
 
-def _target(key, title_id, eden_data_dir):
-    return (emulator_saves.ryujinx_restore_dir(title_id) if key == 'ryujinx'
-            else emulator_saves.eden_restore_dir(title_id, eden_data_dir))
+def _target(key, title_id, eden_data_dir, part):
+    return (emulator_saves.ryujinx_restore_dir(title_id, part) if key == 'ryujinx'
+            else emulator_saves.eden_restore_dir(title_id, eden_data_dir, part))
 
 
-def _copy(source, target, title_id):
+def _copy(source, target, title_id, part):
     """Put ``source`` in place of ``target``. File times are kept: they say
     when the player saved, which the sync compares."""
     target.mkdir(parents=True, exist_ok=True)
     if any(p.is_file() for p in target.rglob('*')):
-        emulator_saves.pack_save(
-            target, cache_dir() / 'save_backups' / f'{title_id}-{int(time.time())}.zip',
-            prefix=title_id)
+        name = title_id if part == 'account' else f'{title_id}-device'
+        emulator_saves.pack_parts(
+            {part: target}, title_id,
+            cache_dir() / 'save_backups' / f'{name}-{int(time.time())}.zip')
     staging = target.with_name(target.name + '.incoming')
     shutil.rmtree(staging, ignore_errors=True)
     try:
@@ -107,14 +108,20 @@ def carry(eden_data_dir=None):
                 result['held'].add(title_id)
             continue
         try:
-            target = _target(active, title_id, eden_data_dir)
-            if target is None:
+            targets = {part: _target(active, title_id, eden_data_dir, part)
+                       for part in save['parts']}
+            if emulator_saves.stray_device_save(targets):
+                del targets['device']
+            if None in targets.values():
+                if own:
+                    result['held'].add(title_id)
                 awaited.add(title_id)
                 owner[title_id] = other
                 continue
-            _copy(save['path'], Path(target), title_id)
-            if active == 'ryujinx':
-                emulator_saves.ryujinx.settle_restored(target)
+            for part, target in targets.items():
+                _copy(save['parts'][part], Path(target), title_id, part)
+                if active == 'ryujinx':
+                    emulator_saves.ryujinx.settle_restored(target)
         except Exception as e:
             log.warning("could not copy the %s save for %s: %s", other, title_id, e)
             if own:
