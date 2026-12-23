@@ -320,6 +320,12 @@ def test_while_running():
         a.play(NEWER)
         a.running = True
         check('a push goes up regardless', counts(a.sync()), (1, 0, 0, 0))
+        # Standalone PCSX2 plays from the same card.
+        old = b.save()
+        b.m._pcsx2_running = lambda: True
+        check('nor while PCSX2 runs', (counts(b.sync()), b.save() == old), ((0, 0, 0, 0), True))
+        b.m._pcsx2_running = lambda: False
+        check('until it is closed', (counts(b.sync()), b.save() == old), ((0, 1, 0, 0), False))
 
 
 def test_at_play():

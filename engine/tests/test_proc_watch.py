@@ -92,6 +92,9 @@ def test_matching():
     fp.add(14, 'xemu', ['/app/retrodeck/components/xemu/bin/xemu'])
     fp.add(15, 'rpcs3', ['/app/retrodeck/components/rpcs3/bin/rpcs3'])
     fp.add(16, 'Ryujinx', ['/app/bin/Ryujinx'])
+    fp.add(17, 'pcsx2-qt', ['/tmp/.mount_pcsx2/usr/bin/pcsx2-qt'])
+    # The AppImage's runtime, named after the file, cut to 15 characters.
+    fp.add(18, 'pcsx2-Qt.AppIm', ['/home/deck/Applications/pcsx2-Qt.AppImage'])
     w = proc_watch.ProcWatch(own_app_id='ludo', self_pid=1)
     found = w.scan()
     check('retroarch by name', found['retroarch'], {11})
@@ -100,6 +103,7 @@ def test_matching():
     check('xemu by name', found['xemu'], {14})
     check('RPCS3 by name', found['rpcs3'], {15})
     check('Ryujinx by name', found['ryujinx'], {16})
+    check('PCSX2 and its AppImage by name prefix, any case', found['pcsx2'], {17, 18})
 
     fp = FakeProc()
     fp.add(20, 'retroarch', RA_ARGV, state='Z')
@@ -191,7 +195,8 @@ def test_poll_cheap_while_running():
     w = proc_watch.ProcWatch(own_app_id='ludo', clock=clock, self_pid=1)
     up = w.poll()
     check('idle: nothing up', up, {'retroarch': False, 'eden': False, 'cemu': False, 'xemu': False,
-                                'rpcs3': False, 'ryujinx': False, 'xenia': False})
+                                'rpcs3': False, 'ryujinx': False, 'xenia': False,
+                                'pcsx2': False})
     check('idle: every poll is a full scan', (w.poll(), w.full_scans)[1], 2)
     check('idle interval is slower', w.next_interval(False), proc_watch.IDLE_INTERVAL)
 
@@ -263,7 +268,8 @@ def test_expect_launch():
 
 
 class ScriptedWatch:
-    """Stands in for ProcWatch: replays a list of (retroarch, eden, cemu, xemu, rpcs3, ryujinx, xenia)."""
+    """Stands in for ProcWatch: replays a list of (retroarch, eden, cemu, xemu,
+    rpcs3, ryujinx, xenia, pcsx2)."""
 
     def __init__(self, steps, done):
         self.steps, self.done, self.i = steps, done, 0
@@ -282,11 +288,13 @@ class ScriptedWatch:
 def test_monitor_loop():
     """Close events, game events and the network query, end to end."""
     from romm_sync_engine import sync_core
-    idle = (0,) * 7
-    steps = [idle, (1, 0, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0, 0), idle, (0, 1, 0, 0, 0, 0, 0), idle,
-             (0, 0, 1, 0, 0, 0, 0), idle, (0, 0, 0, 1, 0, 0, 0), idle, (0, 0, 0, 0, 1, 0, 0), idle,
-             (0, 0, 0, 0, 0, 1, 0), idle,
-             (0, 0, 0, 0, 0, 0, 1), idle, idle]
+    idle = (0,) * 8
+    # Each emulator alone for one tick, the first for two, then idle.
+    one = [tuple(int(i == k) for i in range(len(idle))) for k in range(len(idle))]
+    steps = [idle, one[0]]
+    for up in one:
+        steps += [up, idle]
+    steps += [idle]
     done = threading.Event()
     m = AutoSyncManager.__new__(AutoSyncManager)
     m.should_stop = done
@@ -333,9 +341,9 @@ def test_monitor_loop():
         sync_core._events.publish = real_publish
     check('close syncs fire for each emulator', syncs,
           ['RetroArch closed', 'Eden closed', 'Cemu closed', 'xemu closed',
-           'RPCS3 closed', 'Ryujinx closed', 'Xenia closed'])
+           'RPCS3 closed', 'Ryujinx closed', 'Xenia closed', 'PCSX2 closed'])
     check('network asked only while RetroArch runs', len(net), 2)
-    check('game event on each change only', len(published), 14)
+    check('game event on each change only', len(published), 16)
     check('play sessions see every tick', observed[:len(steps)],
           [any(s) for s in steps])
 

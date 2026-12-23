@@ -73,8 +73,14 @@ class Retro:
     def get_save_subdir_mode(self, save_type):
         return self.mode
 
+    core = 'pcsx2'
 
-def manager(tmp, games, cards=(), mode='flat', running=False, server=None):
+    def _ps2_core_for_card(self, rom_path, platform_name=None, platform_slug=None):
+        return self.core
+
+
+def manager(tmp, games, cards=(), mode='flat', running=False, server=None,
+            pcsx2=False):
     m = AutoSyncManager.__new__(AutoSyncManager)
     m.log = lambda *a, **k: m.logged.append(a[0])
     m.logged = []
@@ -85,6 +91,8 @@ def manager(tmp, games, cards=(), mode='flat', running=False, server=None):
     m.retroarch = Retro(tmp / 'saves', list(cards), mode)
     m.rom_id_for_save = lambda p: 7 if Path(p).stem.startswith('Rogue') else None
     m.is_retroarch_running = lambda: running
+    # Standalone PCSX2 opens the same card; never the real /proc here.
+    m._pcsx2_running = lambda: pcsx2
 
     def download(save_id, kind, target, **kw):
         Path(target).write_bytes(server)
@@ -181,6 +189,17 @@ def main():
               m._ps2_card_path(zip_op, str(tmp / 'saves')).name,
               'Rogue Galaxy (USA) (Disc 1).ps2')
 
+        # PCEE2's folder existing says nothing about the core in use.
+        by_core = tmp / 'by-core'
+        (by_core / 'PCEE2').mkdir(parents=True)
+        name = 'Rogue Galaxy (USA).ps2'
+        m = manager(tmp, games, [], mode='core')
+        check("no card yet, LRPS2 in use: LRPS2's folder, though PCEE2's exists",
+              m._ps2_card_path(zip_op, str(by_core)), by_core / 'LRPS2' / name)
+        m.retroarch.core = 'pcee2'
+        check("PCEE2 in use: PCEE2's", m._ps2_card_path(zip_op, str(by_core)),
+              by_core / 'PCEE2' / name)
+
         fresh = tmp / 'saves' / 'LRPS2' / 'Rogue Galaxy (USA).ps2'
         m = manager(tmp, games, [], mode='core', server=zip_of(SAVE))
         check('restoring with no card creates one',
@@ -192,6 +211,14 @@ def main():
         check('a restore waits while RetroArch runs',
               m._restore_ps2_save(zip_op, 'dev', 1), False)
         check('the card is untouched meanwhile', card.read_bytes() == before, True)
+
+        m = manager(tmp, games, [card], pcsx2=True, server=zip_of(newer))
+        check('a restore waits while standalone PCSX2 runs',
+              m._restore_ps2_save(zip_op, 'dev', 1), False)
+        check('...says so', any('PCSX2 is running' in l for l in m.logged), True)
+        check('...and the card is untouched', card.read_bytes() == before, True)
+        check('a whole-card restore waits too',
+              m._restore_ps2_card({**zip_op, 'file_name': 'Rogue.ps2'}, 'dev', 1), False)
 
         m = manager(tmp, games, [card], server=zip_of(
             {**SAVE, 'BASLUS-20152SYS/icon.sys': b'x'}))

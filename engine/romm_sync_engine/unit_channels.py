@@ -130,6 +130,10 @@ class Ps2Unit(ChannelUnit):
         except ps2_memcard.CardError as e:
             raise UnreadableSave(f'unreadable card: {e}') from e
 
+    def busy(self):
+        # Standalone PCSX2 plays from this card too.
+        return self.m._ps2_card_in_use() or None
+
     def refuses(self, data, contents):
         return '' if self.m._ps2_sigil(self.rom_id, data) else 'no serial for this game'
 

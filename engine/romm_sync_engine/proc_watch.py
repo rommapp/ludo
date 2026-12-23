@@ -33,7 +33,7 @@ import threading
 import time
 from pathlib import Path
 
-KINDS = ('retroarch', 'eden', 'cemu', 'xemu', 'rpcs3', 'ryujinx', 'xenia')
+KINDS = ('retroarch', 'eden', 'cemu', 'xemu', 'rpcs3', 'ryujinx', 'xenia', 'pcsx2')
 
 # Interpreters and shells are never the emulator, and they are exactly what
 # carries "retroarch" in a command line by accident -- a script about
@@ -123,6 +123,10 @@ def classify_comm(comm):
         return 'xenia'
     if name in ('xemu', 'rpcs3'):
         return name
+    # pcsx2-qt, or its AppImage's runtime ("pcsx2-Qt.AppIm", the file name
+    # cut to 15 characters).
+    if name.startswith('pcsx2'):
+        return 'pcsx2'
     return '?'
 
 

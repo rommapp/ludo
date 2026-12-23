@@ -76,8 +76,10 @@ export type EmuStandalone = {
   key: string; name: string; installed: boolean; executable: string;
   // Lowercase tokens matched against a game's platform name and slug.
   platforms: string[];
-  // False for the Switch emulator not in use when both are known.
-  active?: boolean;
+  // False when the emulator does not own its platforms right now: the Switch
+  // emulator not in use when both are known, or an `optional` one (PCSX2 for
+  // PS2, which a platform MAY use in place of its core) that is not pinned.
+  optional?: boolean; active?: boolean;
 };
 
 // ── Emulator status ─────────────────────────────────────────────────────────
@@ -265,7 +267,8 @@ export function standaloneFor(status: EmuStatus | null,
   if (!status?.standalone?.length) return null;
   const hay = `${platform || ''} ${slug || ''}`.toLowerCase();
   if (!hay.trim()) return null;
-  return status.standalone.find((s) => s.platforms.some((p) => hay.includes(p))) || null;
+  return status.standalone.find((s) => s.active !== false
+    && s.platforms.some((p) => hay.includes(p))) || null;
 }
 
 // ─── Per-platform sync ───────────────────────────────────────────────────────
