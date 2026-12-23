@@ -21149,8 +21149,10 @@ class AutoSyncManager:
             self.log(f"  [DEBUG] content_dir resolved: {_content_dir!r} for {_rom_file_name!r}")
 
             # Process saves
-            if 'saves' in self.retroarch.save_dirs:
-                save_base_dir = self.retroarch.save_dirs['saves']
+            # A folder save lives in its own emulator's tree, so it restores
+            # even on a machine with no RetroArch at all.
+            save_base_dir = self.retroarch.save_dirs.get('saves')
+            if save_base_dir or _platform_of(game) in _FOLDER_SAVE_PLATFORMS:
                 user_saves = rom_details.get('user_saves', [])
 
                 # Per-member selection: a multi-file/region ROM holds one save per
@@ -21281,6 +21283,9 @@ class AutoSyncManager:
                             if self._restore_folder_save(op, device_id, None):
                                 downloads_successful += 1
                         continue
+
+                    if not save_base_dir:
+                        continue  # everything below writes into RetroArch's folder
 
                     if (_platform_of(game) == 'gamecube'
                             and original_filename.lower().endswith(('.gci', '.zip'))):

@@ -3,6 +3,7 @@
 Run with `python3 engine/tests/test_xbox360_saves.py`.
 """
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -158,6 +159,31 @@ def syncing(tmp):
     rows = entries()
     check('it reads back as the same save', [r['content_hash'] for r in rows],
           [sync_core.RomMClient.compute_content_hash(argosy)])
+
+    # Lost here, then Play on a machine with no RetroArch: this device sent
+    # that version, so negotiate offers nothing and Play has to fetch it.
+    shutil.rmtree(saves)
+    m = manager(tmp, game)
+    m.retroarch.save_dirs = {}
+    m.retroarch.convert_to_retroarch_filename = lambda name, *a: name
+    m.parent_window = None
+    row = {'id': 5, 'file_name': 'autosave [2026-12-22_21-17-54].zip', 'slot': 'autosave',
+           'emulator': 'xenia', 'content_hash': 'h', 'updated_at': '2026-12-22T21:17:54Z'}
+    m.romm_client = mock.Mock(base_url='http://romm')
+    m.romm_client.session.get.return_value = mock.Mock(
+        status_code=200, json=lambda: {'user_saves': [row], 'user_states': []})
+    m.romm_client.download_save_by_id = lambda i, kind, target, **k: bool(
+        Path(target).write_bytes(argosy.read_bytes()))
+    m.download_saves_for_specific_game({**m.get_games()[0], 'name': 'G'})
+    check('Play brings it back without RetroArch',
+          (saves / 'Auto/Save.dat').is_file() and (saves / 'Auto/Save.dat').read_bytes(),
+          b'from the phone')
+    row['file_name'] = 'G.srm'
+    logged = []
+    m.log = logged.append
+    m.download_saves_for_specific_game({**m.get_games()[0], 'name': 'G'})
+    check('a file only RetroArch could use is left alone',
+          [t for t in logged if 'Error' in t], [])
 
     # Played here, under a newer Xenia that writes the console's long header.
     write(saves / 'Slot 1/Save.dat', b'played here')
