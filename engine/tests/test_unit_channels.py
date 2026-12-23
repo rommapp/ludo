@@ -1,9 +1,10 @@
-"""GameCube, PSP and 3DS saves sync through RomM's save channels.
+"""Packed saves (all but PS2) sync through RomM's save channels.
 
 Run with `python3 engine/tests/test_unit_channels.py`.
 
-All are packed: a GameCube game's .gci files, a PSP game's SAVEDATA folders,
-a 3DS title's data and extdata folders.
+A GameCube game's .gci files, a PSP or PS3 game's SAVEDATA folders, a 3DS, Wii,
+Wii U or Switch title's save folders, an Xbox game's folder on the emulated
+drive, Xenia's content folder.
 They go through the flow test_ps2_channels covers for PS2, so what is asserted
 here is what differs, with a fake server and real files on disk:
 
@@ -17,12 +18,13 @@ here is what differs, with a fake server and real files on disk:
   * a save sync can't match to a game is never overwritten, nor asked about
     again every sync;
   * an older legacy row is not restored over a channel's save at Play;
-  * nothing is written while the emulator runs.
+  * nothing is written while the emulator runs;
+  * a save with nowhere to go yet waits, and is not fetched again every sync.
 """
 import collections
 import contextlib
-import hashlib
 import io
+import os
 import sys
 import tempfile
 import zipfile
@@ -31,8 +33,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from romm_sync_engine import folder_saves, gamecube_saves, save_channels, sync_core  # noqa: E402
+from romm_sync_engine import (cemu_saves, emulator_saves, ps3_games, save_channels, sigil_saves, switch_emulators, sync_core,
+                              xbox_saves, xenia)
 from romm_sync_engine.sync_core import AutoSyncManager  # noqa: E402
+import test_ps3_saves as ps3  # noqa: E402
+import test_wii_saves as wii  # noqa: E402
+import test_xbox360_saves as x360  # noqa: E402
+import test_xbox_saves as xbox  # noqa: E402
 from test_ps2_channels import Server, counts  # noqa: E402
 
 FAILURES = []
@@ -73,6 +80,11 @@ class Device:
     """One Ludo install. Subclasses say where the emulator keeps its saves."""
 
     standalone = None
+    modes = ('core', 'content', 'flat')
+    # Its save is in the inventory while RetroArch runs.
+    read_while_running = True
+    # Its save can be here without Ludo knowing whose it is.
+    can_be_unmatched = True
 
     def __init__(self, tmp, name, server, mode='core', files=None):
         self.root, self.server, self.mode = tmp / name, server, mode
@@ -114,7 +126,10 @@ class Device:
         m._notify_sync_result = lambda *a, **k: None
         m._activity_upload = lambda *a: contextlib.nullcontext()
         m.refresh_save_dirs = lambda: None
-        m._wii_units = m._xbox_units = m._ps3_units = m._xbox360_units = lambda: []
+        m._title_id_index = None
+        # Never the emulators of the machine the tests run on.
+        m._ps3_bases = lambda: []
+        m._xenia_data_dir = lambda: None
         m._eden_inventory_entries = m._cemu_inventory_entries = lambda: []
 
         def resolve(op, path, updated=None):
@@ -129,6 +144,9 @@ class Device:
     get_core_from_platform_slug = lambda self, slug: self.core
     get_emulator_info_from_path = lambda self, path: {}
     emulator_directory_map = {}
+    get_available_cores = lambda self: {}
+    ensure_content_save_sorting = lambda self: setattr(self, 'mode', 'content')
+    bios_manager = property(lambda self: type('B', (), {'system_dir': self.root / 'system'})())
     convert_to_retroarch_filename = lambda self, name, kind, folder, slot=None: name
 
     def get_save_files(self):
@@ -140,9 +158,14 @@ class Device:
         return {'uploaded': 0, 'downloaded': 0, 'conflicts': [], 'no_op': 0, 'errors': 0,
                 '_per_game': collections.defaultdict(lambda: {'up': 0, 'down': 0})}
 
-    def sync(self):
+    def here(self):
+        """Make this the device the engine's globals describe."""
         # Fresh cache per device: the packed zips are keyed by rom.
         sync_core.cache_dir = lambda: self.root / 'cache'
+        os.environ['HOME'] = str(self.root)
+
+    def sync(self):
+        self.here()
         return self.m.run_negotiated_save_sync()
 
     def play(self, files):
@@ -155,6 +178,11 @@ class Device:
     def wipe(self):
         for p in sorted(self.folder.rglob('*'), reverse=True):
             p.unlink() if p.is_file() else p.rmdir()
+
+    @classmethod
+    def kept(cls, files):
+        """Of the files here, those a restore of OTHER leaves alone."""
+        return {}
 
 
 class GameCube(Device):
@@ -230,9 +258,195 @@ class N3ds(Device):
         return zipped({n.replace(cls.T, base + 'data/').replace(cls.E, base + 'extdata/'): d
                        for n, d in files.items()})
 
+    @classmethod
+    def kept(cls, files):
+        return {n: d for n, d in files.items() if n.startswith(cls.E)}
 
-KINDS = (GameCube, Psp, N3ds)
-MODES = ('core', 'content', 'flat')
+
+class Wii(Device):
+    slug, rom_ext, core, library = 'wii', '.iso', 'dolphin', 'dolphin_emu'
+    stamp = ('retroarch', 'dolphin_emu')
+    can_be_unmatched = False
+    ONE = {'rs_save.dat': b'old' * 100}
+    TWO = {**ONE, 'sub/banner.bin': b'banner'}
+    NEWER = {'rs_save.dat': b'newer' * 100}
+    OTHER = {'rs_save.dat': b'other' * 100}
+    FOREIGN = zipped({'53545645/data/x.dat': b'z'})
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        wii.wii_disc(self.rom)
+
+    @property
+    def folder(self):
+        return (Path(self.m._wii_save_base(7)) / 'User' / 'Wii' / 'title' / '00010000'
+                / wii.TITLE / 'data')
+
+    @staticmethod
+    def pack(files):
+        return zipped({f'{wii.TITLE}/data/{n}': d for n, d in files.items()})
+
+
+class Xbox(Device):
+    """On the xemu core's drive, which is an image, not a folder."""
+
+    slug, rom_ext, core, library = 'xbox', '.xbe', 'xemu', 'xemu'
+    stamp = ('retroarch', 'xemu')
+    modes, read_while_running, can_be_unmatched = ('core',), False, False
+    ONE = {'ABCDEF012345/save.dat': b'old' * 100}
+    TWO = {**ONE, 'ABCDEF012345/more.dat': b'more'}
+    NEWER = {'ABCDEF012345/save.dat': b'newer' * 100}
+    OTHER = {'ABCDEF012345/save.dat': b'other' * 100}
+    FOREIGN = zipped({f'{xbox.OTHER}/0001/save.bin': b'z'})
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        xbox.xbe(self.rom, xbox.GAME)
+        self.image = xbox.drive(self.root / 'system' / 'xemu' / 'xbox_hdd.qcow2')
+
+    get_available_cores = lambda self: {'xemu': 'xemu_libretro.so'}
+
+    def play(self, files):
+        self._only({**self.files(), **files})
+
+    def _only(self, files):
+        xbox.put(self.image, xbox.GAME, xbox.unit(xbox.GAME, files))
+
+    def files(self):
+        return {n: d for n, d in xbox.files(self.image, xbox.GAME).items()
+                if n not in xbox.ICONS}
+
+    def wipe(self):
+        self._only({})
+
+    @staticmethod
+    def pack(files):
+        return xbox_saves.to_server(xbox.unit(xbox.GAME, files))
+
+
+class Ps3(Device):
+    slug, rom_ext, core, library = 'ps3', '', 'rpcs3', 'rpcs3'
+    stamp = ('retroarch', 'rpcs3')
+    modes, read_while_running, can_be_unmatched = ('core',), False, False
+    ONE = {f'{ps3.GAME}-SAVE1/DATA': b'old' * 100}
+    TWO = {**ONE, f'{ps3.GAME}GD/DATA': b'game data'}
+    NEWER = {f'{ps3.GAME}-SAVE1/DATA': b'newer' * 100}
+    OTHER = {f'{ps3.GAME}-SAVE1/DATA': b'other' * 100}
+    FOREIGN = zipped({'BCES00001X/DATA': b'z'})
+
+    def __init__(self, tmp, name, server, **kw):
+        super().__init__(tmp, name, server, **kw)
+        root = tmp / 'roms' / 'ps3' / 'Dump'
+        wii.write(root / 'PS3_GAME' / 'PARAM.SFO', ps3.param_sfo(TITLE_ID=ps3.GAME, TITLE='x'))
+        wii.write(root / 'PS3_GAME' / 'USRDIR' / 'EBOOT.BIN', b'x' * 999)
+        self.game['local_path'] = str(root)
+        self.base = self.root / 'system' / 'rpcs3'
+        self.m._ps3_bases = lambda: [self.base] if self.base else []
+
+    @property
+    def folder(self):
+        return ps3.savedata(self.base)
+
+    pack = staticmethod(zipped)
+
+
+class Xbox360(Device):
+    slug, rom_ext, core, library = 'xbox360', '', 'xenia', 'xenia'
+    stamp = ('xenia', None)
+    modes, read_while_running, can_be_unmatched = ('core',), True, False
+    ONE = {'Auto/Save.dat': b'old' * 100}
+    TWO = {**ONE, 'Slot2/Save.dat': b'second'}
+    NEWER = {'Auto/Save.dat': b'newer' * 100}
+    OTHER = {'Auto/Save.dat': b'other' * 100}
+    FOREIGN = zipped({'4D5307E6/00000001/Auto/Save.dat': b'z'})
+
+    def __init__(self, tmp, name, server, **kw):
+        super().__init__(tmp, name, server, **kw)
+        root = tmp / 'roms' / 'xbox360' / 'Package'
+        wii.write(root / x360.GAME / '00007000' / 'ABCD', x360.package(0x7000))
+        self.game['local_path'] = str(root)
+        self.base = self.root / 'xenia'
+        x360.account(self.base, x360.XUID)
+        self.m._xenia_data_dir = lambda: self.base
+
+    folder = property(lambda self: self.base / 'content' / x360.XUID / x360.GAME / '00000001')
+
+    @staticmethod
+    def pack(files):
+        return zipped({f'{x360.GAME}/00000001/{n}': d for n, d in files.items()})
+
+
+class WiiU(Device):
+    slug, rom_ext, core, library = 'wiiu', '.wua', 'cemu', 'cemu'
+    stamp = ('cemu', None)
+    modes = ('core',)
+    A, C = 'user/80000001/', 'user/common/'
+    ONE = {A + 'save.dat': b'old' * 100}
+    TWO = {**ONE, C + 'shared.dat': b'shared'}
+    NEWER = {A + 'save.dat': b'newer' * 100}
+    OTHER = {A + 'save.dat': b'other' * 100}
+    FOREIGN = zipped({'1010ed00/user/80000001/save.dat': b'z'})
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        del self.m._cemu_inventory_entries
+        self.game['romm_data']['save_target'] = '00050000/10198f00'
+        self.here()
+        self.mlc = cemu_saves.install_for('flatpak:info.cemu.Cemu').mlc
+        cemu_saves.ensure_default_account(self.mlc)
+
+    folder = property(lambda self: Path(self.mlc) / 'usr' / 'save' / '00050000' / '10198f00')
+
+    @staticmethod
+    def pack(files):
+        return zipped({f'10198f00/{n}': d for n, d in files.items()})
+
+    @classmethod
+    def kept(cls, files):
+        return {n: d for n, d in files.items() if n.startswith(cls.C)}
+
+
+class Switch(Device):
+    """Eden, with a game that keeps an account save and a device save."""
+
+    slug, rom_ext, core, library = 'switch', '.nsp', 'eden', 'eden'
+    stamp = ('eden', None)
+    modes = ('core',)
+    T, USER = '010093801237C000', 'AB' * 16
+    A, D = f'{USER}/{T}/', f'{"0" * 32}/{T}/'
+    ONE = {A + 'save.bin': b'old' * 100}
+    TWO = {**ONE, D + 'device.bin': b'device'}
+    NEWER = {A + 'save.bin': b'newer' * 100}
+    OTHER = {A + 'save.bin': b'other' * 100}
+    FOREIGN = zipped({'0100000000010000/save.bin': b'z'})
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        del self.m._eden_inventory_entries
+        self.game['romm_data']['title_id'] = self.T
+        self.eden = self.root / 'eden'
+        (self.folder / self.USER).mkdir(parents=True)
+        self.m._eden_data_override = lambda: str(self.eden)
+        self.m.carry_switch_saves = lambda: {'held': set()}
+
+    folder = property(lambda self: self.eden / 'nand/user/save' / ('0' * 16))
+
+    def wipe(self):
+        super().wipe()
+        (self.folder / self.USER).mkdir()
+
+    @classmethod
+    def pack(cls, files):
+        return zipped({n.replace(cls.A, f'{cls.T}/').replace(cls.D, f'device/{cls.T}/'): d
+                       for n, d in files.items()})
+
+    @classmethod
+    def kept(cls, files):
+        return {n: d for n, d in files.items() if n.startswith(cls.D)}
+
+
+BASE = (GameCube, Psp, N3ds)
+KINDS = BASE + ((Wii, Xbox, Ps3) if sigil_saves.available() else ()) + (Xbox360, WiiU, Switch)
 
 
 @contextlib.contextmanager
@@ -253,9 +467,9 @@ def pushed(cls, tmp, server, files, name='a', **kw):
 
 def test_first_push():
     for cls in KINDS:
-        for mode in MODES:
+        for mode in cls.modes:
             for files, shape in ((cls.ONE, 'SINGLE'), (cls.TWO, 'MULTI')):
-                shape = 'FOLDER' if cls in (Psp, N3ds) else shape
+                shape = shape if cls is GameCube else 'FOLDER'
                 with world() as (tmp, server):
                     a = cls(tmp, 'a', server, mode=mode)
                     a.play(files)
@@ -303,7 +517,7 @@ def test_legacy_first():
 
 def test_two_devices():
     for cls in KINDS:
-        for mode in MODES:
+        for mode in cls.modes:
             tag = f'{cls.slug} {mode}'
             with world() as (tmp, server):
                 a = pushed(cls, tmp, server, cls.TWO)
@@ -340,7 +554,7 @@ def test_conflicts():
     for cls in KINDS:
         with world() as (tmp, server):
             # Other bytes, other names order, folder entries: another client's zip.
-            theirs = (cls.pack if cls is N3ds else zipped)(dict(reversed(cls.TWO.items())))
+            theirs = (zipped if cls in (GameCube, Psp) else cls.pack)(dict(reversed(cls.TWO.items())))
             server.put(theirs, chash='from-another-client')
             b = cls(tmp, 'b', server)
             b.play(cls.TWO)
@@ -363,8 +577,8 @@ def test_conflicts():
             check(f'{cls.slug}: and settles', counts(b.sync()), (0, 0, 0, 0))
             a.play(cls.NEWER)
             a.answer = 'server'
-            # A 3DS save without extdata leaves the extdata here alone.
-            kept = {n: d for n, d in a.files().items() if cls is N3ds and n.startswith(cls.E)}
+            # A part of the save the server's lacks is left alone.
+            kept = cls.kept(a.files())
             check(f'{cls.slug}: taking the other restores it',
                   (counts(a.sync()), a.files()), ((0, 1, 0, 0), {**kept, **cls.OTHER}))
             check(f'{cls.slug}: and settles too', counts(a.sync()), (0, 0, 0, 0))
@@ -380,6 +594,8 @@ def test_wrong_saves():
             server.put(b'garbage')
             check(f'{cls.slug}: so is one that is no save',
                   (counts(a.sync()), a.files()), ((0, 0, 0, 1), cls.ONE))
+        if not cls.can_be_unmatched:
+            continue
         with world() as (tmp, server):
             pushed(cls, tmp, server, cls.NEWER)
             b = cls(tmp, 'b', server)
@@ -394,8 +610,168 @@ def test_wrong_saves():
             check(f'{cls.slug}: nor fetched again every sync', len(fetched), 1)
 
 
+@contextlib.contextmanager
+def emulator_running(cls):
+    """The emulator of a platform RetroArch has no part in."""
+    module, name = {Xbox360: (xenia, 'is_running'), WiiU: (emulator_saves, 'cemu_is_running'),
+                    Switch: (emulator_saves, 'switch_is_running'),
+                    Xbox: (xbox_saves, 'is_running'), Ps3: (ps3_games, 'is_running')}[cls]
+    real = getattr(module, name)
+    setattr(module, name, lambda *a, **k: True)
+    try:
+        yield
+    finally:
+        setattr(module, name, real)
+
+
+def test_while_emulator_runs():
+    for cls in KINDS:
+        if cls in BASE or cls is Wii:
+            continue
+        with world() as (tmp, server):
+            a = pushed(cls, tmp, server, cls.ONE)
+            b = cls(tmp, 'b', server)
+            with emulator_running(cls):
+                check(f'{cls.slug}: nothing is written while its emulator runs',
+                      (b.sync().get('deferred'), b.files()), (1, {}))
+                s = a.sync()
+                check(f'{cls.slug}: and a save already here is not called missing',
+                      (counts(s), s.get('deferred')), ((0, 0, 0, 0), None))
+                a.play(cls.NEWER)
+                check(f'{cls.slug}: a half-written save is not pushed',
+                      counts(a.sync()), (0, 0, 0, 0))
+            check(f'{cls.slug}: both go through after',
+                  (counts(b.sync()), counts(a.sync())), ((0, 1, 0, 0), (1, 0, 0, 0)))
+
+
+def waiting(cls, tmp, server, missing, arrives):
+    """A save with nowhere to go, until ``arrives`` makes the place."""
+    server.put(cls.pack(cls.TWO))
+    b = cls(tmp, 'b', server)
+    missing(b)
+    fetched, real = [], server.save_content
+    server.save_content = lambda i: fetched.append(i) or real(i)
+    s = b.sync()
+    b.sync()
+    server.save_content = real
+    check(f'{cls.slug}: a save with nowhere to go waits, fetched once',
+          (counts(s), s.get('deferred'), len(fetched)), ((0, 0, 0, 0), 1, 1))
+    check(f'{cls.slug}: and says so once', sum('restore later' in l for l in b.logs), 1)
+    arrives(b)
+    check(f'{cls.slug}: then lands', (counts(b.sync()), b.files()), ((0, 1, 0, 0), cls.TWO))
+    check(f'{cls.slug}: and settles', counts(b.sync()), (0, 0, 0, 0))
+
+
+def test_waiting():
+    with world() as (tmp, server):
+        waiting(Xbox360, tmp, server,
+                lambda b: sync_core.shutil.rmtree(b.base / 'content'),
+                lambda b: x360.account(b.base, x360.XUID))
+    if Ps3 in KINDS:
+        with world() as (tmp, server):
+            def arrives(b):
+                b.base = b.root / 'system' / 'rpcs3'
+            waiting(Ps3, tmp, server, lambda b: setattr(b, 'base', None), arrives)
+        with world() as (tmp, server):
+            waiting(Xbox, tmp, server, lambda b: b.image.unlink(), lambda b: xbox.drive(b.image))
+    with world() as (tmp, server):
+        # What its first start writes is no save of the player's.
+        waiting(Switch, tmp, server, lambda b: (b.folder / b.USER).rmdir(),
+                lambda b: b.play(Switch.OTHER))
+        check('switch: the first start\'s save was not pushed', server.manifests, [])
+
+
+def test_first_boot_save():
+    """With the channel gone, the first boot's save is the player's after all."""
+    with world() as (tmp, server):
+        server.put(Switch.pack(Switch.ONE))
+        b = Switch(tmp, 'b', server)
+        (b.folder / b.USER).rmdir()
+        b.sync()
+        b.play(Switch.OTHER)
+        gone = type('R', (), {'status_code': 200,
+                              'json': staticmethod(lambda: {'user_saves': []})})()
+        server.base_url = 'http://romm'
+        server.session = type('Http', (), {'get': staticmethod(lambda *a, **k: gone)})()
+        entry = b.m._eden_awaiting_restore()[Switch.T]
+        check('switch: still owed while the channel has it',
+              b.m._eden_restore_still_owed(Switch.T, entry), True)
+        server.current = None
+        check('switch: not once it is gone',
+              b.m._eden_restore_still_owed(Switch.T, entry), False)
+
+
+def test_tile_guard():
+    """An older save on another ROM of the tile doesn't land over the channel's."""
+    for cls in (WiiU, Switch):
+        with world() as (tmp, server):
+            a = pushed(cls, tmp, server, cls.NEWER)
+            a.game['sibling_roms'] = [{'id': 8}]
+            server.legacy = cls.pack(cls.ONE)
+            real = server.negotiate_sync
+            server.negotiate_sync = lambda d, inv: ('s', [
+                {'action': 'download', 'rom_id': 8, 'slot': 'autosave', 'save_id': 1,
+                 'file_name': 'autosave.zip', 'emulator': cls.stamp[0],
+                 'server_updated_at': '2030-01-01T00:00:00+00:00'}])
+            a.sync()
+            check(f"{cls.slug}: another version's older save is left alone",
+                  (a.files(), server.legacy_downloads), (cls.NEWER, 0))
+            server.negotiate_sync = real
+
+
+def test_wii_whole_title():
+    if Wii not in KINDS:
+        return
+    with world() as (tmp, server):
+        server.put(zipped({f'{wii.TITLE}/data/rs_save.dat': b'phone',
+                           f'{wii.TITLE}/content/title.tmd': b'installed'}))
+        b = Wii(tmp, 'b', server)
+        check("wii: an older client's whole title folder restores its save",
+              (counts(b.sync()), b.files()), ((0, 1, 0, 0), {'rs_save.dat': b'phone'}))
+        check('wii: and settles', counts(b.sync()), (0, 0, 0, 0))
+
+
+def test_ps3_retrodeck():
+    if Ps3 not in KINDS:
+        return
+    with world() as (tmp, server):
+        b = Ps3(tmp, 'b', server)
+        b.base = b.root / 'retrodeck' / 'rpcs3'
+        b.play(Ps3.ONE)
+        server.op = {'action': 'upload'}
+        b.sync()
+        m = server.manifests[-1]
+        check("ps3: RetroDECK's save is stamped RPCS3's",
+              (m['emulator'], m.get('core')), ('rpcs3', None))
+
+
+def test_xbox_icons():
+    if Xbox not in KINDS:
+        return
+    with world() as (tmp, server):
+        server.put(Xbox.pack({}))
+        b = Xbox(tmp, 'b', server)
+        b.play(Xbox.ONE)
+        b.sync()
+        check('xbox: icons alone never replace a save', b.files(), Xbox.ONE)
+
+
+def test_switch_device():
+    with world() as (tmp, server):
+        # Both clients once packed a device save under the bare title id.
+        b = Switch(tmp, 'b', server)
+        b.play({Switch.D + 'device.bin': b'old'})
+        server.put(zipped({f'{Switch.T}/device.bin': b'phone'}))
+        b.answer = 'server'
+        b.sync()
+        check('switch: a device save under the bare id goes to the device folder',
+              b.files(), {Switch.D + 'device.bin': b'phone'})
+
+
 def test_while_running():
     for cls in KINDS:
+        if cls in (WiiU, Switch):
+            continue  # RetroArch has no part in these
         with world() as (tmp, server):
             a = pushed(cls, tmp, server, cls.ONE)
             b = cls(tmp, 'b', server)
@@ -407,7 +783,8 @@ def test_while_running():
             check(f'{cls.slug}: it arrives once closed', counts(b.sync()), (0, 1, 0, 0))
             a.play(cls.NEWER)
             a.running = True
-            check(f'{cls.slug}: a push goes up regardless', counts(a.sync()), (1, 0, 0, 0))
+            if cls.read_while_running:
+                check(f'{cls.slug}: a push goes up regardless', counts(a.sync()), (1, 0, 0, 0))
 
 
 def test_standalone_ppsspp():
@@ -448,7 +825,7 @@ def test_at_play():
         with world() as (tmp, server):
             pushed(cls, tmp, server, cls.NEWER)
             b = cls(tmp, 'b', server)
-            sync_core.cache_dir = lambda: b.root / 'cache'
+            b.here()
             server.legacy = cls.pack(cls.ONE)
             row = {'id': 9, 'file_name': 'autosave' + ('.gci' if cls is GameCube else '.zip'),
                    'updated_at': '2026-01-01T00:00:00+00:00', 'content_hash': 'x'}
@@ -466,10 +843,12 @@ def test_at_play():
             c = cls(tmp, 'c', server)
             c.m.parent_window, c.m.download_enabled = None, True
             c.m._content_dir_for_game = lambda g: None
-            sync_core.cache_dir = lambda: c.root / 'cache'
+            c.here()
             c.m.download_saves_for_specific_game(c.game)
+            # An older Cemu or Eden row is the background sync's to restore.
+            own = cls in (WiiU, Switch)
             check(f'{cls.slug}: with no channel, Play restores that row',
-                  (c.files(), server.legacy_downloads), (cls.ONE, 1))
+                  (c.files(), server.legacy_downloads), ({}, 0) if own else (cls.ONE, 1))
         with world() as (tmp, server):
             b = cls(tmp, 'b', server)
             check(f'{cls.slug}: no channel yet: the legacy row still restores',
@@ -495,13 +874,24 @@ def test_rom_file():
 
 
 def main():
-    real = sync_core.cache_dir
+    real, home = sync_core.cache_dir, os.environ.get('HOME')
+    # Nothing here may see what runs, or is installed, on this machine.
+    xenia.is_running = ps3_games.is_running = xbox_saves.is_running = lambda: False
+    emulator_saves.cemu_is_running = lambda *a: False
+    emulator_saves.switch_is_running = emulator_saves.eden_is_running = lambda *a: False
+    emulator_saves.EDEN_DATA_DIRS = ()
+    switch_emulators.active = lambda settings=None: 'eden'
+    xbox_saves.standalone_hdds = lambda home=None: []
+    sync_core.find_standalone_executable = lambda key, *a, **k: (
+        'flatpak:info.cemu.Cemu' if key == 'cemu' else '')
     try:
         for name, fn in list(globals().items()):
             if name.startswith('test_') and callable(fn):
                 fn()
     finally:
         sync_core.cache_dir = real
+        if home:
+            os.environ['HOME'] = home
     if FAILURES:
         print(f"\n{len(FAILURES)} failure(s): {FAILURES}")
         sys.exit(1)
