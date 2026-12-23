@@ -31,7 +31,7 @@ from .i18n_msg import Msg, msg_fields
 from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                play_sessions, ps2_memcard, save_channels, save_convert, switch_content,
-               ps3_games, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
+               ps3_games, unit_channels, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
                title_ids, xbox_saves, xbox_sign, xenia)
 from urllib.parse import urljoin, quote, urlparse
@@ -16392,6 +16392,7 @@ class AutoSyncManager:
             # the server sees.
             upload_path, file_name = path, entry['name']
             is_ps2_card = slugs.get(rom_id) == 'ps2' and path.suffix.lower() == '.ps2'
+            unit_kind, unit_paths = ('ps2', [str(path)]) if is_ps2_card else (None, [])
             if is_ps2_card:
                 packed = self._pack_ps2_card(path, rom_id)
                 if packed is None:
@@ -16409,6 +16410,7 @@ class AutoSyncManager:
                 gci_units.add(unit)
                 upload_path = self._pack_gci_unit(members, rom_id)
                 file_name = upload_path.name
+                unit_kind, unit_paths = 'gamecube', [str(p) for p in members]
                 updated_at = _dt.datetime.fromtimestamp(
                     max(m.stat().st_mtime for m in members),
                     tz=_dt.timezone.utc).isoformat()
@@ -16452,10 +16454,13 @@ class AutoSyncManager:
                 '_autocleanup_limit': _limit,
                 # A game's own battery save, as the emulator wrote it: what
                 # the first pass of channel sync takes (see
-                # _run_channel_save_sync). Packed units, VMUs and named slots
-                # stay on negotiate until channels learn their shapes.
-                # A PS2 card goes through its channel as the card itself.
-                '_ps2_card': str(path) if is_ps2_card and slot == 'autosave' else None,
+                # _run_channel_save_sync). VMUs and named slots stay on
+                # negotiate until channels learn their shapes.
+                # A packed save goes as its platform's unit (unit_channels);
+                # _unit_paths are the files the emulator has it in.
+                '_channel_unit': unit_kind if slot == 'autosave' else None,
+                '_unit_paths': unit_paths,
+                '_ps2_card': str(path) if is_ps2_card else None,
                 '_channel_ok': (slot == 'autosave' and upload_path == path
                                 and path.suffix.lower() != gamecube_saves.GCI_SUFFIX
                                 and not _is_vmu_save(path)),
@@ -16589,6 +16594,16 @@ class AutoSyncManager:
                            or platform_folder_name(game.get('platform_slug')) or 'gc')
         return gamecube_saves.card_dir(base / 'User', code)
 
+    def _stage_save(self, op, staged, device_id, session_id):
+        """Put a server save's bytes at ``staged``: the ones ``op`` carries, a
+        save channel's, else downloaded. True when they are there."""
+        if op.get('_data') is not None:
+            staged.write_bytes(op['_data'])
+            return True
+        return self.romm_client.download_save_by_id(
+            op.get('save_id'), 'saves', staged,
+            device_id=device_id, session_id=session_id)
+
     def _restore_gci_save(self, op, device_id, session_id):
         """Put a GameCube save from the server into the game's card folder.
 
@@ -16602,9 +16617,7 @@ class AutoSyncManager:
         file_name = op.get('file_name') or 'save.gci'
         staged = cache_dir() / 'incoming_saves' / Path(file_name).name
         staged.parent.mkdir(parents=True, exist_ok=True)
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=device_id, session_id=session_id):
+        if not self._stage_save(op, staged, device_id, session_id):
             return False
         try:
             members = gamecube_saves.incoming_members(staged)
@@ -16831,10 +16844,9 @@ class AutoSyncManager:
             os.replace(fresh, out)
         return out
 
-    def _folder_units(self):
-        """[(platform, rom_id, key, packer, folders)] for every PSP and 3DS save here."""
+    def _psp_units(self):
+        """[(rom_id, serial, folders)] for every PSP save here."""
         units = []
-        roots = self._folder_save_roots()
         # A game can have a save in RetroArch's core folder AND standalone
         # PPSSPP's (it was played both ways): the newest one is the save.
         newest = {}
@@ -16846,8 +16858,15 @@ class AutoSyncManager:
         for serial, (_when, folders) in sorted(newest.items()):
             rom_id = self._rom_id_for_title_id(serial)
             if rom_id:
-                units.append(('psp', rom_id, serial,
-                              lambda d, f=folders: folder_saves.psp_pack(f, d), folders))
+                units.append((rom_id, serial, folders))
+        return units
+
+    def _folder_units(self):
+        """[(platform, rom_id, key, packer, folders)] for every folder save here."""
+        roots = self._folder_save_roots()
+        units = [('psp', rom_id, serial,
+                  lambda d, f=folders: folder_saves.psp_pack(f, d), folders)
+                 for rom_id, serial, folders in self._psp_units()]
         for sd_root in folder_saves.n3ds_sd_roots(roots):
             for tid, unit in folder_saves.n3ds_units(sd_root).items():
                 rom_id = self._rom_id_for_title_id(tid)
@@ -17329,6 +17348,8 @@ class AutoSyncManager:
                 '_upload_name': f'{AUTOSAVE_UPLOAD_STEM}.zip',
                 '_autocleanup': True,
                 '_autocleanup_limit': 10,
+                '_channel_unit': kind if kind in unit_channels.UNITS else None,
+                '_folders': folders,
             })
         return entries
 
@@ -17492,9 +17513,7 @@ class AutoSyncManager:
         file_name = Path(op.get('file_name') or 'save.zip').name
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=device_id, session_id=session_id):
+        if not self._stage_save(op, staged, device_id, session_id):
             return False
         backups = cache_dir() / 'save_backups'
         try:
@@ -18735,13 +18754,16 @@ class AutoSyncManager:
         fp_dirty = False
 
         for entry in inventory:
-            if entry.get('_ps2_card'):
-                result = self._sync_ps2_channel(sync, entry, games.get(entry['rom_id']),
-                                                summary)
+            if entry.get('_channel_unit'):
+                game = games.get(entry['rom_id'])
+                if not game:
+                    continue
+                unit = unit_channels.UNITS[entry['_channel_unit']](self, game, entry)
+                result = self._sync_unit_channel(sync, unit, summary)
                 if result:
                     keys.add((entry['rom_id'], entry['slot']))
                     if result == 'errored':
-                        errored.update((entry['_path'], entry['_ps2_card']))
+                        errored.update((entry['_path'], *entry.get('_unit_paths', ())))
                     fp_dirty = True
                 continue
             if not entry.get('_channel_ok') or not entry.get('content_hash'):
@@ -18933,68 +18955,77 @@ class AutoSyncManager:
         cache[str(card_path)] = (key, hashes)
         return hashes
 
-    def _ps2_core(self, game):
-        """(core as RetroArch names it, its library name) for a PS2 game."""
+    def _unit_core(self, game):
+        """(core as RetroArch names it, its library name) for a game."""
         core = self._core_for_game(game) if game else None
         return core, (self.retroarch.core_library_id(core) if core else None) or core
 
-    def _ps2_server_contents(self, sync, save):
-        """The saves in a channel's PS2 save, or None if unreadable. The last
+    def _unit_rom_file(self, game):
+        """The file a packed save's channel is keyed to: the one Play boots."""
+        return save_channels.rom_file_for_game(
+            (game.get('romm_data') or {}).get('files'),
+            _content_stems(game.get('local_path'))[1])
+
+    @staticmethod
+    def _content_hash(path):
+        return RomMClient.compute_content_hash(path)
+
+    def _channel_contents(self, sync, unit, save):
+        """What a channel's packed save holds, or None if unreadable. The last
         few are kept, so a conflict left unanswered isn't fetched every sync."""
-        cache = self.__dict__.setdefault('_ps2_server_saves', {})
+        cache = self.__dict__.setdefault('_channel_saves_read', {})
         if save.get('id') not in cache:
             data = sync.api.save_content(save['id'])
             if data is None:
                 return None
             try:
-                self._remember_ps2_contents(save['id'], ps2_memcard.save_contents(data))
-            except ps2_memcard.CardError as e:
-                logging.debug(f"[PS2] save {save['id']} unreadable: {e}")
+                self._remember_channel_contents(save['id'], unit.contents(data))
+            except unit_channels.UnreadableSave as e:
+                logging.debug(f"[CHANNELS] save {save['id']} of {unit.name}: {e}")
                 return None
         return cache[save['id']]
 
-    def _remember_ps2_contents(self, save_id, contents):
-        cache = self.__dict__.setdefault('_ps2_server_saves', {})
+    def _remember_channel_contents(self, save_id, contents):
+        cache = self.__dict__.setdefault('_channel_saves_read', {})
         while len(cache) >= 4:
             cache.pop(next(iter(cache)))
         cache[save_id] = contents
 
-    def _sync_ps2_channel(self, sync, entry, game, summary):
-        """Sync one PS2 game's card through its save channel.
+    def _sync_unit_channel(self, sync, unit, summary):
+        """Sync one game's packed save through its save channel.
 
         'ok' or 'errored' when the channel handled it; None leaves the entry
         to negotiate. That is also the answer while the channel is empty: an
-        older save on the server may be newer than this card, so negotiate
-        compares them first and calls _start_channel once this card wins.
+        older save on the server may be newer than this one, so negotiate
+        compares them first and calls _start_channel once this one wins.
         """
-        rom_id, card = entry['rom_id'], Path(entry['_ps2_card'])
-        rom_file = save_channels.rom_file_for_save(
-            ((game or {}).get('romm_data') or {}).get('files'), card.stem, prefer_loader=True)
-        hashes = self._ps2_card_hashes(card, rom_id) if rom_file else None
+        rom_id, game, entry = unit.rom_id, unit.game, unit.entry
+        rom_file = unit.rom_file()
+        hashes = unit.hashes() if rom_file else None
         if hashes is None:
             return None
-        if self._upload_rejected_unchanged(card):
+        if self._upload_rejected_unchanged(unit.path):
             summary['rejected'] = summary.get('rejected', 0) + 1
             return 'ok'
-        core, library = self._ps2_core(game)
         try:
-            states = self._channel_states(game, core)
+            states = self._channel_states(game, self._unit_core(game)[0])
         except Exception as e:
-            logging.warning(f"[CHANNELS] states of {card.name} not read: {e}")
+            logging.warning(f"[CHANNELS] states of {unit.name} not read: {e}")
             states = None
+        emulator, core = unit.stamp()
 
         def choose(current):
-            # Two cards can differ and still hold one save: another client's
-            # packing, or a card nobody saved on yet. Neither is worth asking.
+            # Two packs can differ and still hold one save: another client's
+            # packing, or a save nobody played on yet. Neither is worth asking.
             save = (current or {}).get('save')
-            server = self._ps2_server_contents(sync, save) if save else {}
+            server = self._channel_contents(sync, unit, save) if save else {}
             if server == {}:
                 return 'local'
-            unit = self._ps2_channel_unit(card, rom_id) if server else None
-            if unit and server == ps2_memcard.save_contents(unit.data):
+            local = unit.load() if server else None
+            if local and server == unit.contents(local.data):
                 return 'local'
             device = ((current or {}).get('device') or {}).get('name')
-            self.log(f"⚠️ {card.name} changed here and on {device or 'another device'}")
+            self.log(f"⚠️ {unit.name} changed here and on {device or 'another device'}")
             return self._resolve_save_conflict(
                 {'server_updated_at': (current or {}).get('created_at'),
                  'rom_id': rom_id, 'device_name': device},
@@ -19002,13 +19033,12 @@ class AutoSyncManager:
 
         def push(start_channel):
             out = sync.sync(
-                rom_file['id'], hashes, lambda: self._ps2_channel_unit(card, rom_id),
-                emulator='retroarch', core=library, choose=choose,
+                rom_file['id'], hashes, unit.load,
+                emulator=emulator, core=core, choose=choose,
                 uploading=lambda: self._activity_upload(rom_id, entry['_path']),
                 states=states, start_channel=start_channel)
             if out.kind == 'download':
-                out = self._write_ps2_channel_card(sync, rom_file['id'], card, out, rom_id,
-                                                   game=game, states=states)
+                out = self._write_unit_channel(sync, rom_file['id'], unit, out, states)
             elif out.kind in ('up_to_date', 'adopted') and states is not None and out.snapshot:
                 self._write_channel_states(sync, game, states, out.snapshot, overwrite=False)
             return out
@@ -19018,7 +19048,7 @@ class AutoSyncManager:
                 out = push(start_channel)
             except Exception as e:
                 out = save_channels.ChannelOutcome('failed', reason=str(e))
-            in_channel = self.__dict__.setdefault('_ps2_channel_roms', set())
+            in_channel = self.__dict__.setdefault('_unit_channel_roms', set())
             if out.kind == 'no_channel':
                 in_channel.discard(rom_id)
                 return None
@@ -19027,27 +19057,27 @@ class AutoSyncManager:
             if states is not None and states.folder:
                 self.__dict__.setdefault('_channel_state_dirs', {}).setdefault(
                     rom_id, set()).add(str(Path(states.folder).resolve()))
-            return self._count_ps2_outcome(out, entry, card, summary)
+            return self._count_unit_outcome(out, unit, summary)
 
         result = settle(False)
         if result is None:
             entry['_start_channel'] = lambda: settle(True)
         return result
 
-    def _count_ps2_outcome(self, out, entry, card, summary):
-        rom_id = entry['rom_id']
+    def _count_unit_outcome(self, out, unit, summary):
+        rom_id, name = unit.rom_id, unit.name
         if out.kind == 'pushed':
             summary['uploaded'] += 1
             summary['_per_game'][rom_id]['up'] += 1
         elif out.kind == 'downloaded':
             summary['downloaded'] += 1
             summary['_per_game'][rom_id]['down'] += 1
-            return 'ok'  # the write recorded the new card
+            return 'ok'  # the write recorded the new save
         elif out.kind in ('up_to_date', 'adopted'):
             summary['no_op'] += 1
         elif out.kind == 'conflict':
             summary['conflicts'].append({
-                'rom_id': rom_id, 'slot': entry['slot'], 'file_name': card.name,
+                'rom_id': rom_id, 'slot': 'autosave', 'file_name': name,
                 'channel': (out.channel or {}).get('label'),
                 'server_updated_at': (out.snapshot or {}).get('created_at')})
             return 'errored'
@@ -19056,37 +19086,39 @@ class AutoSyncManager:
             return 'errored'
         elif out.kind == 'rejected':
             summary['rejected'] = summary.get('rejected', 0) + 1
-            self._note_upload_rejected(card)
-            self.log(f"⚠️ RomM refused {card.name} ({out.reason}) — not "
+            self._note_upload_rejected(unit.path)
+            self.log(f"⚠️ RomM refused {name} ({out.reason}) — not "
                      f"retrying until it changes")
             _record_activity('save', Msg('engine.activity.saveNotUploaded', 'Save not uploaded'),
                              Msg('engine.activity.rommRefused',
-                                 f"RomM refused {card.name}: {out.reason}",
-                                 file=card.name, reason=out.reason))
+                                 f"RomM refused {name}: {out.reason}",
+                                 file=name, reason=out.reason))
         elif out.kind == 'hardcore':
-            self.log(f"⚠️ Not replacing the hardcore save of {card.name} with "
+            self.log(f"⚠️ Not replacing the hardcore save of {name} with "
                      f"a softcore one")
             summary['skipped_hardcore'] = summary.get('skipped_hardcore', 0) + 1
             return 'errored'
         else:
-            self.log(f"❌ Channel sync for {card.name}: {out.kind} {out.reason}")
+            self.log(f"❌ Channel sync for {name}: {out.kind} {out.reason}")
             summary['errors'] += 1
             return 'errored'
-        self._record_synced(entry['_path'])
-        self._record_synced(str(card))
+        if unit.entry:
+            self._record_synced(unit.entry['_path'])
+        if unit.path:
+            self._record_synced(str(unit.path))
         return 'ok'
 
-    def _write_ps2_channel_card(self, sync, rom_file_id, card, out, rom_id, game=None,
-                                states=None):
-        """Put a channel's current PS2 save into the game's own card.
+    def _write_unit_channel(self, sync, rom_file_id, unit, out, states=None):
+        """Put a channel's current packed save where the emulator reads it.
 
-        Through Sigil, which takes Argosy's cards and the zips older clients
-        pushed alike, and leaves anything else on the card alone. Deferred
-        while RetroArch runs: the core holds the card open.
+        Deferred while the emulator runs: it holds the save open and writes
+        it back as it plays. A game sync found no save for (no inventory row)
+        is left alone when one turns out to sit there.
         """
         outcome = save_channels.ChannelOutcome
-        if self.is_retroarch_running():
-            self.log(f"ℹ️ Save-sync: RetroArch is running; {card.name} will "
+        running = unit.busy()
+        if running:
+            self.log(f"ℹ️ Save-sync: {running} is running; {unit.name} will "
                      f"restore once it is closed.")
             return outcome('deferred', channel=out.channel)
         save = (out.snapshot or {}).get('save')
@@ -19096,48 +19128,36 @@ class AutoSyncManager:
         incoming = None
         if save:
             try:
-                incoming = ps2_memcard.save_contents(data)
-                self._remember_ps2_contents(save['id'], incoming)
-                found = self._ps2_sigil(rom_id, data)
-            except ps2_memcard.CardError as e:
-                return outcome('failed', reason=f'unreadable card: {e}')
-            if incoming and not found:
-                return outcome('failed', reason='no serial for this game')
+                incoming = unit.contents(data)
+                self._remember_channel_contents(save['id'], incoming)
+                refused = unit.refuses(data, incoming) if incoming else ''
+                if incoming and not refused and unit.entry is None and unit.occupied(incoming):
+                    self.__dict__.setdefault('_channel_saves_left', set()).add(save['id'])
+                    self.log(f"ℹ️ {unit.name}: a save Ludo can't match to a game is "
+                             f"already there — left as it is")
+                    return outcome('up_to_date', channel=out.channel)
+            except unit_channels.UnreadableSave as e:
+                return outcome('failed', reason=str(e))
+            if refused:
+                return outcome('failed', reason=refused)
         if states is not None and not self._write_channel_states(
-                sync, game, states, out.snapshot, overwrite=True, backup=out.backup):
+                sync, unit.game, states, out.snapshot, overwrite=True, backup=out.backup):
             return outcome('failed', reason='state download failed')
         if incoming:
-            game_info, ids = found
-            # The card itself, not a link to it: Sigil replaces the file.
-            target = card.resolve() if card.is_symlink() else card
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.is_file():
-                stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-                shutil.copy2(target, str(target) + (f'.local-{stamp}' if out.backup
-                                                    else '.backup'))
-            try:
-                sigil_saves.restore(
-                    data, game_info, self._PS2_LAYOUT, target.name, str(target.parent),
-                    listing=[target.name] if target.is_file() else [],
-                    options=self._PS2_LAYOUT_OPTIONS, game_ids=ids, mode='unmanaged',
-                    overwrite_local=True)
-            except sigil_saves.SigilError as e:
-                return outcome('failed', reason=str(e))
+            failed = unit.restore(data, incoming, out.backup)
+            if failed:
+                return outcome('failed', reason=failed)
         sync.finish_download(rom_file_id, out.channel, out.snapshot)
         if incoming:
-            # Held under what this card packs to: a zip merged into a card
-            # hashes differently from the zip, and would read as local play.
-            hashes = self._ps2_card_hashes(card, rom_id)
+            # Held under what the save packs to here: another client's packing
+            # hashes differently, and would read as local play.
+            hashes = unit.hashes()
             state = sync.store.get(rom_file_id)
             if hashes and state:
                 state.held_content_hash = hashes.content
                 state.held_identity_hash = hashes.identity
                 sync.store._save()
-            self._record_synced(str(card))
-            packed = self._pack_ps2_card(card, rom_id)
-            if packed:
-                self._record_synced(str(packed))
-            self.log(f"⬇️ {card.name} ← channel {(out.channel or {}).get('label')!r}")
+            self.log(f"⬇️ {unit.name} ← channel {(out.channel or {}).get('label')!r}")
         return outcome('downloaded' if incoming or not save else 'up_to_date',
                        snapshot=out.snapshot, channel=out.channel)
 
@@ -19157,57 +19177,68 @@ class AutoSyncManager:
             return {file_ids[0]: channels}
         return {i: api.list_channels([i]) for i in file_ids}
 
-    def _ps2_in_channel(self, rom_id, device_id):
-        """True when this PS2 game's save lives in a channel, fetching it
+    def _save_in_channel(self, rom_id, device_id):
+        """True when this game's packed save lives in a channel, fetching it
         first if this device has none."""
         if not device_id or not (getattr(self.romm_client, 'server_features', None)
                                  or {}).get('save_snapshots'):
             return False
-        if rom_id in self.__dict__.get('_ps2_channel_roms', ()):
+        if rom_id in self.__dict__.get('_unit_channel_roms', ()):
             return True
         summary = {'uploaded': 0, 'downloaded': 0, 'conflicts': [], 'no_op': 0, 'errors': 0,
                    '_per_game': defaultdict(lambda: {'up': 0, 'down': 0})}
         try:
-            return rom_id in self._pull_ps2_channels(device_id, summary, {rom_id},
-                                                     skip_blocked=False)
+            return rom_id in self._pull_unit_channels(device_id, summary, {rom_id},
+                                                      at_play=True)
         except Exception as e:
-            logging.warning(f"[CHANNELS] PS2 save not checked: {e}")
+            logging.warning(f"[CHANNELS] save of rom {rom_id} not checked: {e}")
             return False
 
-    def _pull_ps2_channels(self, device_id, summary, rom_ids=None, have=(),
-                           skip_blocked=True):
-        """Fetch the channel save of each installed PS2 game that has none here.
+    def _unit_without_save(self, game, saves):
+        """The ChannelUnit of an installed game no save is known for here, or
+        None when its platform isn't packed or the save has nowhere to go."""
+        kind = _platform_of(game)
+        if kind not in unit_channels.UNITS:
+            return None
+        if kind == 'ps2':
+            card = self._ps2_card_path({'rom_id': game.get('rom_id')},
+                                       (self.retroarch.save_dirs or {}).get('saves'), saves)
+            return unit_channels.Ps2Unit(self, game, card=card) if card else None
+        return unit_channels.UNITS[kind](self, game)
 
-        Such a game is in no inventory, and RomM leaves a card pushed to a
+    def _pull_unit_channels(self, device_id, summary, rom_ids=None, have=(),
+                            at_play=False):
+        """Fetch the channel save of each installed game that has none here,
+        for the platforms whose save is packed (unit_channels).
+
+        Such a game is in no inventory, and RomM leaves a save pushed to a
         channel out of negotiate, so nothing else would offer it. Returns the
         rom ids whose channel has a save, which the older path must not
-        restore an older copy over.
+        restore an older copy over. ``at_play`` includes a game whose save was
+        deleted here on purpose: starting it asks for one again.
         """
         wanted, handled = {}, set()
         saves = (self.retroarch.get_save_files() or {}).get('saves', [])
         for game in (self.get_games() or []):
             rom_id = game.get('rom_id')
-            if (rom_id in have or _platform_of(game) != 'ps2' or not game.get('is_downloaded')
+            if (rom_id in have or not game.get('is_downloaded')
                     or (rom_ids is not None and rom_id not in rom_ids)
-                    or (skip_blocked and rom_id in self.save_download_blocked)):
+                    or (not at_play and rom_id in self.save_download_blocked)):
                 continue
-            card = self._ps2_card_path({'rom_id': rom_id},
-                                       (self.retroarch.save_dirs or {}).get('saves'), saves)
-            rom_file = card and save_channels.rom_file_for_save(
-                (game.get('romm_data') or {}).get('files'), card.stem, prefer_loader=True)
+            unit = self._unit_without_save(game, saves)
+            rom_file = unit and unit.rom_file()
             if rom_file:
-                wanted[int(rom_file['id'])] = (game, card)
+                wanted[int(rom_file['id'])] = unit
         sync = self._channel_sync(device_id) if wanted else None
         ids = list(wanted)
         for start in range(0, len(ids), 50):
             batch = ids[start:start + 50]
             listed = self._list_channels_by_file(sync.api, batch)
             for file_id in batch:
-                game, card = wanted[file_id]
-                rom_id = game['rom_id']
+                unit = wanted[file_id]
                 if listed.get(file_id) is None:
                     # Unknown is not empty: leave this one alone this time.
-                    handled.add(rom_id)
+                    handled.add(unit.rom_id)
                     continue
                 state = sync.store.get(file_id)
                 channel = save_channels.pick_channel(listed[file_id], state)
@@ -19215,25 +19246,23 @@ class AutoSyncManager:
                 save = snapshot.get('save')
                 if not save:
                     continue
-                handled.add(rom_id)
+                handled.add(unit.rom_id)
                 try:
-                    # Only a card with nothing on it: one that is damaged, or
-                    # holds a save sync can't attribute, is the user's to sort.
-                    if card.is_file() and ps2_memcard.save_contents(card.read_bytes()):
+                    if self.__dict__.get('_channel_saves_read', {}).get(save['id']) == {}:
+                        continue  # holds no save, already looked at
+                    if not at_play and save['id'] in self.__dict__.get('_channel_saves_left', ()):
                         continue
-                    if self.__dict__.get('_ps2_server_saves', {}).get(save['id']) == {}:
-                        continue  # a blank card, already looked at
-                    core, _library = self._ps2_core(game)
-                    states = self._channel_states(game, core)
-                    out = self._write_ps2_channel_card(
-                        sync, file_id, card,
+                    if isinstance(unit, unit_channels.Ps2Unit) and unit.occupied():
+                        continue
+                    states = self._channel_states(unit.game, self._unit_core(unit.game)[0])
+                    out = self._write_unit_channel(
+                        sync, file_id, unit,
                         save_channels.ChannelOutcome('download', snapshot=snapshot,
                                                      channel=channel, backup=True),
-                        rom_id, game=game, states=states)
+                        states)
                 except Exception as e:
                     out = save_channels.ChannelOutcome('failed', reason=str(e))
-                self._count_ps2_outcome(out, {'rom_id': rom_id, 'slot': 'autosave',
-                                              '_path': str(card)}, card, summary)
+                self._count_unit_outcome(out, unit, summary)
         return handled
 
     def _download_through_channel(self, op, target, device_id, game=None):
@@ -19533,10 +19562,10 @@ class AutoSyncManager:
             channel_keys, channel_errored = self._run_channel_save_sync(
                 inventory, device_id, summary)
             try:
-                channel_keys |= {(r, 'autosave') for r in self._pull_ps2_channels(
+                channel_keys |= {(r, 'autosave') for r in self._pull_unit_channels(
                     device_id, summary, scope, have={e['rom_id'] for e in inventory})}
             except Exception as e:
-                logging.warning(f"[CHANNELS] PS2 saves not checked: {e}")
+                logging.warning(f"[CHANNELS] packed saves not checked: {e}")
             inventory = [e for e in inventory
                          if (e['rom_id'], e['slot']) not in channel_keys]
         session_id, operations = self.romm_client.negotiate_sync(device_id, inventory)
@@ -19607,7 +19636,7 @@ class AutoSyncManager:
                         # start the game's channel.
                         summary['no_op'] -= 1
                         if entry['_start_channel']() == 'errored':
-                            _errored_paths.update((entry['_path'], entry['_ps2_card']))
+                            _errored_paths.update((entry['_path'], *entry.get('_unit_paths', ())))
                         _fp_dirty = True
                         continue
                     if entry and self._record_synced(entry['_path']):
@@ -19621,7 +19650,7 @@ class AutoSyncManager:
                         continue
                     if entry.get('_start_channel'):
                         if entry['_start_channel']() == 'errored':
-                            _errored_paths.update((entry['_path'], entry['_ps2_card']))
+                            _errored_paths.update((entry['_path'], *entry.get('_unit_paths', ())))
                         _fp_dirty = True
                         continue
                     # Refused before for a reason the file itself carries (its
@@ -19796,7 +19825,7 @@ class AutoSyncManager:
                             continue
                         if entry.get('_start_channel'):
                             if entry['_start_channel']() == 'errored':
-                                _errored_paths.update((entry['_path'], entry['_ps2_card']))
+                                _errored_paths.update((entry['_path'], *entry.get('_unit_paths', ())))
                             _fp_dirty = True
                             continue
                         with self._activity_upload(rom_id, entry['_path']):
@@ -21647,7 +21676,7 @@ class AutoSyncManager:
                         device_id = self.settings.get('Device', 'device_id', '') or None
                         # The game's channel, once it has one, is where its
                         # save lives; this row is an older client's copy.
-                        if self._ps2_in_channel(rom_id, device_id):
+                        if self._save_in_channel(rom_id, device_id):
                             skipped_count += 1
                             continue
                         current = any(
@@ -21685,6 +21714,10 @@ class AutoSyncManager:
                     if (_platform_of(game) in _FOLDER_SAVE_PLATFORMS
                             and original_filename.lower().endswith('.zip')):
                         device_id = self.settings.get('Device', 'device_id', '') or None
+                        if (_platform_of(game) in unit_channels.UNITS
+                                and self._save_in_channel(rom_id, device_id)):
+                            skipped_count += 1
+                            continue
                         op = {'rom_id': rom_id, 'file_name': original_filename,
                               'save_id': latest_save.get('id'), 'emulator': romm_emulator}
                         current = any(
@@ -21706,6 +21739,10 @@ class AutoSyncManager:
                     if (_platform_of(game) == 'gamecube'
                             and original_filename.lower().endswith(('.gci', '.zip'))):
                         device_id = self.settings.get('Device', 'device_id', '') or None
+                        if (_platform_of(game) in unit_channels.UNITS
+                                and self._save_in_channel(rom_id, device_id)):
+                            skipped_count += 1
+                            continue
                         op = {'rom_id': rom_id, 'file_name': original_filename,
                               'save_id': latest_save.get('id'), 'emulator': romm_emulator}
                         current = any(
