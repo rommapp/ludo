@@ -169,11 +169,15 @@ def consoles(drive, system_dir, disc, title_id, home=None, create=False):
 def has_save(unit):
     """Does this unit (Sigil's zip, as bytes) hold a save, not just title icons?"""
     with zipfile.ZipFile(io.BytesIO(unit)) as z:
-        for info in z.infolist():
-            parts = info.filename.lower().split('/')
-            if not info.is_dir() and parts[0] == 'udata' and not (
-                    len(parts) == 3 and parts[2] in _TITLE_FILES):
-                return True
+        return holds_save(i.filename for i in z.infolist() if not i.is_dir())
+
+
+def holds_save(names):
+    """has_save, from the names of a unit's files."""
+    for name in names:
+        parts = name.lower().split('/')
+        if parts[0] == 'udata' and not (len(parts) == 3 and parts[2] in _TITLE_FILES):
+            return True
     return False
 
 

@@ -258,7 +258,8 @@ def main():
         eden_save.mkdir(parents=True)
         (eden_save / 'save.bin').write_bytes(b'progress')
         sync_core.emulator_saves.find_eden_saves = lambda **kw: [
-            {'title_id': '010093801237C000', 'path': eden_save, 'modified': 1.0e9}]
+            {'title_id': '010093801237C000', 'path': eden_save, 'modified': 1.0e9,
+             'parts': {'account': eden_save}}]
         m._rom_id_for_title_id = lambda tid: 9
         rows = m._eden_inventory_entries()
         check('Eden uploads as "autosave.zip"',

@@ -16961,9 +16961,9 @@ class AutoSyncManager:
             if not got:
                 continue
             game, result = got
-            category = game.save_id.split('/')[0] if '/' in game.save_id else '00010000'
+            category, _, code = game.save_id.lower().rpartition('/')
             data_dir = (Path(self._wii_save_base(rom_id)) / 'User' / 'Wii' / 'title'
-                        / category / game.title_id.lower() / 'data')
+                        / (category or '00010000') / code / 'data')
 
             def pack(dest, data=result.data):
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -17070,6 +17070,7 @@ class AutoSyncManager:
             if not best:
                 continue
             when, game, data, image = best
+            self.__dict__.setdefault('_xbox_held_by', {})[rom_id] = image
 
             def pack(dest, data=data, rom_id=rom_id, image=image):
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -17204,6 +17205,7 @@ class AutoSyncManager:
                     continue
                 if got and (best is None or got[1] > best[1]):
                     best = got
+                    self.__dict__.setdefault('_ps3_held_by', {})[rom_id] = base
             if not best:
                 continue
             data, when = best
@@ -17310,7 +17312,7 @@ class AutoSyncManager:
         return f"{count} Xbox 360 save(s) for {title}"
 
     def _folder_inventory_entries(self):
-        """Inventory rows for PSP and 3DS saves, one zip per game.
+        """Inventory rows for the saves _folder_units finds, one zip per game.
 
         Their saves are folders, which get_save_files -- a walk for save-file
         extensions -- never reports. Packed the way Argosy packs them; see
@@ -17608,6 +17610,13 @@ class AutoSyncManager:
                      f"{switch_emulators.name()}")
         return {'copied': len(result['copied']), 'held': result['held']}
 
+    @staticmethod
+    def _pack_switch_save(save):
+        """A save from find_switch_saves, zipped into our cache."""
+        title_id = save['title_id']
+        return emulator_saves.pack_parts(
+            save['parts'], title_id, cache_dir() / 'packed_saves' / f'{title_id}.zip')
+
     def _eden_inventory_entries(self):
         """Inventory rows for the Switch saves, packed one zip per game. Eden's
         or, when that is the active emulator, Ryujinx's.
@@ -17673,7 +17682,6 @@ class AutoSyncManager:
         if not saves:
             return entries
 
-        pack_dir = cache_dir() / 'packed_saves'
         awaiting = self._eden_awaiting_restore()
         for save in saves:
             title_id = save['title_id']
@@ -17691,8 +17699,7 @@ class AutoSyncManager:
                 logging.debug(f"{name} save {title_id} matches no known ROM; skipping")
                 continue
             try:
-                packed = emulator_saves.pack_save(
-                    save['path'], pack_dir / f'{title_id}.zip', prefix=title_id)
+                packed = self._pack_switch_save(save)
                 stat = packed.stat()
             except Exception as e:
                 self.log(f"⚠️ Could not pack the {name} save for {title_id}: {e}")
@@ -17715,6 +17722,7 @@ class AutoSyncManager:
                 '_path': str(packed),
                 '_autocleanup': True,
                 '_autocleanup_limit': 10,
+                '_channel_unit': 'switch',
             })
         logging.debug("[AUTO-SYNC] ⏱️ switch inventory: discovery %.2fs, "
                       "pack+hash %.2fs (%d saves, %d matched)",
@@ -17747,6 +17755,12 @@ class AutoSyncManager:
             return None
         return inst, (pid if pid is not None else cemu_saves.active_account(inst))
 
+    @staticmethod
+    def _pack_cemu_save(title_id, unit):
+        """A save from cemu_saves.units, zipped into our cache."""
+        return cemu_saves.pack(
+            unit, title_id, cache_dir() / 'packed_saves' / 'cemu' / f'{title_id}.zip')
+
     def _cemu_inventory_entries(self):
         """Inventory rows for Cemu's Wii U saves, one zip per game.
 
@@ -17767,14 +17781,13 @@ class AutoSyncManager:
         if not target:
             return entries
         inst, pid = target
-        pack_dir = cache_dir() / 'packed_saves' / 'cemu'
         for title_id, unit in cemu_saves.units(inst.mlc, pid).items():
             rom_id = self._save_rom_id(self._rom_id_for_title_id(title_id))
             if not rom_id:
                 logging.debug(f"Cemu save {title_id} matches no known ROM; skipping")
                 continue
             try:
-                packed = cemu_saves.pack(unit, title_id, pack_dir / f'{title_id}.zip')
+                packed = self._pack_cemu_save(title_id, unit)
                 if not packed:
                     continue
                 entries.append({
@@ -17790,6 +17803,7 @@ class AutoSyncManager:
                     '_path': str(packed),
                     '_autocleanup': True,
                     '_autocleanup_limit': 10,
+                    '_channel_unit': 'wiiu',
                 })
             except Exception as e:
                 self.log(f"⚠️ Could not pack the Cemu save for {title_id}: {e}")
@@ -17834,9 +17848,7 @@ class AutoSyncManager:
         staged.parent.mkdir(parents=True, exist_ok=True)
         # No device_id: RomM would record this device as synced before the
         # restore below has worked. Confirmed afterwards instead.
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=None, session_id=session_id):
+        if not self._stage_save(op, staged, None, session_id):
             return False
         try:
             if not _zipfile.is_zipfile(staged):
@@ -19122,6 +19134,9 @@ class AutoSyncManager:
                      f"restore once it is closed.")
             return outcome('deferred', channel=out.channel)
         save = (out.snapshot or {}).get('save')
+        waiting = self.__dict__.setdefault('_channel_saves_waiting', {})
+        if save and save['id'] in waiting and unit.waits(waiting[save['id']]):
+            return outcome('deferred', channel=out.channel)
         data = sync.api.save_content(save['id']) if save else None
         if save and data is None:
             return outcome('failed', reason='download failed')
@@ -19131,6 +19146,11 @@ class AutoSyncManager:
                 incoming = unit.contents(data)
                 self._remember_channel_contents(save['id'], incoming)
                 refused = unit.refuses(data, incoming) if incoming else ''
+                why = unit.waits(list(incoming)) if incoming and not refused else ''
+                if why:
+                    waiting[save['id']] = list(incoming)
+                    self.log(f"ℹ️ Save-sync: {unit.name} will restore later: {why}")
+                    return outcome('deferred', channel=out.channel)
                 if incoming and not refused and unit.entry is None and unit.occupied(incoming):
                     self.__dict__.setdefault('_channel_saves_left', set()).add(save['id'])
                     self.log(f"ℹ️ {unit.name}: a save Ludo can't match to a game is "
@@ -19223,7 +19243,10 @@ class AutoSyncManager:
             rom_id = game.get('rom_id')
             if (rom_id in have or not game.get('is_downloaded')
                     or (rom_ids is not None and rom_id not in rom_ids)
-                    or (not at_play and rom_id in self.save_download_blocked)):
+                    or (not at_play and rom_id in self.save_download_blocked)
+                    # The version played here is another ROM of the tile, whose
+                    # save is filed under that one.
+                    or self._save_rom_id(rom_id) != rom_id):
                 continue
             unit = self._unit_without_save(game, saves)
             rom_file = unit and unit.rom_file()
@@ -19253,6 +19276,11 @@ class AutoSyncManager:
                     if not at_play and save['id'] in self.__dict__.get('_channel_saves_left', ()):
                         continue
                     if isinstance(unit, unit_channels.Ps2Unit) and unit.occupied():
+                        continue
+                    if (not at_play and state and state.held_snapshot_id == snapshot.get('id')
+                            and unit.busy()):
+                        # Held already. Most emulators' saves are in no
+                        # inventory while they run, which is not a lost save.
                         continue
                     states = self._channel_states(unit.game, self._unit_core(unit.game)[0])
                     out = self._write_unit_channel(
@@ -19566,6 +19594,10 @@ class AutoSyncManager:
                     device_id, summary, scope, have={e['rom_id'] for e in inventory})}
             except Exception as e:
                 logging.warning(f"[CHANNELS] packed saves not checked: {e}")
+            # A grouped game's other ROMs share its save folder: an older save
+            # on one of them would land over the channel's.
+            for r in {r for r, slot in channel_keys if slot == 'autosave'}:
+                channel_keys |= {(i, 'autosave') for i in self._tile_scope(r)}
             inventory = [e for e in inventory
                          if (e['rom_id'], e['slot']) not in channel_keys]
         session_id, operations = self.romm_client.negotiate_sync(device_id, inventory)
@@ -20001,7 +20033,7 @@ class AutoSyncManager:
         except (OSError, ValueError):
             return {}
 
-    def _set_eden_awaiting_restore(self, title_id, op=None):
+    def _set_eden_awaiting_restore(self, title_id, op=None, rom_file_id=None):
         awaiting = self._eden_awaiting_restore()
         title_id = title_id.upper()
         if op is None:
@@ -20010,11 +20042,22 @@ class AutoSyncManager:
             del awaiting[title_id]
         else:
             awaiting[title_id] = {'rom_id': op.get('rom_id'), 'save_id': op.get('save_id')}
+            if rom_file_id:
+                awaiting[title_id]['rom_file_id'] = rom_file_id
         path = self._awaiting_restore_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix('.tmp')
         tmp.write_text(json.dumps(awaiting))
         os.replace(tmp, path)
+
+    def _channel_holds_save(self, rom_file_id):
+        """Does this ROM file's channel have a save? Unknown counts as yes."""
+        if not rom_file_id or not (getattr(self.romm_client, 'server_features', None)
+                                   or {}).get('save_snapshots'):
+            return False
+        listed = self._channel_sync(self.settings.get('Device', 'device_id', '')
+                                    ).api.list_channels([rom_file_id])
+        return listed is None or any((c.get('current') or {}).get('save') for c in listed)
 
     def _eden_restore_still_owed(self, title_id, entry):
         """False once the server no longer has a save to restore for this title.
@@ -20025,7 +20068,8 @@ class AutoSyncManager:
         try:
             url = urljoin(self.romm_client.base_url, f"/api/roms/{entry.get('rom_id')}")
             r = self.romm_client.session.get(url, timeout=15)
-            if r.status_code == 200 and not (r.json().get('user_saves') or []):
+            if (r.status_code == 200 and not (r.json().get('user_saves') or [])
+                    and not self._channel_holds_save(entry.get('rom_file_id'))):
                 self._set_eden_awaiting_restore(title_id)
                 return False
         except Exception as e:
@@ -20094,7 +20138,9 @@ class AutoSyncManager:
             return False
 
         override = self._eden_data_override()
-        if title_id and emulator_saves.switch_restore_dir(title_id, override) is None:
+        # A save channel's was already checked, part by part.
+        if (title_id and op.get('_data') is None
+                and emulator_saves.switch_restore_dir(title_id, override) is None):
             self._set_eden_awaiting_restore(title_id, op)
             self.log(f"ℹ️ Save-sync: {title_id} hasn't booted here yet; its server "
                      f"save will restore after the first boot.")
@@ -20104,9 +20150,7 @@ class AutoSyncManager:
         # synced to the save, which is only true after the unpack below works.
         staged = cache_dir() / 'incoming_saves' / file_name
         staged.parent.mkdir(parents=True, exist_ok=True)
-        if not self.romm_client.download_save_by_id(
-                op.get('save_id'), 'saves', staged,
-                device_id=None, session_id=session_id):
+        if not self._stage_save(op, staged, None, session_id):
             return False
 
         # A save this client once mislabelled ('switch' instead of 'eden') was
@@ -21664,6 +21708,9 @@ class AutoSyncManager:
                                  f"{_platform_slug or 'standalone'} game is "
                                  f"handled by the standalone restore path, "
                                  f"not RetroArch's")
+                        if _platform_of(game) in unit_channels.UNITS:
+                            self._save_in_channel(
+                                rom_id, self.settings.get('Device', 'device_id', '') or None)
                         continue
 
                     # A PS2 save zip is the game's card folders, not a file:

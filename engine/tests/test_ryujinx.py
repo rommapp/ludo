@@ -343,6 +343,87 @@ def test_carry():
           ([GAME], b'FURTHER'))
 
 
+def test_save_parts():
+    """A game with an account save and one the whole console shares."""
+    base, eden = reset()
+    zero = '0' * 32
+    mine = add_save(base, 1, GAME, {'save.dat': b'ACCOUNT'})
+    shared = add_save(base, 2, GAME, {'dev.dat': b'DEVICE'}, user=zero, kind=3)
+    row = E.find_switch_saves()[0]
+    check('both are found', row['parts'], {'account': mine / '0', 'device': shared / '0'})
+    pack = E.pack_parts(row['parts'], GAME, base / 'both.zip')
+    check('and packed as Argosy does', sorted(zipfile.ZipFile(pack).namelist()),
+          [f'{GAME}/save.dat', f'device/{GAME}/dev.dat'])
+    (mine / '0/save.dat').write_bytes(b'x')
+    (shared / '0/dev.dat').write_bytes(b'y')
+    result = E.unpack_save(pack, GAME, backup_dir=base / 'backups')
+    check('each goes back to its own folder',
+          ((mine / '0/save.dat').read_bytes(), (shared / '0/dev.dat').read_bytes()),
+          (b'ACCOUNT', b'DEVICE'))
+    check('both replaced saves were kept', sorted(zipfile.ZipFile(result['backup']).namelist()),
+          [f'{GAME}/save.dat', f'device/{GAME}/dev.dat'])
+
+    base, eden = reset()
+    eden_save(eden, GAME, b'PROGRESS', 2000)
+    device = eden / 'nand/user/save/0000000000000000' / zero / GAME
+    device.mkdir(parents=True)
+    (device / 'dev.dat').write_bytes(b'SHARED')
+    mine = add_save(base, 1, GAME, {})
+    result = switch_carry.carry()
+    check("a leftover device folder doesn't keep the save from Ryujinx",
+          (result['copied'], (mine / '0/save.dat').read_bytes()), ([GAME], b'PROGRESS'))
+    result = E.unpack_save(pack_of(base, {f'{GAME}/save.dat': b'NEW', f'device/{GAME}/d': b'?'}), GAME)
+    check('nor a restore', ((mine / '0/save.dat').read_bytes(), result['files']), (b'NEW', 1))
+
+    base, eden = reset()
+    eden_save(eden, GAME, b'PROGRESS', 2000)
+    device = eden / 'nand/user/save/0000000000000000' / zero / GAME
+    device.mkdir(parents=True)
+    (device / 'dev.dat').write_bytes(b'SHARED')
+    switch_carry.carry()
+    shared = add_save(base, 2, GAME, {'dev.dat': b'EMPTY'}, user=zero, kind=3)
+    check('its account save with nowhere to go yet: neither is copied nor uploaded',
+          (switch_carry.carry(), (shared / '0/dev.dat').read_bytes()),
+          ({'copied': [], 'held': {GAME}}, b'EMPTY'))
+    mine = add_save(base, 1, GAME, {})
+    check('then both are', (switch_carry.carry()['copied'], (mine / '0/save.dat').read_bytes(),
+                            (shared / '0/dev.dat').read_bytes()), ([GAME], b'PROGRESS', b'SHARED'))
+
+
+def test_eden_size_file():
+    base, eden = reset()
+    use('eden')
+    folder = eden_save(eden, GAME, b'OLD', 2000)
+    (folder / '.yuzu_save_size').write_bytes(b'SIZE')
+    os.utime(folder, (2000, 2000))
+    row = E.find_switch_saves()[0]
+    check("the size file's date doesn't count", row['modified'], 2000.0)
+    check('the size file is not packed',
+          zipfile.ZipFile(E.pack_parts(row['parts'], GAME, base / 'e.zip')).namelist(),
+          [f'{GAME}/save.dat'])
+    E.unpack_save(pack_of(base, {f'{GAME}/save.dat': b'NEW', f'{GAME}/.yuzu_save_size': b'THEIRS'}),
+                  GAME)
+    check('and a restore keeps the one here',
+          ((folder / 'save.dat').read_bytes(), (folder / '.yuzu_save_size').read_bytes()),
+          (b'NEW', b'SIZE'))
+
+    real = E.device_saves_synced
+    E.device_saves_synced = lambda *a: False
+    E.unpack_save(pack_of(base, {f'{GAME}/save.dat': b'MINE', f'device/{GAME}/d': b'ALL'}), GAME)
+    check("with profiles, a pack's device save is left out",
+          ((folder / 'save.dat').read_bytes(),
+           (folder.parent.parent / ('0' * 32) / GAME).exists()), (b'MINE', False))
+    E.device_saves_synced = real
+
+
+def pack_of(base, files):
+    path = base / 'in.zip'
+    with zipfile.ZipFile(path, 'w') as z:
+        for name, body in files.items():
+            z.writestr(name, body)
+    return path
+
+
 def test_launch():
     base, _ = reset()
     rom = Path(os.environ['HOME']) / 'roms/switch/g.nsp'
@@ -406,6 +487,7 @@ def main():
     E.eden_is_running = lambda: False
     E.ryujinx_is_running = lambda: False
     for test in (test_saves, test_users, test_keys_and_firmware, test_mods, test_carry,
+                 test_save_parts, test_eden_size_file,
                  test_launch, test_add_ons, test_active, test_keyboard_only):
         print(f'-- {test.__name__}')
         test()
