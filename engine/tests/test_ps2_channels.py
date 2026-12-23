@@ -327,11 +327,11 @@ def test_at_play():
         pushed(tmp, server)
         b = Device(tmp, 'b', server)
         sync_core.cache_dir = lambda: b.root / 'cache'
-        check('Play fetches the channel save', b.m._ps2_in_channel(7, 'b'), True)
+        check('Play fetches the channel save', b.m._save_in_channel(7, 'b'), True)
         check('onto the card', b.save(), SAVE[f'{FOLDER}/{FOLDER}'])
         server.server_features = {}
         c = Device(tmp, 'c', server)
-        check('an older server has no channels', c.m._ps2_in_channel(7, 'c'), False)
+        check('an older server has no channels', c.m._save_in_channel(7, 'c'), False)
         c.play(SAVE)
         server.op = {'action': 'upload'}
         c.sync()
@@ -339,7 +339,7 @@ def test_at_play():
     with world() as (tmp, server):
         b = Device(tmp, 'b', server)
         check('no channel yet: the legacy row still restores',
-              b.m._ps2_in_channel(7, 'b'), False)
+              b.m._save_in_channel(7, 'b'), False)
 
 
 def test_other_games_on_card():

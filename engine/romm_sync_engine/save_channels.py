@@ -150,6 +150,25 @@ def rom_file_for_save(files, save_stem, prefer_loader=False):
     return None
 
 
+def rom_file_for_game(files, launched_stem=None):
+    """The RomM file entry a packed save's channel is keyed to, or None.
+
+    A packed save is named after the game's own id, not a file, so the key is
+    the file the game boots: ``launched_stem`` when RomM lists it, else a disc
+    sheet, else the first game file by name. RomM (sync_file) and Argosy pick
+    the same way; RomM counts no .m3u as a sheet, so neither does this.
+    """
+    files = sorted((f for f in (files or [])
+                    if f.get('id') is not None and not f.get('missing_from_fs')
+                    and str(f.get('category') or 'game').lower() == 'game'),
+                   key=lambda f: str(f.get('file_name') or '').lower())
+    sheets = lambda fs: [f for f in fs if Path(f.get('file_name') or '').suffix.lower()
+                         in ('.cue', '.gdi', '.ccd', '.mds', '.toc')]
+    stem = (launched_stem or '').lower()
+    launched = [f for f in files if stem and Path(f.get('file_name') or '').stem.lower() == stem]
+    return next(iter(sheets(launched) or launched or sheets(files) or files), None)
+
+
 # ── Device state ──────────────────────────────────────────────────────────
 
 @dataclass

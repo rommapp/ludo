@@ -2028,7 +2028,13 @@ class LudoBackend:
             rd = g2.get('romm_data')
             if isinstance(rd, dict) and rd.get('files'):
                 rd = dict(rd)
-                rd['files'] = self._project(rd['files'], self._SNAPSHOT_FILE_KEYS)
+                files = self._project(rd['files'], self._SNAPSHOT_FILE_KEYS)
+                # Only when true, which is rare: a packed save's channel is
+                # never keyed to a file that is gone (rom_file_for_game).
+                for f, full in zip(files, rd['files']):
+                    if isinstance(full, dict) and full.get('missing_from_fs'):
+                        f['missing_from_fs'] = True
+                rd['files'] = files
                 g2['romm_data'] = rd
             if g2.get('_sibling_files'):
                 g2['_sibling_files'] = self._project(

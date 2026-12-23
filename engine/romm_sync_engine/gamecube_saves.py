@@ -16,6 +16,7 @@ a raw memory-card image (.raw): it holds every game at once and is synced as
 a file, as before.
 """
 
+import io
 import os
 import re
 import shutil
@@ -68,6 +69,15 @@ def game_code(path):
         return None
     code = head[_GAME_CODE]
     return code.decode('ascii').upper() if code.isalnum() else None
+
+
+def identity_of(data):
+    """What makes a GCI one save on a card: (game, maker, name), or None when
+    ``data`` doesn't open with a GCI header."""
+    head = bytes(data[:_HEADER])
+    if len(head) < _HEADER or not head[_GAME_CODE].isalnum():
+        return None
+    return head[_GAME_CODE], head[_MAKER_CODE], head[_FILE_NAME].split(b'\0')[0]
 
 
 def _identity(path):
@@ -132,16 +142,21 @@ def incoming_members(artifact):
     restore does; anything that is not a GCI is ignored.
     """
     artifact = Path(artifact)
-    if zipfile.is_zipfile(artifact):
-        out = []
-        with zipfile.ZipFile(artifact) as z:
-            for info in z.infolist():
-                name = info.filename.rsplit('/', 1)[-1]
-                if info.is_dir() or not name.lower().endswith(GCI_SUFFIX):
-                    continue
-                out.append((name, z.read(info)))
-        return out
-    return [(artifact.name, artifact.read_bytes())]
+    return members_of(artifact.read_bytes(), artifact.name)
+
+
+def members_of(data, name='save.gci'):
+    """incoming_members for bytes already read; ``name`` is a lone GCI's."""
+    if not zipfile.is_zipfile(io.BytesIO(data)):
+        return [(name, data)]
+    out = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            member = info.filename.rsplit('/', 1)[-1]
+            if info.is_dir() or not member.lower().endswith(GCI_SUFFIX):
+                continue
+            out.append((member, z.read(info)))
+    return out
 
 
 def is_dolphin_name(file_name):

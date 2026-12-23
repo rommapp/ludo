@@ -16,3 +16,13 @@ def test_snapshot_keeps_file_ids_and_drops_the_rest():
         'category': 'game'}]
     # the live library is not trimmed in place
     assert 'md5_hash' in games[0]['romm_data']['files'][0]
+
+
+def test_snapshot_keeps_a_file_missing_on_the_server_marked():
+    games = [{'rom_id': 1, 'romm_data': {'files': [
+        {'id': 1, 'file_name': 'a.iso', 'missing_from_fs': True},
+        {'id': 2, 'file_name': 'b.iso', 'missing_from_fs': False}]}}]
+    slim = LudoBackend._slim_for_snapshot(LudoBackend.__new__(LudoBackend), games)
+    assert slim[0]['romm_data']['files'] == [
+        {'id': 1, 'file_name': 'a.iso', 'missing_from_fs': True},
+        {'id': 2, 'file_name': 'b.iso'}]
