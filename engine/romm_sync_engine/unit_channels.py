@@ -8,7 +8,8 @@ all of them (_sync_unit_channel, _write_unit_channel, _pull_unit_channels).
 
 The units are the ones Sigil builds, which is what Argosy pushes: a PS2 card
 holding just the game, a GameCube game's .gci (a flat zip when it has
-several), a PSP game's SAVEDATA folders zipped. They go up as 'neutral', the
+several), a PSP game's SAVEDATA folders zipped, a 3DS title's data and extdata
+folders zipped. They go up as 'neutral', the
 name RomM's channels give a unit any emulator of the platform can be given.
 """
 
@@ -304,6 +305,50 @@ class PspUnit(_PackedUnit):
         return ''
 
 
+class N3dsUnit(_PackedUnit):
+    """A 3DS title's data and extdata folders, from the Citra or Azahar core."""
+
+    def _shape(self, data):
+        return 'FOLDER'
+
+    @staticmethod
+    def _read(data):
+        try:
+            return folder_saves.n3ds_contents(io.BytesIO(data))
+        except (zipfile.BadZipFile, OSError, ValueError) as e:
+            raise UnreadableSave(f'not a 3DS save: {e}') from e
+
+    def contents(self, data):
+        return self._read(data)[0]
+
+    def _folders(self):
+        """Where this title's save goes, or None."""
+        title_id = self.m._rom_save_id(self.rom_id, '3ds')
+        return self.m._n3ds_unit_for(self.rom_id, title_id) if title_id else None
+
+    def refuses(self, data, contents):
+        unit, low = self._folders(), self._read(data)[1]
+        if not unit:
+            return 'no title id or save folder for it'
+        here = unit['data'].parent.name.lower()
+        return f'a save of {low}, not {here}' if low and low != here else ''
+
+    def occupied(self, contents):
+        unit = self._folders()
+        return bool(unit) and folder_saves.n3ds_has_save(unit)
+
+    def restore(self, data, contents, backup):
+        # What it replaces is always moved to our save_backups.
+        if not self.m._restore_folder_save(
+                {'rom_id': self.rom_id, '_data': data, 'file_name': 'save.zip'}, None, None):
+            return 'could not be restored'
+        unit = self._folders()
+        key = self.m._title_id_key(self.m._rom_save_id(self.rom_id, '3ds'))
+        self._now_holds(self.m._pack_folder_unit(
+            '3ds', self.rom_id, key, lambda d: folder_saves.n3ds_pack(unit, d)))
+        return ''
+
+
 # By _platform_of. PS2 needs its card's place worked out first
 # (AutoSyncManager._unit_without_save).
-UNITS = {'ps2': Ps2Unit, 'gamecube': GciUnit, 'psp': PspUnit}
+UNITS = {'ps2': Ps2Unit, 'gamecube': GciUnit, 'psp': PspUnit, '3ds': N3dsUnit}

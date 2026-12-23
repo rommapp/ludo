@@ -1,8 +1,9 @@
-"""GameCube and PSP saves sync through RomM's save channels.
+"""GameCube, PSP and 3DS saves sync through RomM's save channels.
 
 Run with `python3 engine/tests/test_unit_channels.py`.
 
-Both are packed: a GameCube game's .gci files, a PSP game's SAVEDATA folders.
+All are packed: a GameCube game's .gci files, a PSP game's SAVEDATA folders,
+a 3DS title's data and extdata folders.
 They go through the flow test_ps2_channels covers for PS2, so what is asserted
 here is what differs, with a fake server and real files on disk:
 
@@ -201,7 +202,36 @@ class Psp(Device):
         return zipped(files)
 
 
-KINDS = (GameCube, Psp)
+class N3ds(Device):
+    slug, rom_ext, core, library = '3ds', '.3ds', 'citra', 'Citra'
+    stamp = ('retroarch', 'Citra')
+    T = 'title/00040000/00055d00/data/'
+    E = 'extdata/00000000/0000055D/'
+    ONE = {T + '00000001/main': b'old' * 100}
+    TWO = {**ONE, E + 'user/ghost': b'ghost'}
+    NEWER = {T + '00000001/main': b'newer' * 100}
+    OTHER = {T + '00000001/main': b'other' * 100}
+    FOREIGN = zipped({'00040000/00033500/data/00000001/main': b'z'})
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.game['romm_data']['save_target'] = '00040000/00055d00'
+
+    @property
+    def folder(self):
+        base = {'core': self.saves / 'Citra', 'flat': self.saves}.get(self.mode)
+        if self.mode == 'content':
+            base = self.saves / (self.m._content_dir_for_game(self.game)
+                                 or sync_core.platform_folder_name(self.slug))
+        return base / 'Citra' / 'sdmc' / 'Nintendo 3DS' / ('0' * 32) / ('0' * 32)
+
+    @classmethod
+    def pack(cls, files, base='00040000/00055d00/'):
+        return zipped({n.replace(cls.T, base + 'data/').replace(cls.E, base + 'extdata/'): d
+                       for n, d in files.items()})
+
+
+KINDS = (GameCube, Psp, N3ds)
 MODES = ('core', 'content', 'flat')
 
 
@@ -225,7 +255,7 @@ def test_first_push():
     for cls in KINDS:
         for mode in MODES:
             for files, shape in ((cls.ONE, 'SINGLE'), (cls.TWO, 'MULTI')):
-                shape = 'FOLDER' if cls is Psp else shape
+                shape = 'FOLDER' if cls in (Psp, N3ds) else shape
                 with world() as (tmp, server):
                     a = cls(tmp, 'a', server, mode=mode)
                     a.play(files)
@@ -310,7 +340,7 @@ def test_conflicts():
     for cls in KINDS:
         with world() as (tmp, server):
             # Other bytes, other names order, folder entries: another client's zip.
-            theirs = zipped(dict(reversed(cls.TWO.items())))
+            theirs = (cls.pack if cls is N3ds else zipped)(dict(reversed(cls.TWO.items())))
             server.put(theirs, chash='from-another-client')
             b = cls(tmp, 'b', server)
             b.play(cls.TWO)
@@ -333,8 +363,10 @@ def test_conflicts():
             check(f'{cls.slug}: and settles', counts(b.sync()), (0, 0, 0, 0))
             a.play(cls.NEWER)
             a.answer = 'server'
+            # A 3DS save without extdata leaves the extdata here alone.
+            kept = {n: d for n, d in a.files().items() if cls is N3ds and n.startswith(cls.E)}
             check(f'{cls.slug}: taking the other restores it',
-                  (counts(a.sync()), a.files()), ((0, 1, 0, 0), cls.OTHER))
+                  (counts(a.sync()), a.files()), ((0, 1, 0, 0), {**kept, **cls.OTHER}))
             check(f'{cls.slug}: and settles too', counts(a.sync()), (0, 0, 0, 0))
 
 
@@ -397,6 +429,18 @@ def test_standalone_ppsspp():
         check('as PPSSPP', (m['emulator'], m.get('core')), ('ppsspp', None))
         check('and reaches the other device', (counts(a.sync()), a.files()),
               ((0, 1, 0, 0), Psp.NEWER))
+
+
+def test_3ds_older_zip():
+    with world() as (tmp, server):
+        server.put(N3ds.pack(N3ds.TWO, base=''), chash='older-client')
+        a, b = N3ds(tmp, 'a', server), N3ds(tmp, 'b', server)
+        b.play(N3ds.TWO)
+        check('3ds: an older client\'s zip of the same save is no conflict',
+              (b.sync()['conflicts'], b.asked), ([], 0))
+        server.put(N3ds.pack(N3ds.TWO, base=''), chash='older-client')
+        check('3ds: and restores', (counts(a.sync()), a.files()), ((0, 1, 0, 0), N3ds.TWO))
+        check('3ds: then is in sync', counts(a.sync()), (0, 0, 0, 0))
 
 
 def test_at_play():
