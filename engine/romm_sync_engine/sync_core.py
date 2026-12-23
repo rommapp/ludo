@@ -21823,12 +21823,15 @@ class AutoSyncManager:
                 self.log(f"     Server: {server_str}")
                 
                 if overwrite_behavior == "Smart (prefer newer)":
-                    if time_diff > 60:  # Local is more than 1 minute newer
-                        self.log(f"     → Local is newer, keeping local")
-                        return False, f"Local {file_type} is newer ({time_diff:.1f}s difference)"
-                    elif abs(time_diff) <= 10:  # Within 10s = same file (upload latency)
+                    if abs(time_diff) <= 10:  # Within 10s = same file (upload latency)
                         self.log(f"     → Timestamps within 10s, skipping (likely same file)")
                         return False, f"{file_type} timestamps are equivalent ({abs(time_diff):.1f}s difference)"
+                    elif time_diff > 0:
+                        # Any newer local file wins. This once asked for a full
+                        # minute, so a save written at exit was replaced by the
+                        # one uploaded mid-game seconds before it.
+                        self.log(f"     → Local is newer, keeping local")
+                        return False, f"Local {file_type} is newer ({time_diff:.1f}s difference)"
                     else:
                         self.log(f"     → Server is newer, downloading")
                         return True, f"Server {file_type} is newer ({-time_diff:.1f}s newer)"
