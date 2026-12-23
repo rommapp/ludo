@@ -589,3 +589,27 @@ def restore_zip(card_path, zip_bytes, save_id):
             f.write(original)
     os.replace(tmp, card_path)
     return sorted(folders)
+
+
+# ── comparing two saves ────────────────────────────────────────────────
+def save_contents(data):
+    """{folder: {file: bytes}} of the saves in a card image or a save zip.
+
+    Timestamps and layout are left out: the same save packed by two clients
+    differs in both. The console's own folders are left out too, so a card
+    nothing was saved on is {} -- as is one no game has formatted. Raises
+    CardError for anything unreadable.
+    """
+    if data[:2] == b'PK':
+        try:
+            ids = zip_save_ids(data)
+            return {name: {f: body for f, body, _when in files}
+                    for save_id in ids
+                    for name, files in _zip_folders(data, save_id).items()}
+        except zipfile.BadZipFile as e:
+            raise CardError(str(e)) from e
+    if not data.translate(None, b'\x00\xff'):
+        return {}
+    card = Card(data)
+    return {f.name: {e.name: body for e, body in card.files(f)}
+            for f in card.folders() if not _SYSTEM_FOLDER.match(f.name)}
