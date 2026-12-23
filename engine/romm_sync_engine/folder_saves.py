@@ -11,9 +11,13 @@ Argosy, the Android RomM client, syncs each as one zip, and so does this:
   * PSP: every SAVEDATA folder starting with the serial, each zipped as a
     root of its own ("ULUS10064DATA00/…"). Folders of installed game data
     (a PARAM.SFO carrying no savedata keys) are not saves and stay out.
-  * 3DS: the title's "data" folder as root "data/", and its extdata folder
-    as root "extdata/". A restore replaces a component only when the archive
-    carries it.
+  * 3DS: the title's "data" folder and its extdata folder, under the title id
+    as its two folders ("00040000/00033500/data/…", "…/extdata/…"). Older
+    clients rooted the zip at "data/" and "extdata/"; a restore reads both,
+    and replaces a component only when the archive carries it.
+
+Empty folders inside a save travel too: Mario Kart 7 calls its save corrupted
+without the two it keeps. No hash covers them.
 
 The server hashes a zip by its entry names and their bytes, so matching those
 roots is what lets the two clients restore each other's saves. Discovery and
@@ -45,8 +49,12 @@ def pack_roots(roots, destination):
         for name, folder in roots:
             folder = Path(folder)
             z.writestr(_dir_entry(name, folder), b'')
-            for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+            for path in sorted(folder.rglob('*')):
                 rel = path.relative_to(folder).as_posix()
+                if path.is_dir() and not any(path.iterdir()):
+                    z.writestr(_dir_entry(f'{name}/{rel}', path), b'')
+                if not path.is_file():
+                    continue
                 info = zipfile.ZipInfo(f'{name}/{rel}', _zip_time(path))
                 info.compress_type = zipfile.ZIP_DEFLATED
                 z.writestr(info, path.read_bytes())
@@ -86,12 +94,15 @@ def _replace_with_root(z, root, destination, backup_dir):
     destination.mkdir(parents=True, exist_ok=True)
     base = destination.resolve()
     for info in z.infolist():
-        if info.is_dir() or not info.filename.startswith(root + '/'):
-            continue
         rel = info.filename[len(root) + 1:]
+        if not rel or not info.filename.startswith(root + '/'):
+            continue
         out = (destination / rel).resolve()
         if base not in out.parents:
             raise ValueError(f'{info.filename}: escapes the save folder')
+        if info.is_dir():
+            out.mkdir(parents=True, exist_ok=True)
+            continue
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(out.name + '.part')
         tmp.write_bytes(z.read(info))
@@ -232,8 +243,12 @@ def n3ds_sd_roots(roots):
 
 
 def n3ds_extdata_id(low_id):
-    """The extdata folder a retail title writes: its low id shifted right by 8."""
-    return f'{int(low_id, 16) >> 8:08x}'
+    """The extdata folder a retail title writes: its low id shifted right by 8.
+
+    Uppercase, unlike the title's own folders: Citra and Azahar create it so
+    (GetExtSaveDataPath), and look nowhere else on a case-sensitive disk.
+    """
+    return f'{int(low_id, 16) >> 8:08X}'
 
 
 def _id1_roots(sd_root):
@@ -266,6 +281,20 @@ def n3ds_unit(id1, title_id):
             'extdata': Path(id1) / 'extdata' / _N3DS_EXTDATA_HIGH / n3ds_extdata_id(low)}
 
 
+def _n3ds_folders(unit):
+    """{component: folder} for the parts of a unit that are on disk.
+
+    Ludo used to restore extdata under a lowercase name the emulator doesn't
+    read. That copy counts only while the emulator has none of its own.
+    """
+    found = {name: Path(unit[name]) for name in ('data', 'extdata')
+             if Path(unit[name]).is_dir()}
+    lower = Path(unit['extdata']).with_name(Path(unit['extdata']).name.lower())
+    if 'extdata' not in found and lower.is_dir():
+        found['extdata'] = lower
+    return found
+
+
 def n3ds_units(sd_root):
     """{title id (16 hex, upper): unit} for every title with a save on the card."""
     units = {}
@@ -274,29 +303,76 @@ def n3ds_units(sd_root):
         try:
             categories = [c for c in title.iterdir() if c.is_dir() and _HEX8.match(c.name)]
         except OSError:
-            continue
+            categories = []
         for category in categories:
             for low in category.iterdir():
                 if low.is_dir() and _HEX8.match(low.name) and (low / 'data').is_dir():
                     tid = f'{_N3DS_BASE_CATEGORY}{low.name}'.upper()
                     units.setdefault(tid, n3ds_unit(id1, tid))
+        # Some titles save to extdata alone (Fantasy Life).
+        try:
+            extdata = [e.name for e in (id1 / 'extdata' / _N3DS_EXTDATA_HIGH).iterdir()
+                       if e.is_dir() and _HEX8.match(e.name) and e.name.startswith('00')]
+        except OSError:
+            extdata = []
+        for name in extdata:
+            tid = f'{_N3DS_BASE_CATEGORY}{int(name, 16) << 8:08X}'
+            units.setdefault(tid, n3ds_unit(id1, tid))
     return units
 
 
 def n3ds_pack(unit, destination):
-    roots = [(name, unit[name]) for name in ('data', 'extdata') if Path(unit[name]).is_dir()]
+    title = Path(unit['data']).parent
+    base = f'{title.parent.name}/{title.name}'.lower()
+    roots = [(f'{base}/{name}', folder) for name, folder in _n3ds_folders(unit).items()]
     return pack_roots(roots, destination) if roots else None
+
+
+_N3DS_MEMBER = re.compile(r'^(?:([0-9a-f]{8})/([0-9a-f]{8})/)?(data|extdata)/', re.IGNORECASE)
+
+
+def _n3ds_roots(z):
+    """({component: its root in the zip}, title's low id or None).
+
+    The low id is missing from an older client's zip. Raises ValueError for a
+    zip that isn't one 3DS title's save.
+    """
+    roots, lows = {}, set()
+    for name in z.namelist():
+        m = _N3DS_MEMBER.match(name)
+        if m:
+            roots.setdefault(m.group(3).lower(), m.group(0)[:-1])
+            lows.add((m.group(2) or '').lower())
+    if not roots or len(lows) != 1:
+        raise ValueError('not one 3DS title\'s save')
+    return roots, lows.pop() or None
+
+
+def n3ds_contents(source):
+    """({"data/…" or "extdata/…": bytes}, title's low id or None) of a save zip,
+    alike for both ways of rooting it. Raises ValueError."""
+    with zipfile.ZipFile(source) as z:
+        roots, low = _n3ds_roots(z)
+        return {name + i.filename[len(root):]: z.read(i)
+                for name, root in roots.items() for i in z.infolist()
+                if not i.is_dir() and i.filename.startswith(root + '/')}, low
 
 
 def n3ds_restore(zip_path, unit, backup_dir=None):
     """Replace each component the zip carries; leave the others alone."""
-    roots = zip_roots(zip_path) & {'data', 'extdata'}
-    if not roots:
-        raise ValueError(f'not a 3DS save: {sorted(zip_roots(zip_path))}')
     with zipfile.ZipFile(zip_path) as z:
-        for root in sorted(roots):
-            _replace_with_root(z, root, unit[root], backup_dir)
+        roots, low = _n3ds_roots(z)
+        here = Path(unit['data']).parent.name.lower()
+        if low and low != here:
+            raise ValueError(f'a save of {low}, not {here}')
+        for name, root in sorted(roots.items()):
+            _replace_with_root(z, root, unit[name], backup_dir)
     return sorted(roots)
+
+
+def n3ds_has_save(unit):
+    """Does this title have a save file on disk?"""
+    return any(p.is_file() for f in _n3ds_folders(unit).values() for p in f.rglob('*'))
 
 
 def unit_newest(folders):

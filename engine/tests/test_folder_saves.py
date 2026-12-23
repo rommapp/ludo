@@ -11,7 +11,8 @@ which looks for save-file extensions. Asserted here:
   * discovery at the paths the libretro cores actually write, under per-core
     sorting ("PPSSPP/PSP/SAVEDATA", "Citra/Citra/sdmc/…");
   * a PSP zip holds every folder starting with the serial, as roots, and
-    leaves out installed game data; a 3DS zip holds "data/" and "extdata/";
+    leaves out installed game data; a 3DS zip holds "data/" and "extdata/"
+    under the title id;
     the SERVER hashes both the same as Argosy-shaped zips; unchanged saves
     re-pack to the same file;
   * the inventory reports one "autosave.zip" per game, matched by serial or
@@ -127,6 +128,36 @@ def run_download(m, rom_id, server_zip):
     return m.run_negotiated_save_sync()
 
 
+def n3ds_details(tmp, nested):
+    """Empty folders, extdata's case, extdata alone, another title's zip."""
+    sd = tmp / 'n3' / 'sdmc' / 'Nintendo 3DS'
+    id1 = sd / F.N3DS_ID / F.N3DS_ID
+    kart = id1 / 'title' / '00040000' / '00030800' / 'data' / '00000001'
+    write(kart / 'main', b'kart')
+    (kart / 'replay').mkdir()
+    packed = F.n3ds_pack(F.n3ds_units(sd)['0004000000030800'], tmp / 'kart.zip')
+    out = F.n3ds_unit(tmp / 'n3b', '0004000000030800')
+    F.n3ds_restore(packed, out)
+    check('3DS: an empty folder in a save survives the trip',
+          (out['data'] / '00000001' / 'replay').is_dir(), True)
+
+    stranded = id1 / 'extdata' / '00000000' / '0000055d' / 'x'
+    write(stranded, b'stranded')
+    unit = F.n3ds_units(sd)['0004000000055D00']
+    read = lambda: F.n3ds_contents(F.n3ds_pack(unit, tmp / 'e.zip'))
+    check('3DS: a title with extdata alone is found, under the old lowercase name too',
+          read(), ({'extdata/x': b'stranded'}, '00055d00'))
+    write(id1 / 'extdata' / '00000000' / '0000055D' / 'x', b'real')
+    check("3DS: the emulator's own folder wins", read()[0], {'extdata/x': b'real'})
+
+    try:
+        F.n3ds_restore(argosy_zip(tmp / 'wrong.zip', nested), out)
+        refused = False
+    except ValueError:
+        refused = True
+    check("3DS: another title's save is refused", refused, True)
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -161,10 +192,13 @@ def main():
         n3 = F.n3ds_units(sd_roots[0])
         check('the title is found with its extdata', sorted(n3), ['0004000000033500'])
         check('extdata id is the low id shifted by 8', F.n3ds_extdata_id('00113200'), '00001132')
+        check('and uppercase, as the emulators create it', F.n3ds_extdata_id('00055d00'), '0000055D')
         packed3 = F.n3ds_pack(n3['0004000000033500'], tmp / '3ds.zip')
+        nested = {f'00040000/00033500/{n}': d for n, d in N3DS_FILES.items()}
         check('3DS zip: the server hashes it as Argosy\'s',
               RomMClient.compute_content_hash(packed3),
-              RomMClient.compute_content_hash(argosy_zip(tmp / 'a_3ds.zip', N3DS_FILES)))
+              RomMClient.compute_content_hash(argosy_zip(tmp / 'a_3ds.zip', nested)))
+        n3ds_details(tmp, nested)
 
         m = manager(saves)
         check('RomM\'s split 3DS id is the same title',
@@ -203,6 +237,11 @@ def main():
               (id1 / 'extdata' / '00000000' / '00000335' / 'Quota.dat').exists(), True)
 
         # A device that has never run the game: the folders the core creates.
+        run_download(manager(saves), 2, argosy_zip(
+            tmp / 's_3dsn.zip', {f'00040000/00033500/{n}': d for n, d in N3DS_FILES.items()}))
+        check("3DS: Argosy's nested zip restores",
+              (id1 / 'title' / '00040000' / '00033500' / 'data' / '00000001' / 'main').read_bytes(),
+              N3DS_FILES['data/00000001/main'])
         fresh = tmp / 'fresh'
         fresh.mkdir()
         run_download(manager(fresh, mode='flat'), 1, argosy_zip(tmp / 'f1.zip', PSP_FILES))
