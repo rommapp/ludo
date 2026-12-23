@@ -107,6 +107,10 @@ def test_rom_file_for_save():
              {'id': 8, 'file_name': 'FF7 (Disc 2).chd'},
              {'id': 9, 'file_name': 'FF7.m3u'}]
     check('disc set saves under its m3u', rom_file_for_save(discs, 'Final Fantasy VII'), discs[2])
+    sheet = [{'id': 3, 'file_name': 'Game.bin'}, {'id': 4, 'file_name': 'Game.cue'}]
+    check('a .bin/.cue pair keeps the first listed', rom_file_for_save(sheet, 'Game'), sheet[0])
+    check('or the sheet that boots, when asked',
+          rom_file_for_save(sheet, 'Game', prefer_loader=True), sheet[1])
     check('file without id ignored', rom_file_for_save([{'file_name': 'x.sfc'}], 'x'), None)
     check('no files', rom_file_for_save(None, 'x'), None)
 
