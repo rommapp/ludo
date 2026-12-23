@@ -44,11 +44,17 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import retrodeck_xemu as retrodeck
+
 log = logging.getLogger(__name__)
 
 KEY = 'pcsx2'
 
 FLATPAK_CONFIG = Path('~/.var/app/net.pcsx2.PCSX2/config/PCSX2')
+
+# RetroDECK carries a PCSX2 of its own, run from inside its flatpak.
+RETRODECK_CONFIG = Path(f'~/.var/app/{retrodeck.APP_ID}/config/PCSX2')
+_IN_RETRODECK = '/app/retrodeck/components/pcsx2'
 
 # The first PCSX2 with -gamecfg, for messages; supports_gamecfg looks for the
 # option itself, as an AppImage or a PATH build doesn't tell its version.
@@ -131,6 +137,9 @@ def _binary_path(executable):
     exe = str(executable)
     if not exe.startswith('flatpak:'):
         return Path(os.path.realpath(exe))
+    if exe == retrodeck.EXECUTABLE:
+        folder = retrodeck.component('pcsx2', binary='pcsx2-qt')
+        return Path(os.path.realpath(folder / 'bin' / 'pcsx2-qt')) if folder else None
     for root in _FLATPAK_ROOTS:
         # current/active links to the deployed commit, so an update to the
         # flatpak changes the resolved path.
@@ -169,17 +178,35 @@ def supports_gamecfg(executable):
     return _gamecfg_builds[build]
 
 
+def bundled():
+    """RetroDECK's own PCSX2 as (executable, label), or None.
+
+    Only a build Ludo can use counts: RetroDECK's version is not the user's to
+    change, so an old one (2.8.2 in 0.10.10b) is no more use to them listed as
+    too old than left out. It appears by itself once RetroDECK updates it. The
+    same goes for a RetroDECK never opened, which has no PCSX2 settings yet:
+    PCSX2 would stop at its first-run setup instead of starting the game.
+    """
+    if (RETRODECK_CONFIG.expanduser() / 'inis' / 'PCSX2.ini').is_file() \
+            and supports_gamecfg(retrodeck.EXECUTABLE):
+        return retrodeck.EXECUTABLE, 'PCSX2 (RetroDECK)'
+    return None
+
+
 # The shape of sync_core.STANDALONE_EMULATORS, so detection and the build
 # picker treat PCSX2 like Eden and Cemu, plus:
 #   covers       whether the core picker offers it for a platform
 #   usable       whether Ludo can use the build at a path; the others are
 #                neither offered nor launched
+#   bundled      a build that comes inside another app, used after the
+#                emulator's own installs
 #   min_version  what to tell the user when it can't
 SPEC = {
     'name': 'PCSX2',
     'platforms': ('playstation 2', 'ps2'),
     'covers': covers,
     'usable': supports_gamecfg,
+    'bundled': bundled,
     'min_version': MIN_VERSION,
     'flatpak_id': 'net.pcsx2.PCSX2',
     # EmuDeck installs ~/Applications/pcsx2-Qt.AppImage; upstream ships
@@ -197,9 +224,11 @@ def data_dir(executable):
     Native and AppImage builds use $XDG_CONFIG_HOME/PCSX2 (~/.config/PCSX2),
     or ~/PCSX2 when that exists instead, which is where PCSX2 kept it before
     it followed XDG (EmuFolders::SetDataDirectory). The Flathub build keeps it
-    inside its sandbox. PCSX2 resolves the directory through symlinks, and so
-    does this.
+    inside its sandbox, and RetroDECK's inside RetroDECK's. PCSX2 resolves the
+    directory through symlinks, and so does this.
     """
+    if str(executable or '') == retrodeck.EXECUTABLE:
+        return Path(os.path.realpath(RETRODECK_CONFIG.expanduser()))
     if str(executable or '').startswith('flatpak:'):
         return Path(os.path.realpath(FLATPAK_CONFIG.expanduser()))
     xdg = os.environ.get('XDG_CONFIG_HOME')
@@ -434,5 +463,9 @@ def command(executable, disc, gamecfg, grants=()):
                 continue
             seen.add(path)
             opts.append(f'--filesystem={path}' + (':ro' if mode == 'ro' else ''))
+        if executable == retrodeck.EXECUTABLE:
+            # Its libraries are its own, not the ones RetroDECK shares.
+            opts = [f'--env=LD_LIBRARY_PATH={_IN_RETRODECK}/lib', *opts,
+                    f'--command={_IN_RETRODECK}/bin/pcsx2-qt']
         return ['flatpak', 'run', *opts, executable.split(':', 1)[1], *args]
     return [str(executable), *args]

@@ -440,6 +440,83 @@ def test_usable_build_preferred(tmp):
           find_standalone_executable('pcsx2', spec), str(old))
 
 
+def test_retrodeck(tmp):
+    """RetroDECK's own PCSX2: used once it is new enough, unseen until then."""
+    home = tmp / 'home'
+    home.mkdir()
+    os.environ['HOME'] = str(home)
+    os.environ['XDG_CONFIG_HOME'] = str(home / '.config')
+    sync_core.flatpak_app_installed = lambda app: app == 'net.retrodeck.retrodeck'
+    sync_core.shutil.which = lambda n: None
+    real_cache = sync_core.cache_dir
+    sync_core.cache_dir = lambda: home / '.config' / 'ludo' / 'cache'
+    spec = standalone_spec('pcsx2')
+    rd = 'flatpak:net.retrodeck.retrodeck'
+    ra = RetroArchInterface.__new__(RetroArchInterface)
+    ra.retroarch_executable = 'flatpak run net.retrodeck.retrodeck'
+    ra.settings = Settings({('CoreOverrides', 'ps2'): 'standalone:pcsx2'})
+
+    def seen():
+        opts = ra.standalone_options_for_platform('PlayStation 2', 'ps2')
+        return (find_standalone_executable('pcsx2', spec),
+                [b['label'] for b in sync_core.find_standalone_builds('pcsx2', spec)],
+                [(o['installed'], o['supported']) for o in opts],
+                ra.standalone_emulator_status('PlayStation 2', 'ps2').get('key'))
+
+    try:
+        nothing = ('', [], [(False, False)], None)
+        check('RetroDECK without a PCSX2', seen(), nothing)
+        data = home / '.var/app/net.retrodeck.retrodeck/config/PCSX2'
+        cards = home / 'retrodeck' / 'saves' / 'ps2' / 'pcsx2' / 'memcards'
+        settings = (f"[Folders]\nBios = {home}/retrodeck/bios\n"
+                    f"MemoryCards = {cards}\n").encode()
+        touch(data / 'inis' / 'PCSX2.ini', settings)
+        binary = touch(home / '.local/share/flatpak/app/net.retrodeck.retrodeck/current'
+                       '/active/files/retrodeck/components/pcsx2/bin/pcsx2-qt', OLD_PCSX2)
+        check("RetroDECK's 2.8.2: not shown anywhere, PS2 on its core", seen(), nothing)
+        binary.write_bytes(NEW_PCSX2)
+        check('RetroDECK updated it: offered, and the pin works', seen(),
+              (rd, ['PCSX2 (RetroDECK)'], [(True, True)], 'pcsx2'))
+        (data / 'inis' / 'PCSX2.ini').unlink()
+        check('RetroDECK never opened: not yet', seen(), nothing)
+        touch(data / 'inis' / 'PCSX2.ini', settings)
+
+        app = touch(home / 'Applications' / 'pcsx2-Qt.AppImage', NEW_PCSX2, exec_=True)
+        check("the user's own PCSX2 comes first",
+              find_standalone_executable('pcsx2', spec), str(app))
+        check("...and RetroDECK's can be chosen", find_standalone_executable(
+            'pcsx2', spec, Settings({('Emulators', 'pcsx2_path'): rd})), rd)
+        app.write_bytes(OLD_PCSX2)
+        check("the user's is too old: RetroDECK's",
+              find_standalone_executable('pcsx2', spec), rd)
+
+        saves = home / 'retrodeck' / 'saves'
+        ra.save_dirs = {'saves': str(saves)}
+        ra.get_save_subdir_mode = lambda kind: 'content'
+
+        class BM:
+            system_dir = str(home / 'retrodeck' / 'bios')
+        ra.bios_manager = BM()
+        iso = touch(home / 'retrodeck' / 'roms' / 'ps2' / 'Game.iso', b'\0' * 64)
+        cmd, err = ra.build_launch_command(iso, 'PlayStation 2', platform_slug='ps2')
+        lib = '/app/retrodeck/components/pcsx2'
+        gamecfg = home / '.config/ludo/cache/pcsx2/Game.ini'
+        card = saves / 'ps2' / 'Game.ps2'
+        check('its command', (err, cmd), (None, [
+            'flatpak', 'run', f'--env=LD_LIBRARY_PATH={lib}/lib',
+            f'--filesystem={iso.parent}:ro', f'--filesystem={card.parent}',
+            f'--filesystem={gamecfg.parent}:ro', f'--command={lib}/bin/pcsx2-qt',
+            'net.retrodeck.retrodeck', '-batch', '-nogui', '-fullscreen',
+            '-gamecfg', str(gamecfg), '--', str(iso)]))
+        check("it opens the synced card from RetroDECK's card folder",
+              as_pcsx2_opens(cards, read_ini(gamecfg).get('MemoryCards', 'Slot1_Filename')),
+              card.resolve())
+        check("RetroDECK's settings not written",
+              (data / 'inis' / 'PCSX2.ini').read_bytes(), settings)
+    finally:
+        sync_core.cache_dir = real_cache
+
+
 def test_too_old_falls_back_to_core(tmp):
     """A pinned PCSX2 without -gamecfg: not offered, not launched; the core."""
     home = tmp / 'home'
@@ -650,6 +727,7 @@ def main():
         with tempfile.TemporaryDirectory() as t:
             test_pinning_and_launch(Path(t))
         for test in (test_gamecfg_support, test_usable_build_preferred,
+                     test_retrodeck,
                      test_too_old_falls_back_to_core,
                      test_launch_fallback_is_a_core_launch,
                      test_card_folder_by_core, test_end_to_end_core_sorting,

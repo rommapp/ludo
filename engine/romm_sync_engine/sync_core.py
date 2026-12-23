@@ -1639,6 +1639,10 @@ def find_standalone_builds(key, spec, settings=None):
         if found:
             add(found, f"{spec.get('name') or key} ({name} on PATH)", 'path')
 
+    bundled = spec['bundled']() if 'bundled' in spec else None
+    if bundled:
+        add(*bundled, 'flatpak')
+
     # Mark what an unconfigured Ludo would pick, so the UI can label the
     # automatic choice with the build it actually resolves to rather than
     # describing the rule and hoping the user works it out.
@@ -1750,6 +1754,10 @@ def _detected_standalone_executables(spec):
         found = shutil.which(name)
         if found:
             yield found
+
+    bundled = spec['bundled']() if 'bundled' in spec else None
+    if bundled:
+        yield bundled[0]
 
 
 # ─── RomM slug → ES-DE / RetroDECK ROM folder ────────────────────────────────
