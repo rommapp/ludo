@@ -456,19 +456,40 @@ def provide_bios(folder, images):
     return copied
 
 
+def _cue_image(cue):
+    """The data image a .cue names, or the .cue itself when it's not on disk.
+
+    PCSX2's file dialog offers .cue, but it can't read one: with -batch it
+    quits without a word. It wants the .bin, and on a PS2 disc the data is
+    always the first track.
+    """
+    try:
+        text = cue.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return cue
+    m = re.search(r'^\s*FILE\s+(?:"([^"]+)"|(\S+))', text, re.I | re.M)
+    if m:
+        image = cue.parent / (m.group(1) or m.group(2))
+        if image.is_file():
+            return image
+    # A renamed dump: the .cue still names the old file.
+    image = cue.with_suffix('.bin')
+    return image if image.is_file() else cue
+
+
 def disc_to_boot(rom_path):
     """The disc image PCSX2 should open for ``rom_path``.
 
-    PCSX2 opens images, not playlists: for a .m3u (Ludo's multi-disc set) it is
-    handed the first disc the playlist names. A folder gives its .cue when it
-    has one (a .bin alone loses the track layout), else its largest file.
+    PCSX2 opens images, not playlists or cue sheets: a .m3u (Ludo's multi-disc
+    set) gives the first disc it names, a .cue its data track, and a folder its
+    .cue's data track when it has one, else its largest file.
     """
     path = Path(rom_path)
     if path.is_dir():
         files = [f for f in path.iterdir() if f.is_file()]
         cues = sorted(f for f in files if f.suffix.lower() == '.cue')
         if cues:
-            return cues[0]
+            return _cue_image(cues[0])
         files = sorted((f for f in files if f.suffix.lower() != '.m3u'),
                        key=lambda f: f.stat().st_size, reverse=True)
         return files[0] if files else path
@@ -480,10 +501,11 @@ def disc_to_boot(rom_path):
                     disc = Path(line)
                     disc = disc if disc.is_absolute() else path.parent / disc
                     if disc.is_file():
-                        return disc
+                        path = disc
+                        break
         except OSError:
             pass
-    return path
+    return _cue_image(path) if path.suffix.lower() == '.cue' else path
 
 
 def command(executable, disc, gamecfg, grants=()):

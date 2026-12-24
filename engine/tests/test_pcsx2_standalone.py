@@ -199,9 +199,18 @@ def test_discs(tmp):
     check('folder -> largest image, never the playlist', p2.disc_to_boot(d), b)
     check('an image is itself', p2.disc_to_boot(a), a)
     bc = tmp / 'bincue'
-    touch(bc / 'Game (Track 1).bin', b'1' * 50)
-    cue = touch(bc / 'Game.cue', b'FILE "Game (Track 1).bin" BINARY\n')
-    check('folder with a .cue -> the .cue, not its larger .bin', p2.disc_to_boot(bc), cue)
+    data = touch(bc / 'Game (Track 1).bin', b'1' * 50)
+    touch(bc / 'Game (Track 2).bin', b'2' * 90)
+    cue = touch(bc / 'Game.cue', b'FILE "Game (Track 1).bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n'
+                                 b'FILE "Game (Track 2).bin" BINARY\r\n  TRACK 02 AUDIO\r\n')
+    check('folder with a .cue -> its data track, not the larger one', p2.disc_to_boot(bc), data)
+    check('.cue -> its data track', p2.disc_to_boot(cue), data)
+    cues = touch(bc / 'Game.m3u', b'Game.cue\n')
+    check('m3u of .cue -> the data track', p2.disc_to_boot(cues), data)
+    old = touch(tmp / 'renamed' / 'New.cue', b'FILE Old.bin BINARY\n')
+    check('.cue whose image is gone is passed as-is', p2.disc_to_boot(old), old)
+    new = touch(tmp / 'renamed' / 'New.bin', b'1')
+    check('renamed dump -> the .bin beside it', p2.disc_to_boot(old), new)
     broken = touch(tmp / 'broken.m3u', b"missing.iso\n")
     check('m3u naming nothing on disk is passed as-is', p2.disc_to_boot(broken), broken)
 
