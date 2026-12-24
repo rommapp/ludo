@@ -625,21 +625,23 @@ class Xbox360Unit(_FolderUnit):
 
 
 class WiiUUnit(_PackedUnit):
-    """A Wii U title's account and common saves, from Cemu. ``meta/`` travels
-    along, but Cemu writes it on first boot: it is no save."""
+    """A Wii U title's account and common saves, from Cemu or its core.
+    ``meta/`` travels along, but Cemu writes it on first boot: it is no save."""
 
     def _shape(self, data):
         return 'FOLDER'
 
     def stamp(self):
+        if self.m._wiiu_on_core():
+            return 'retroarch', self.m.retroarch.core_library_id(cemu_saves.CORE) or cemu_saves.CORE
         return 'cemu', None
 
     def busy(self):
-        return 'Cemu' if emulator_saves.cemu_is_running() else None
+        return self.m._wiiu_busy()
 
     def contents(self, data):
         files = _files_of(data, 'a Wii U save')
-        target = self.m._cemu_target()
+        target = self.m._cemu_target(rom_id=self.rom_id)
         try:
             parts = cemu_saves._zip_components(
                 list(files), target[1] if target else int(cemu_saves.PACK_ACCOUNT, 16))
@@ -659,11 +661,11 @@ class WiiUUnit(_PackedUnit):
     def waits(self, names):
         if not self.m._wiiu_title_id(self.rom_id):
             return 'the game does not say which title it is'
-        return '' if self.m._cemu_target(create=True) else 'no Cemu account for it'
+        return '' if self.m._cemu_target(create=True, rom_id=self.rom_id) else 'no Cemu account for it'
 
     def _here(self):
         """This title's save in Cemu, or None."""
-        target, title = self.m._cemu_target(), self.m._wiiu_title_id(self.rom_id)
+        target, title = self.m._cemu_target(rom_id=self.rom_id), self.m._wiiu_title_id(self.rom_id)
         return (cemu_saves.units(target[0].mlc, target[1]).get(title.upper())
                 if target and title else None)
 

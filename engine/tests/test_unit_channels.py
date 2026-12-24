@@ -146,6 +146,8 @@ class Device:
     get_emulator_info_from_path = lambda self, path: {}
     emulator_directory_map = {}
     get_available_cores = lambda self: {}
+    wiiu_on_core = lambda self, executable=None: False
+    core_option = lambda self, library, key: ''
     ensure_content_save_sorting = lambda self: setattr(self, 'mode', 'content')
     bios_manager = property(lambda self: type('B', (), {'system_dir': self.root / 'system'})())
     convert_to_retroarch_filename = lambda self, name, kind, folder, slot=None: name
@@ -432,6 +434,23 @@ class WiiU(Device):
         return {n: d for n, d in files.items() if n.startswith(cls.C)}
 
 
+class WiiUCore(WiiU):
+    """The same games on RetroArch's Cemu core."""
+
+    stamp = ('retroarch', 'cemu')
+    modes = ('core', 'content', 'flat')
+    read_while_running = False
+    can_be_unmatched = False
+    wiiu_on_core = lambda self, executable=None: True
+
+    @property
+    def folder(self):
+        # The core adds its own folder, except to one that is called that.
+        base = {'core': self.saves / 'Cemu', 'flat': self.saves / 'Cemu',
+                'content': self.saves / 'wiiu' / 'Cemu'}[self.mode]
+        return base / 'mlc01' / 'usr' / 'save' / '00050000' / '10198f00'
+
+
 class Switch(Device):
     """Eden, with a game that keeps an account save and a device save."""
 
@@ -472,7 +491,7 @@ class Switch(Device):
 
 
 BASE = (GameCube, Psp, N3ds)
-KINDS = BASE + ((Wii, Xbox, Ps3, Vita) if sigil_saves.available() else ()) + (Xbox360, WiiU, Switch)
+KINDS = BASE + ((Wii, Xbox, Ps3, Vita) if sigil_saves.available() else ()) + (Xbox360, WiiU, WiiUCore, Switch)
 
 
 @contextlib.contextmanager
@@ -640,6 +659,7 @@ def test_wrong_saves():
 def emulator_running(cls):
     """The emulator of a platform RetroArch has no part in."""
     module, name = {Xbox360: (xenia, 'is_running'), WiiU: (emulator_saves, 'cemu_is_running'),
+                    WiiUCore: (emulator_saves, 'cemu_is_running'),
                     Switch: (emulator_saves, 'switch_is_running'),
                     Xbox: (xbox_saves, 'is_running'), Ps3: (ps3_games, 'is_running')}[cls]
     real = getattr(module, name)
@@ -872,7 +892,7 @@ def test_at_play():
             c.here()
             c.m.download_saves_for_specific_game(c.game)
             # An older Cemu or Eden row is the background sync's to restore.
-            own = cls in (WiiU, Switch)
+            own = cls in (WiiU, WiiUCore, Switch)
             check(f'{cls.slug}: with no channel, Play restores that row',
                   (c.files(), server.legacy_downloads), ({}, 0) if own else (cls.ONE, 1))
         with world() as (tmp, server):

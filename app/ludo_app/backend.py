@@ -6259,20 +6259,7 @@ class LudoBackend:
                     continue
                 seen.add(slug)
                 label = self._platform_name_for(g)
-                info = ra.describe_core_resolution(label, system_slug=slug)
-                info.update({'slug': slug, 'platform_name': label})
-                # A platform served by a standalone emulator (Switch -> Eden)
-                # has no libretro core by design; reporting "no core" for it
-                # made a working Eden look undetected (rommapp/ludo#39).
-                standalone = ra.standalone_emulator_status(label, slug)
-                # One the user pinned in place of the core (PCSX2) is a choice
-                # in the picker, not an owner: the row stays pickable, and
-                # describe_core_resolution has already said so.
-                if standalone and not standalone.get('optional'):
-                    info['standalone'] = standalone
-                    info['resolved_core'] = standalone['name'] if standalone['installed'] else ''
-                    info['source'] = 'standalone' if standalone['installed'] else 'none'
-                rows.append(info)
+                rows.append(self._core_mapping(label, slug))
             rows.sort(key=lambda r: (r['platform_name'] or '').lower())
             support = ra.core_download_support()
             return {'success': True, 'available_cores': available, 'mappings': rows,
@@ -6283,6 +6270,24 @@ class LudoBackend:
         except Exception as e:
             logging.error(f"get_core_mappings error: {e}", exc_info=True)
             return {'success': False, 'mappings': [], 'available_cores': [], 'message': str(e)}
+
+    def _core_mapping(self, label, slug):
+        """One platform's row on the Emulator Cores page."""
+        ra = self._retroarch
+        info = ra.describe_core_resolution(label, system_slug=slug)
+        info.update({'slug': slug, 'platform_name': label})
+        # A platform served by a standalone emulator (Switch -> Eden)
+        # has no libretro core by design; reporting "no core" for it
+        # made a working Eden look undetected (rommapp/ludo#39).
+        standalone = ra.standalone_emulator_status(label, slug)
+        # One the user pinned in place of the core (PCSX2) is a choice
+        # in the picker, not an owner: the row stays pickable, and
+        # describe_core_resolution has already said so.
+        if standalone and not standalone.get('optional'):
+            info['standalone'] = standalone
+            info['resolved_core'] = standalone['name'] if standalone['installed'] else ''
+            info['source'] = 'standalone' if standalone['installed'] else 'none'
+        return info
 
     async def download_core(self, core: str):
         """Install one core from the libretro buildbot (RetroArch's own core
@@ -6343,9 +6348,7 @@ class LudoBackend:
                 if (g.get('platform_slug') or (g.get('romm_data') or {}).get('platform_slug')) == slug:
                     label = self._platform_name_for(g)
                     break
-            info = ra.describe_core_resolution(label, system_slug=slug)
-            info.update({'slug': slug, 'platform_name': label})
-            return {'success': True, 'mapping': info}
+            return {'success': True, 'mapping': self._core_mapping(label, slug)}
         except Exception as e:
             logging.error(f"set_core_override error: {e}", exc_info=True)
             return {'success': False, 'message': str(e)}
