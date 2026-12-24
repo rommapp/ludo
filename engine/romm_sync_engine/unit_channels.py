@@ -540,9 +540,12 @@ class Ps3Unit(_FolderUnit):
 
     def refuses(self, data, contents):
         found = self.m._disc_game(self.rom_id, 'ps3')
-        title = found[0].title_id.upper() if found else ''
-        tops = {n.split('/', 1)[0].upper() for n in contents}
-        return '' if any(t.startswith(title) for t in tops) else f'no save of {title} in it'
+        if not found:
+            return ''
+        game, disc = found
+        return ('' if ps3_games.save_id(game.title_id, ps3_games.titles(disc),
+                                        ps3_games.saves_in(data))
+                else f'no save of {game.title_id} in it')
 
     def waits(self, names):
         if not self.m._disc_game(self.rom_id, 'ps3'):

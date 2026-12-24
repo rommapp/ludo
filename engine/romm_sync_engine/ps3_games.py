@@ -2,14 +2,17 @@
 
 A PS3 game is a disc image, or a folder: a disc dump (``PS3_DISC.SFB`` beside
 ``PS3_GAME/``) or an installed title (``PARAM.SFO`` beside ``USRDIR/``). RPCS3
-keeps a game's saves as folders named after its title id, below the one user it
-creates, in the libretro core's tree and in standalone RPCS3's alike. Sigil's
+keeps a game's saves as folders named after its title id (or another serial, see
+save_id), below the one user it creates, in the libretro core's tree and in standalone RPCS3's alike. Sigil's
 ``rpcs3`` layout packs them as one zip with those folders at its root, which is
 what Argosy uploads.
 """
 import hashlib
+import io
 import os
+import re
 import struct
+import zipfile
 from pathlib import Path
 
 from . import proc_watch, retrodeck_rpcs3, rpcs3_common
@@ -77,7 +80,13 @@ def resolve_rom(rom_path):
 def read_sfo(path):
     """The text values of a PARAM.SFO; {} when it can't be read."""
     try:
-        raw = Path(path).read_bytes()
+        return parse_sfo(Path(path).read_bytes())
+    except OSError:
+        return {}
+
+
+def parse_sfo(raw):
+    try:
         magic, _version, keys, data, count = struct.unpack_from('<4sIIII', raw)
         if magic != b'\0PSF':
             return {}
@@ -88,8 +97,65 @@ def read_sfo(path):
                 key = raw[keys + key_at:raw.index(b'\0', keys + key_at)].decode('ascii')
                 out[key] = raw[data + at:data + at + length].split(b'\0')[0].decode('utf-8', 'replace')
         return out
-    except (OSError, ValueError, struct.error):
+    except (ValueError, struct.error):
         return {}
+
+
+def _sfo_of_image(path):
+    """The bytes of PS3_GAME/PARAM.SFO in a disc image (ISO 9660), or b''."""
+    try:
+        with open(path, 'rb') as f:
+            def entry(at, size, name):
+                f.seek(at * 2048)
+                raw, i = f.read(min(size, 1 << 20)), 0
+                while i < len(raw):
+                    if not raw[i]:      # the rest of this sector is empty
+                        i = (i // 2048 + 1) * 2048
+                        continue
+                    if raw[i + 33:i + 33 + raw[i + 32]].split(b';')[0] == name:
+                        return struct.unpack_from('<I4xI', raw, i + 2)
+                    i += raw[i]
+                raise ValueError(name)
+            f.seek(16 * 2048)
+            volume = f.read(2048)
+            if volume[1:6] != b'CD001':
+                return b''
+            at, size = entry(*entry(*struct.unpack_from('<I4xI', volume, 158), b'PS3_GAME'),
+                             b'PARAM.SFO')
+            f.seek(at * 2048)
+            return f.read(min(size, 1 << 20))
+    except (OSError, ValueError, IndexError, struct.error):
+        return b''
+
+
+def _plain(title):
+    """A title to compare: "Need for Speed(TM) Carbon" is "Need for Speed™ Carbon"."""
+    return re.sub(r'\((?:tm|r|c)\)|[\W_]|[™®©]', '', title.casefold())
+
+
+def titles(root):
+    """What the game at ``root`` (see game_root) is called, in each language it has."""
+    root = Path(root)
+    sfo = (parse_sfo(_sfo_of_image(root)) if root.is_file()
+           else read_sfo(root / 'PS3_GAME' / 'PARAM.SFO') or read_sfo(root / 'PARAM.SFO'))
+    return {_plain(v) for k, v in sfo.items() if re.fullmatch(r'TITLE(_\d\d)?', k)} - {''}
+
+
+def save_id(title_id, names, saves):
+    """The serial this game's save folders start with, or '' when none is its own.
+
+    It is the title id, but some games use another edition's: the European NFS
+    Carbon (BLES00020) saves as SLES54322, its PS2 one. Then the title in the
+    save's own PARAM.SFO tells. ``names``: the game's titles. ``saves``: the
+    PARAM.SFO values of each save folder, by its name.
+    """
+    title_id = title_id.upper()
+    if any(folder.upper().startswith(title_id) for folder in saves):
+        return title_id
+    found = {m.group() for folder, sfo in saves.items()
+             if (m := re.match(r'[A-Z]{4}\d{5}', folder.upper()))
+             and _plain(sfo.get('TITLE', '')) in names}
+    return found.pop() if len(found) == 1 else ''
 
 
 def game_root(rom_path):
@@ -167,14 +233,32 @@ def base_of(drive, links):
     return base
 
 
-def save_folders(base, title_id):
-    """This game's save folders under one base."""
+def save_folders(base, serial=''):
+    """The save folders under one base whose name starts with ``serial``."""
     savedata = Path(base) / 'dev_hdd0' / 'home' / USER / 'savedata'
     try:
         return sorted(p for p in savedata.iterdir()
-                      if p.is_dir() and p.name.upper().startswith(title_id.upper()))
+                      if p.is_dir() and p.name.upper().startswith(serial.upper()))
     except OSError:
         return []
+
+
+def saves_under(base):
+    """{folder: its PARAM.SFO values} of every save under one base."""
+    return {p.name: read_sfo(p / 'PARAM.SFO') for p in save_folders(base)}
+
+
+def saves_in(unit):
+    """The same for the save folders packed in a unit."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(unit)) as z:
+            out = {n.split('/', 1)[0]: {} for n in z.namelist() if '/' in n}
+            for folder in out:
+                if f'{folder}/PARAM.SFO' in z.namelist():
+                    out[folder] = parse_sfo(z.read(f'{folder}/PARAM.SFO'))
+            return out
+    except (zipfile.BadZipFile, OSError):
+        return {}
 
 
 def is_running():

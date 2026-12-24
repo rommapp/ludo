@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from romm_sync_engine import ps3_games, sigil_saves, sync_core  # noqa: E402
+from romm_sync_engine import ps3_games, sigil_saves, sync_core, unit_channels  # noqa: E402
 import test_wii_saves as wii  # noqa: E402
 
 check, write, FAILURES = wii.check, wii.write, wii.FAILURES
@@ -110,6 +110,73 @@ def standalone(tmp, game, server):
     check('...and read back', [r['emulator'] for r in alone._folder_inventory_entries()], ['rpcs3'])
 
 
+def image(path, sfo):
+    """A disc image holding PS3_GAME/PARAM.SFO and nothing else."""
+    def entry(name, at, size):
+        n = 33 + len(name) + (len(name) + 1) % 2
+        return (struct.pack('<BBI4xI4x14xB', n, 0, at, size, len(name)) + name).ljust(n, b'\0')
+    root, folder = entry(b'PS3_GAME', 18, 2048), entry(b'PARAM.SFO;1', 19, len(sfo))
+    volume = (b'\1CD001\1'.ljust(156, b'\0') + entry(b'\0', 17, 2048))
+    write(path, bytes(16 * 2048) + b''.join(
+        x.ljust(2048, b'\0') for x in (volume, root, folder, sfo)))
+    return path
+
+
+def another_serial(tmp):
+    """NFS Carbon, disc BLES00020, saves under the serial of its PS2 edition."""
+    disc = param_sfo(TITLE_ID='BLES00020', TITLE='Need for Speed™ Carbon',
+                     TITLE_03='Need for Speed™ Carbono')
+    game = tmp / 'carbon/roms/Carbon'
+    write(game / 'PS3_GAME/PARAM.SFO', disc)
+    write(game / 'PS3_GAME/USRDIR/EBOOT.BIN', b'x' * 999)
+    here, away = tmp / 'carbon/here', tmp / 'carbon/away'
+    saves = savedata(here / 'rpcs3')
+    write(saves / 'SLES54322-AREG/PARAM.SFO', param_sfo(TITLE='Need for Speed (TM) Carbono'))
+    write(saves / 'SLES54322-AREG/USR-DATA', b'career')
+    write(saves / 'BLES00999-A/PARAM.SFO', param_sfo(TITLE='Need for Speed ProStreet'))
+    m = manager(tmp, game, here)
+    rows = m._folder_inventory_entries()
+    check('a save under another serial is found by its title',
+          [sorted(zipfile.ZipFile(r['_path']).namelist()) for r in rows],
+          [['SLES54322-AREG/PARAM.SFO', 'SLES54322-AREG/USR-DATA']])
+    unit = shutil.copy(rows[0]['_path'], tmp / 'carbon.zip')
+    check('...and restored where there is none yet',
+          (wii.run_download(manager(tmp, game, away), 7, unit).get('downloaded'),
+           (savedata(away / 'rpcs3') / 'SLES54322-AREG/USR-DATA').read_bytes()), (1, b'career'))
+    kept = lambda: len(list((tmp / 'cache/save_backups/ps3').rglob('bles00020-*.zip')))
+    before = kept()
+    write(saves / 'SLES54322-AREG/USR-DATA', b'older')
+    wii.run_download(manager(tmp, game, here), 7, unit)
+    check('...or over one, which is kept',
+          ((saves / 'SLES54322-AREG/USR-DATA').read_bytes(), kept() - before), (b'career', 1))
+
+    def refused(**sfo):
+        with zipfile.ZipFile(tmp / 'other.zip', 'w') as z:
+            z.writestr('SLES54322-AREG/PARAM.SFO', param_sfo(**sfo))
+        data = (tmp / 'other.zip').read_bytes()
+        channel = unit_channels.Ps3Unit(m, m.get_games()[0])
+        return channel.refuses(data, channel.contents(data))
+    check("a server save of that name is taken, another game's is not",
+          (refused(TITLE='Need for Speed Carbon'), refused(TITLE='Another game')),
+          ('', 'no save of BLES00020 in it'))
+    check('an image tells its titles too',
+          ps3_games.titles(image(tmp / 'carbon/C.iso', disc)), ps3_games.titles(game))
+    write(tmp / 'n.iso', b'x')
+    check('...and one that is no disc has none', ps3_games.titles(tmp / 'n.iso'), set())
+
+    twin = tmp / 'carbon/roms/Carbon (USA)'
+    write(twin / 'PS3_GAME/PARAM.SFO', param_sfo(TITLE_ID='BLUS30016', TITLE='Need for Speed™ Carbon'))
+    write(twin / 'PS3_GAME/USRDIR/EBOOT.BIN', b'x' * 999)
+    games = m.get_games() + [{'rom_id': 8, 'platform_slug': 'ps3', 'is_downloaded': True,
+                              'local_path': str(twin)}]
+    m.get_games = lambda: games
+    check('two games of that title: neither gets it', m._folder_inventory_entries(), [])
+    write(saves / 'BLES00020-A/DATA', b'own')
+    check("the disc's own serial comes first",
+          [(r['rom_id'], zipfile.ZipFile(r['_path']).namelist())
+           for r in m._folder_inventory_entries()], [(7, ['BLES00020-A/DATA'])])
+
+
 def main():
     if not sigil_saves.available():
         print("SKIP: sigil library not loaded")
@@ -179,6 +246,8 @@ def main():
         check('a save before the core has ever run',
               (savedata(bare / 'rpcs3') / f'{GAME}-SAVE1/DATA').read_bytes(), b'newer')
         standalone(tmp, game, server)
+        rd.exists() and shutil.rmtree(rd)
+        another_serial(tmp)
     print(f"\nFAILED: {', '.join(FAILURES)}" if FAILURES else '\nall passed')
     return 1 if FAILURES else 0
 

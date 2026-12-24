@@ -17726,10 +17726,32 @@ class AutoSyncManager:
     def _ps3_collect(self, rom_id, base):
         """(unit bytes, when it was saved) for this game under one base, or None."""
         found = self._disc_game(rom_id, 'ps3')
-        folders = ps3_games.save_folders(base, found[0].title_id) if found else []
+        serial = self._ps3_save_id(rom_id, ps3_games.saves_under(base)) if found else ''
+        return self._ps3_collect_as(serial, found, base) if serial else None
+
+    def _ps3_save_id(self, rom_id, saves):
+        """ps3_games.save_id for a game that is here. '' too when another game
+        here has the same title: the save could be either's."""
+        game, disc = self._disc_game(rom_id, 'ps3')
+        names = ps3_games.titles(disc)
+        serial = ps3_games.save_id(game.title_id, names, saves)
+        if serial and serial != game.title_id.upper():
+            tile = (self._game_for_rom(rom_id) or {}).get('rom_id')
+            for other in self.get_games() or []:
+                if (other.get('is_downloaded') and _platform_of(other) == 'ps3'
+                        and other.get('rom_id') != tile):
+                    found = self._disc_game(other.get('rom_id'), 'ps3')
+                    if found and names & ps3_games.titles(found[1]):
+                        return ''
+        return serial
+
+    @staticmethod
+    def _ps3_collect_as(serial, found, base):
+        """(unit bytes, when it was saved) of the folders named ``serial``..., or None."""
+        folders = ps3_games.save_folders(base, serial)
         if not folders:
             return None
-        game, disc = found
+        game, disc = _dc_replace(found[0], title_id=serial, save_id=serial), found[1]
         result = sigil_saves.collect(game, ps3_games.LAYOUT, str(disc), str(base),
                                      game_ids=[game.title_id], profile=ps3_games.USER)
         return (result.data, folder_saves.unit_newest(folders)) if result.data else None
@@ -17791,18 +17813,22 @@ class AutoSyncManager:
         bases = self._ps3_bases()
         if not bases:
             raise ValueError('no PS3 emulator here yet')
+        # Under the name the save itself has, which can be another edition's.
+        serial = ps3_games.save_id(game.title_id, ps3_games.titles(disc),
+                                   ps3_games.saves_in(data)) or game.title_id
         failure, done = None, 0
         for n, base in enumerate(bases):
             try:
-                here = self._ps3_collect(rom_id, base)
+                here = self._ps3_collect_as(serial, (game, disc), base)
                 if here:
                     out = (Path(backups) / 'ps3' / str(n)
                            / f"{game.title_id.lower()}-{int(time.time())}.zip")
                     out.parent.mkdir(parents=True, exist_ok=True)
                     out.write_bytes(here[0])
                 base.mkdir(parents=True, exist_ok=True)
-                sigil_saves.restore(data, game, ps3_games.LAYOUT, str(disc), str(base),
-                                    game_ids=[game.title_id], profile=ps3_games.USER,
+                sigil_saves.restore(data, _dc_replace(game, title_id=serial, save_id=serial),
+                                    ps3_games.LAYOUT, str(disc), str(base),
+                                    game_ids=[serial], profile=ps3_games.USER,
                                     overwrite_local=True)
                 done += 1
             except (sigil_saves.SigilError, OSError) as e:
