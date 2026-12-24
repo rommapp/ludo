@@ -208,6 +208,17 @@ def main():
     scan(tracker4)
     check('ready is retracted', tracker4.platforms_ready, set())
 
+    print("\na switched-off platform with games on disk is reported, not fetched")
+    fake5 = FakeBios(server=['scph39001.bin'])
+    tracker5 = make_tracker(fake5)
+    tracker5.romm_client = types.SimpleNamespace(disabled_platform_slugs=frozenset({'ps2'}))
+    scan(tracker5)
+    check('nothing downloaded while off', fake5.downloads, [])
+    check('still reported as missing', tracker5.platform_status['ps2']['ready'], False)
+    tracker5.romm_client.disabled_platform_slugs = frozenset()
+    scan(tracker5)
+    check('fetched once back on', fake5.downloads, ['scph39001.bin'])
+
     print("\nplatform resolution does not collide PS1 with PS2")
     # The server list in the order RomM returned it in the real failure:
     # 'PlayStation' first, and 'playstation' is a substring of 'playstation 2'.
