@@ -27,6 +27,15 @@ const SKIP = !playwright ? "playwright is not installed"
 // eden_config.mods_for finds on this machine), to picture an actual install.
 const LIVE = process.env.LUDO_SWITCH_LIVE ? JSON.parse(process.env.LUDO_SWITCH_LIVE) : null;
 
+// Waits for a condition instead of a fixed time, which a busy machine outruns.
+// Gives up quietly: the assertion that follows says what is missing.
+async function until(check, ms = 10_000) {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    if (await check()) return;
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+
 const FIXTURES = {
   ...POPULATED_FIXTURES,
   switch_add_ons: {
@@ -88,6 +97,7 @@ describe("Switch updates & DLC toggles", { skip: SKIP }, () => {
       await r.activateText("Test Platform");
       await r.activateText("Harness Test Game", { key: "Shift+Enter" });
       await r.pressPad(PAD.BUMPER_RIGHT);  // Overview → Files
+      await until(async () => (await r.probe()).text.includes("applied by Eden"));
 
       const p = await r.probe();
       assert.ok(p.text.toUpperCase().includes("UPDATES & DLC"), `no section: ${p.text.slice(0, 300)}`);
@@ -110,49 +120,60 @@ describe("Switch updates & DLC toggles", { skip: SKIP }, () => {
       await shot("-closed");
 
       await r.page.getByText("Installed", { exact: true }).dispatchEvent("click");
-      await r.page.waitForTimeout(300);
+      await until(async () => (await r.probe()).text.includes("Booster Course Pass Wave 2"));
       const opened = await r.probe();
       assert.ok(opened.text.includes("Booster Course Pass Wave 2"), "Installed did not open");
       await shot("-open");
 
       // The update row opens a choice of version, and the game as released.
       await r.page.getByText("Update", { exact: true }).dispatchEvent("click");
-      await r.page.waitForTimeout(400);
+      await until(async () => (await r.probe()).text.toUpperCase().includes("UPDATE EDEN APPLIES"));
       const picker = await r.probe();
       assert.ok(picker.text.toUpperCase().includes("UPDATE EDEN APPLIES"), "no update picker");
       assert.ok(picker.text.includes("[v327680]"), "older update not offered");
       assert.ok(picker.text.includes("[v262144] · download 1.0 GB"), "update on RomM not offered");
       await shot("-update", r.page.getByText("Update Eden applies", { exact: true }).locator("xpath=.."));
       await r.page.getByText("Original version (no update)", { exact: true }).dispatchEvent("click");
-      await r.page.waitForTimeout(400);
+      await until(() => srv.calls.includes("set_switch_update"));
       assert.ok(srv.calls.includes("set_switch_update"), `calls: ${srv.calls.join(", ")}`);
 
       // The DLC row opens one switch per DLC, under one for all of them.
-      await r.page.getByText("DLC", { exact: true }).dispatchEvent("click");
-      await r.page.waitForTimeout(400);
+      // The page ignores presses until the update change is through, and shows
+      // nothing meanwhile, so press until the list opens.
+      const listOpen = async () => (await r.probe()).text.includes("All DLC");
+      await until(async () => {
+        await r.page.getByText("DLC", { exact: true }).dispatchEvent("click");
+        await until(listOpen, 1000);
+        return listOpen();
+      });
       const list = await r.probe();
       assert.ok(list.text.includes("All DLC"), "no DLC list");
       await shot("-dlc", r.page.getByText("DLC Eden loads", { exact: true }).locator("xpath=.."));
       await r.page.getByText("Booster Course Pass Wave 2 [0100152000023002]", { exact: true })
         .last().dispatchEvent("click");
-      await r.page.waitForTimeout(400);
+      await until(() => srv.calls.includes("set_switch_dlc"));
       assert.ok(srv.calls.includes("set_switch_dlc"), `calls: ${srv.calls.join(", ")}`);
+      // The list ignores presses until this one has gone through, which shows
+      // as a new count on its "All DLC" row.
+      const active = (text) => text.match(/All DLC\s*(\d+)/)?.[1];
+      assert.ok(active(list.text), "no count on All DLC");
+      await until(async () => active((await r.probe()).text) !== active(list.text));
 
       // A DLC still on RomM downloads when turned on, then joins the list on.
       const fetched = srv.calls.filter((c) => c === "set_switch_dlc").length;
       assert.ok(list.text.includes("On RomM"), "DLC on RomM not offered");
       await r.page.getByText("Booster Course Pass Wave 3 [0100152000023003]", { exact: true })
         .last().dispatchEvent("click");
-      await r.page.waitForTimeout(600);
+      await until(() => srv.calls.filter((c) => c === "set_switch_dlc").length > fetched);
       assert.ok(srv.calls.includes("fetch_switch_add_on"), `calls: ${srv.calls.join(", ")}`);
       assert.equal(srv.calls.filter((c) => c === "set_switch_dlc").length, fetched + 1,
                    "fetched DLC was not turned on");
       await r.pressPad(PAD.CANCEL);
-      await r.page.waitForTimeout(300);
+      await until(async () => !(await r.probe()).text.includes("All DLC"));
 
       const before = srv.calls.filter((c) => c === "set_switch_add_on_enabled").length;
       await r.page.getByText("CTGP", { exact: true }).dispatchEvent("click");
-      await r.page.waitForTimeout(400);
+      await until(() => srv.calls.filter((c) => c === "set_switch_add_on_enabled").length > before);
       assert.equal(srv.calls.filter((c) => c === "set_switch_add_on_enabled").length, before + 1,
                    "mod toggle did not call the backend");
       assert.deepEqual(r.errors, [], "console errors");
