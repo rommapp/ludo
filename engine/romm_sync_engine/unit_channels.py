@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path
 
 from . import (cemu_saves, emulator_saves, folder_saves, gamecube_saves, ps2_memcard, ps3_games,
-               save_channels, sigil_saves, switch_emulators, title_ids, xbox_saves, xenia)
+               save_channels, sigil_saves, switch_emulators, title_ids, vita_games, xbox_saves, xenia)
 
 
 class UnreadableSave(Exception):
@@ -548,6 +548,36 @@ class Ps3Unit(_FolderUnit):
         return '' if self.m._ps3_bases() else 'no PS3 emulator here yet'
 
 
+class VitaUnit(_FolderUnit):
+    """A PS Vita game's savedata folder, from the Vita3K core."""
+
+    kind = 'psvita'
+
+    def _units(self):
+        return self.m._vita_units()
+
+    def _collects(self):
+        return [lambda: self.m._vita_collect(self.rom_id)]
+
+    def stamp(self):
+        return 'retroarch', (self.m.retroarch.core_library_id(vita_games.CORE)
+                             or vita_games.CORE)
+
+    def contents(self, data):
+        return _files_of(data, 'a Vita save')
+
+    def refuses(self, data, contents):
+        found = self.m._disc_game(self.rom_id, 'psvita')
+        title = found[0].title_id.upper() if found else ''
+        tops = {n.split('/', 1)[0].upper() for n in contents}
+        return '' if tops == {title} else f'not just a save of {title}'
+
+    def waits(self, names):
+        if not self.m._disc_game(self.rom_id, 'psvita'):
+            return 'the game does not say which one it is'
+        return '' if self.m._vita_base(self.rom_id) else 'no save folder for it'
+
+
 class Xbox360Unit(_FolderUnit):
     """An Xbox 360 game's saves, from Xenia's content folder."""
 
@@ -724,5 +754,5 @@ class SwitchUnit(_PackedUnit):
 # By _platform_of. PS2 needs its card's place worked out first
 # (AutoSyncManager._unit_without_save).
 UNITS = {'ps2': Ps2Unit, 'gamecube': GciUnit, 'psp': PspUnit, '3ds': N3dsUnit,
-         'wii': WiiUnit, 'xbox': XboxUnit, 'ps3': Ps3Unit, 'xbox360': Xbox360Unit,
+         'wii': WiiUnit, 'xbox': XboxUnit, 'ps3': Ps3Unit, 'psvita': VitaUnit, 'xbox360': Xbox360Unit,
          'wiiu': WiiUUnit, 'switch': SwitchUnit}

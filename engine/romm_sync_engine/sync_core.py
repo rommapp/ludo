@@ -34,7 +34,7 @@ from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_s
                save_convert, switch_content,
                ps3_games, unit_channels, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
-               title_ids, xbox_saves, xbox_sign, xenia)
+               title_ids, vita_games, xbox_saves, xbox_sign, xenia)
 from urllib.parse import urljoin, quote, urlparse
 import socket
 import configparser
@@ -2883,7 +2883,9 @@ def download_space_shortfall(rom_details, files, download_path, filename,
     unpacks = unpacks_folder or (
         not file_ids
         and Path(str(filename)).suffix.lower() in _UNPACKED_SUFFIXES
-        and str(rom_details.get('platform_slug') or '').lower() not in ARCADE_SLUGS + _DOSBOX_ZIP_SLUGS)
+        and str(rom_details.get('platform_slug') or '').lower() not in ARCADE_SLUGS + _DOSBOX_ZIP_SLUGS
+        and not (vita_games.is_vita(rom_details.get('platform_slug'))
+                 and Path(str(filename)).suffix.lower() == '.zip'))
     needed = int(size * (UNPACK_FACTOR if unpacks else 1) * (1 + SPACE_HEADROOM))
     free = free_bytes(download_path)
     if free is None or free >= needed:
@@ -2907,9 +2909,12 @@ def arcade_romset_stays_zipped(platform_slug, member_names):
 _DOSBOX_ZIP_SLUGS = ('win3x',)
 
 
-def archive_launches_as_is(platform_slug, member_names):
-    """True for an archive its core opens itself: an arcade romset, or a
-    Windows 3.x bundle. An outer archive holding only bundles is a wrapper."""
+def archive_launches_as_is(platform_slug, member_names, archive=''):
+    """True for an archive its core opens itself: an arcade romset, a Windows
+    3.x bundle or a Vita game. An outer archive holding only bundles is a
+    wrapper."""
+    if vita_games.is_vita(platform_slug):
+        return vita_games.stays_zipped(archive, member_names)
     if arcade_romset_stays_zipped(platform_slug, member_names):
         return True
     if str(platform_slug or '').lower() not in _DOSBOX_ZIP_SLUGS:
@@ -6451,7 +6456,8 @@ class RomMClient:
                     has_pc_game_files = any(f.lower().endswith(('.exe', '.bat', '.cfg', '.ini', '.dll')) for f in file_list)
                     should_extract = (has_subdirs and has_pc_game_files
                                       and not archive_launches_as_is(
-                                          rom_details.get('platform_slug'), file_list))
+                                          rom_details.get('platform_slug'), file_list,
+                                          download_path))
 
                     if should_extract:
                         extract_dir = download_path.parent / download_path.stem
@@ -8226,6 +8232,11 @@ class RetroArchInterface:
             'Sony PlayStation 3': ['rpcs3'],
             'Sony - PlayStation 3': ['rpcs3'],
             'ps3': ['rpcs3'],
+            'PlayStation Vita': ['vita3k'],
+            'Sony PlayStation Vita': ['vita3k'],
+            'Sony - PlayStation Vita': ['vita3k'],
+            'psvita': ['vita3k'],
+            'vita': ['vita3k'],
         }
         
         # Mapping from RomM emulator names to RetroArch save directory names
@@ -8280,6 +8291,9 @@ class RetroArchInterface:
             'pcee2': 'PCEE2',
             'play': 'Play!',
             
+            # PS Vita core
+            'vita3k': 'Vita3K',
+
             # GameCube cores. The libretro core names itself "dolphin-emu", and
             # that is the folder RetroArch sorts its states (and saves) into;
             # "Dolphin" is only the display name, and states moved there were
@@ -10163,6 +10177,9 @@ class RetroArchInterface:
             # through to the PS1 cores.
             'playstation 3': ['rpcs3'],
             'ps3': ['rpcs3'],
+            'playstation vita': ['vita3k'],
+            'ps vita': ['vita3k'],
+            'psvita': ['vita3k'],
             # RomM's "PC Win3.xx" and our own "Windows 3.x". Not Win9x, which
             # needs an installed Windows image.
             'win3': ['dosbox_pure'],
@@ -17242,6 +17259,7 @@ class AutoSyncManager:
         units.extend(self._wii_units())
         units.extend(self._xbox_units())
         units.extend(self._ps3_units())
+        units.extend(self._vita_units())
         units.extend(self._xbox360_units())
         return units
 
@@ -17266,6 +17284,9 @@ class AutoSyncManager:
         local = Path(game.get('local_path') or '')
         if platform == 'ps3':
             found = ps3_games.game_root(local) if local.exists() else None
+            discs = [found] if found else []
+        elif platform == 'psvita':
+            found = vita_games.game_source(local) if local.exists() else None
             discs = [found] if found else []
         elif local.is_dir():
             discs = sorted((f for f in local.rglob('*') if f.is_file()),
@@ -17613,6 +17634,82 @@ class AutoSyncManager:
             raise failure
         return f"the PS3 save for {game.title_id}"
 
+    # ── PS Vita saves: Vita3K's savedata folder, through Sigil ───────────────
+
+    def _vita_base(self, rom_id):
+        """The folder with the core's ``ux0`` for this game, or None.
+
+        Sorted by content it is named after the folder of the file that starts
+        the game, which for an unpacked game is the title's own.
+        """
+        base = (self.retroarch.save_dirs or {}).get('saves')
+        local = Path((self._game_for_rom(rom_id) or {}).get('local_path') or '')
+        if (base and self.retroarch.get_save_subdir_mode('saves') == 'content'
+                and local.exists()):
+            target = vita_games.resolve_rom(local)
+            return (Path(base) / target.parent.name / vita_games.CORE_DIR
+                    if target else None)
+        found = self._folder_save_base(
+            rom_id, self.retroarch.emulator_directory_map[vita_games.EMULATOR])
+        return found / vita_games.CORE_DIR if found else None
+
+    def _vita_collect(self, rom_id):
+        """(unit bytes, save folder) for this game, or None."""
+        found, base = self._disc_game(rom_id, 'psvita'), self._vita_base(rom_id)
+        folder = (vita_games.save_folder(base, found[0].title_id)
+                  if found and base else None)
+        if not folder:
+            return None
+        game, source = found
+        result = sigil_saves.collect(game, vita_games.LAYOUT, str(source), str(base),
+                                     game_ids=[game.title_id], profile=vita_games.USER)
+        return (result.data, folder) if result.data else None
+
+    def _vita_units(self):
+        """Folder-save units for every downloaded Vita game with a save here.
+
+        Nothing while RetroArch runs: a game writes its folder file by file.
+        """
+        units = []
+        if not sigil_saves.available() or self.is_retroarch_running():
+            return units
+        for g in (self.get_games() or []):
+            if not g.get('is_downloaded') or _platform_of(g) != 'psvita':
+                continue
+            rom_id = g.get('rom_id')
+            try:
+                got = self._vita_collect(rom_id)
+            except (sigil_saves.SigilError, OSError) as e:
+                logging.warning(f"[Vita] could not read the save for rom {rom_id}: {e}")
+                continue
+            if not got:
+                continue
+
+            def pack(dest, data=got[0]):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                return dest
+            units.append(('psvita', rom_id, got[1].name.lower(), pack, [got[1]]))
+        return units
+
+    def _restore_vita_save(self, rom_id, data, backups):
+        """Write a server save where the core will read it; what was restored."""
+        found, base = self._disc_game(rom_id, 'psvita'), self._vita_base(rom_id)
+        if not found or not base:
+            raise ValueError('the game is not here to identify it')
+        game, source = found
+        here = self._vita_collect(rom_id)
+        if here:
+            out = (Path(backups) / 'psvita'
+                   / f"{game.title_id.lower()}-{int(time.time())}.zip")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(here[0])
+        base.mkdir(parents=True, exist_ok=True)
+        sigil_saves.restore(data, game, vita_games.LAYOUT, str(source), str(base),
+                            game_ids=[game.title_id], profile=vita_games.USER,
+                            overwrite_local=True)
+        return f"the Vita save for {game.title_id}"
+
     # ── Xbox 360 saves: Xenia's content folder ───────────────────────────────
 
     def _xenia_data_dir(self):
@@ -17704,6 +17801,7 @@ class AutoSyncManager:
                 'emulator': {'psp': 'ppsspp', 'wii': 'dolphin',
                              'xbox': xbox_saves.EMULATOR,
                              'ps3': ps3_games.EMULATOR,
+                             'psvita': vita_games.EMULATOR,
                              'xbox360': xenia.EMULATOR}.get(kind, 'citra'),
                 'content_hash': RomMClient.compute_content_hash(packed),
                 # Xbox and PS3 units bring their own time.
@@ -17879,13 +17977,13 @@ class AutoSyncManager:
         another directory: a save restored or played before that stayed in the
         old one, and the game started without it. reconcile_game_saves does this
         for saves that are one file named after the ROM; this is for the ones
-        that are folders (Wii, PSP, 3DS) or named by the game (GameCube).
+        that are folders (Wii, PSP, 3DS, Vita) or named by the game (GameCube).
 
         Only when the core's own directory has no save of the game, so nothing
         is ever replaced. Returns the folder it moved to, or None.
         """
         platform = _platform_of(game)
-        if platform not in ('wii', 'gamecube', 'psp', '3ds') or self.is_retroarch_running():
+        if platform not in ('wii', 'gamecube', 'psp', '3ds', 'psvita') or self.is_retroarch_running():
             return None
         rom_id = game.get('rom_id')
         try:
@@ -17924,6 +18022,17 @@ class AutoSyncManager:
             return [(src, own) for src in newest(
                 [[d] for d in self._core_save_dirs(*rel.parts)
                  if folder_saves.unit_newest([d])])]
+        if platform == 'psvita':
+            found, base = self._disc_game(rom_id, 'psvita'), self._vita_base(rom_id)
+            if not found or not base:
+                return []
+            title = found[0].title_id.upper()
+            if vita_games.save_folder(base, title):
+                return []
+            here = [vita_games.save_folder(d, title)
+                    for d in self._core_save_dirs(vita_games.CORE_DIR)]
+            return [(src, vita_games.savedata_dir(base) / src.name)
+                    for src in newest([[d] for d in here if d])]
         save_id = self._rom_save_id(rom_id, platform)
         if not save_id:
             return []
@@ -18004,6 +18113,8 @@ class AutoSyncManager:
                 raise ValueError('not a zip')
             if platform == 'ps3':
                 what = self._restore_ps3_save(rom_id, staged.read_bytes(), backups)
+            elif platform == 'psvita':
+                what = self._restore_vita_save(rom_id, staged.read_bytes(), backups)
             elif platform == 'xbox360':
                 what = self._restore_xbox360_save(rom_id, staged, backups)
             elif platform == 'xbox':
@@ -22872,11 +22983,12 @@ def _platform_of(game):
     return {'dc': 'dreamcast', 'ngc': 'gamecube', 'gc': 'gamecube',
             'n3ds': '3ds', 'nintendo-3ds': '3ds', 'wii-u': 'wiiu',
             'xbox-360': 'xbox360', 'x360': 'xbox360',
-            'microsoft-xbox-360': 'xbox360'}.get(slug, slug)
+            'microsoft-xbox-360': 'xbox360',
+            **dict.fromkeys(vita_games.SLUGS, 'psvita')}.get(slug, slug)
 
 
 # Platforms whose save is an emulator's folders, zipped (_folder_units).
-_FOLDER_SAVE_PLATFORMS = ('psp', '3ds', 'wii', 'xbox', 'ps3', 'xbox360')
+_FOLDER_SAVE_PLATFORMS = ('psp', '3ds', 'wii', 'xbox', 'ps3', 'psvita', 'xbox360')
 
 
 def _flycast_card_id(product_number):

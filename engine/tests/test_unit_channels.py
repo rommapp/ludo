@@ -37,6 +37,7 @@ from romm_sync_engine import (cemu_saves, emulator_saves, ps3_games, save_channe
                               xbox_saves, xenia)
 from romm_sync_engine.sync_core import AutoSyncManager  # noqa: E402
 import test_ps3_saves as ps3  # noqa: E402
+import test_vita_saves as vita  # noqa: E402
 import test_wii_saves as wii  # noqa: E402
 import test_xbox360_saves as x360  # noqa: E402
 import test_xbox_saves as xbox  # noqa: E402
@@ -350,6 +351,31 @@ class Ps3(Device):
     pack = staticmethod(zipped)
 
 
+class Vita(Device):
+    slug, rom_ext, core, library = 'psvita', '.zip', 'vita3k', 'vita3k'
+    stamp = ('retroarch', 'vita3k')
+    modes, read_while_running, can_be_unmatched = ('core', 'content'), False, False
+    emulator_directory_map = {'vita3k': 'Vita3K'}
+    ONE = {'SYS.BIN': b'old' * 100}
+    TWO = {**ONE, 'SLOT/1.BIN': b'second'}
+    NEWER = {'SYS.BIN': b'newer' * 100}
+    OTHER = {'SYS.BIN': b'other' * 100}
+    FOREIGN = zipped({'PCSB00001/SYS.BIN': b'z'})
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        vita.package(self.rom)
+
+    @property
+    def folder(self):
+        return vita.savedata(self.saves / ('Vita3K' if self.mode == 'core'
+                                           else self.rom.parent.name)) / vita.GAME
+
+    @staticmethod
+    def pack(files):
+        return zipped({f'{vita.GAME}/{n}': d for n, d in files.items()})
+
+
 class Xbox360(Device):
     slug, rom_ext, core, library = 'xbox360', '', 'xenia', 'xenia'
     stamp = ('xenia', None)
@@ -446,7 +472,7 @@ class Switch(Device):
 
 
 BASE = (GameCube, Psp, N3ds)
-KINDS = BASE + ((Wii, Xbox, Ps3) if sigil_saves.available() else ()) + (Xbox360, WiiU, Switch)
+KINDS = BASE + ((Wii, Xbox, Ps3, Vita) if sigil_saves.available() else ()) + (Xbox360, WiiU, Switch)
 
 
 @contextlib.contextmanager
@@ -626,7 +652,7 @@ def emulator_running(cls):
 
 def test_while_emulator_runs():
     for cls in KINDS:
-        if cls in BASE or cls is Wii:
+        if cls in BASE or cls in (Wii, Vita):
             continue
         with world() as (tmp, server):
             a = pushed(cls, tmp, server, cls.ONE)

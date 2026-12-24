@@ -41,6 +41,7 @@ def main():
     check('PC Engine', candidates('TurboGrafx-16/PC Engine', 'tg16'), pce)
     check('PC Engine CD', candidates('Turbografx-16/PC Engine CD', 'turbografx-cd'), pce)
     check('PS3 gets no PS1 core', candidates('PlayStation 3', 'ps3'), ['rpcs3'])
+    check('nor does the Vita', candidates('PlayStation Vita', 'psvita'), ['vita3k'])
     check('PS1 still resolves', candidates('PlayStation', 'ps')[0], 'pcsx_rearmed')
 
     # Steam shortcuts pass the slug through, so pins keyed by slug apply.
