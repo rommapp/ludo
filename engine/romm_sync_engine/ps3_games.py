@@ -7,10 +7,11 @@ creates, in the libretro core's tree and in standalone RPCS3's alike. Sigil's
 ``rpcs3`` layout packs them as one zip with those folders at its root, which is
 what Argosy uploads.
 """
+import hashlib
 import os
 from pathlib import Path
 
-from . import proc_watch, retrodeck_rpcs3
+from . import proc_watch, retrodeck_rpcs3, rpcs3_common
 
 SLUGS = ('ps3', 'playstation-3', 'playstation3', 'sony-playstation-3')
 EMULATOR = 'rpcs3'
@@ -87,18 +88,54 @@ def game_root(rom_path):
     return parent.parent if parent.name.upper() == 'PS3_GAME' else parent
 
 
-def save_bases(system_dir, has_core, home=None):
-    """The folders holding a ``dev_hdd0`` here: the core's, then RetroDECK's."""
+def core_drive(system_dir):
+    """The dev_hdd0 of the libretro core, existing or not."""
+    return rpcs3_common.drive(Path(system_dir) / CORE_DIR, 'dev_hdd0')
+
+
+def save_bases(system_dir, has_core, home=None, standalone=None, in_use=False, links=None):
+    """The folders holding a ``dev_hdd0`` here, one per real drive: the core's,
+    standalone RPCS3's, then RetroDECK's.
+
+    ``standalone`` is the drive of the standalone RPCS3, if one is installed.
+    ``in_use`` puts it first, so a drive it shares with the core counts as its
+    own; until then it only counts once RPCS3 has made it. ``links``: see
+    base_of.
+    """
     bases = []
     if system_dir:
-        core = Path(system_dir) / CORE_DIR
-        if has_core or (core / 'dev_hdd0').is_dir():
-            bases.append(core)
+        core = core_drive(system_dir)
+        if has_core or core.is_dir():
+            bases.append(base_of(core, links))
+    if standalone and (in_use or Path(standalone).is_dir()):
+        bases.insert(0 if in_use else len(bases), base_of(Path(standalone), links))
     if retrodeck_rpcs3.installed(home):
         data = retrodeck_rpcs3.data_dir(home)
-        if data and data not in bases:
+        if data:
             bases.append(data)
-    return bases
+    seen = {}
+    for base in bases:
+        seen.setdefault(os.path.realpath(base / 'dev_hdd0'), base)
+    return list(seen.values())
+
+
+def base_of(drive, links):
+    """The folder a ``dev_hdd0`` is in, which is what Sigil asks for.
+
+    vfs.yml may give the drive another name: then a folder of Ludo's own,
+    under ``links``, holding a dev_hdd0 that links to it. The drive is made if
+    need be, but not the folder it is in: that may be a disk that is away.
+    """
+    if drive.name == 'dev_hdd0':
+        return drive.parent
+    base = Path(links) / hashlib.sha1(str(drive).encode()).hexdigest()[:12]
+    link = base / 'dev_hdd0'
+    if drive.parent.is_dir():
+        drive.mkdir(exist_ok=True)
+    if not link.is_symlink():
+        base.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(drive, target_is_directory=True)
+    return base
 
 
 def save_folders(base, title_id):

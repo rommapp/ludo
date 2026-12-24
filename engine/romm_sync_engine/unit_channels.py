@@ -511,7 +511,7 @@ class XboxUnit(_FolderUnit):
 
 
 class Ps3Unit(_FolderUnit):
-    """A PS3 game's savedata folders, from the RPCS3 core or RetroDECK's RPCS3."""
+    """A PS3 game's savedata folders, from the RPCS3 core or an RPCS3 of its own."""
 
     kind = 'ps3'
 
@@ -526,7 +526,8 @@ class Ps3Unit(_FolderUnit):
         base, system = (self.m.__dict__.get('_ps3_held_by', {}).get(self.rom_id),
                         getattr(getattr(self.m.retroarch, 'bios_manager', None),
                                 'system_dir', None))
-        if base and system and Path(base) == Path(system) / ps3_games.CORE_DIR:
+        if base and system and Path(base) == ps3_games.base_of(
+                ps3_games.core_drive(system), self.m.ps3_links()):
             return 'retroarch', (self.m.retroarch.core_library_id(ps3_games.CORE)
                                  or ps3_games.CORE)
         return 'rpcs3', None

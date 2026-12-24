@@ -12138,6 +12138,20 @@ class RetroArchInterface:
         status = self.standalone_emulator_status('PlayStation 3', 'ps3')
         return status['executable'] if status.get('optional') else ''
 
+    def rpcs3_drive(self):
+        """(dev_hdd0 of the standalone RPCS3 here, whether PS3 games launch in
+        it), or (None, False). RetroDECK has its own RPCS3, and leaves another
+        one alone."""
+        if self._retrodeck_emulator_status('PlayStation 3', 'ps3'):
+            return None, False
+        exe, in_use = self.rpcs3_in_use(), True
+        if not exe:
+            spec, in_use = rpcs3_standalone.SPEC, False
+            exe = find_standalone_executable(rpcs3_standalone.KEY, spec, self.settings)
+            if not standalone_usable(spec, exe):
+                return None, False
+        return rpcs3_standalone.dev_hdd0(exe), in_use
+
     def standalone_bios_dir(self):
         """BIOS folder when RetroArch has none and PS2 or PS3 games run on a
         standalone emulator, or ''."""
@@ -17654,10 +17668,17 @@ class AutoSyncManager:
 
     # ── PS3 saves: RPCS3's savedata folders, through Sigil ───────────────────
 
+    def ps3_links(self):
+        """Where drives with a name of their own get a dev_hdd0 for Sigil."""
+        return cache_dir() / 'ps3_drives'
+
     def _ps3_bases(self):
         bios = getattr(self.retroarch, 'bios_manager', None)
         has_core = ps3_games.CORE in (self.retroarch.get_available_cores() or {})
-        return ps3_games.save_bases(getattr(bios, 'system_dir', None), has_core)
+        drive, in_use = self.retroarch.rpcs3_drive()
+        return ps3_games.save_bases(getattr(bios, 'system_dir', None), has_core,
+                                    standalone=drive, in_use=in_use,
+                                    links=self.ps3_links())
 
     def _ps3_collect(self, rom_id, base):
         """(unit bytes, when it was saved) for this game under one base, or None."""

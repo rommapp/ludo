@@ -109,11 +109,15 @@ def test_choice_and_launch(tmp):
     check('a usable build beside it', option(), [('rpcs3', True, True)])
     check('not pinned: the core', ra.standalone_emulator_status('PlayStation 3', 'ps3'), {})
     check('...and not in use', ra.rpcs3_in_use(), '')
+    check('...its drive is known', ra.rpcs3_drive(), (home / '.config/rpcs3/dev_hdd0', False))
+    check('RetroDECK leaves another RPCS3 alone',
+          interface('flatpak run net.retrodeck.retrodeck').rpcs3_drive(), (None, False))
     check('not for the PS2', [o['key'] for o in
                               ra.standalone_options_for_platform('PlayStation 2', 'ps2')
                               if o['key'] == 'rpcs3'], [])
     ra.settings = ps2.Settings(pin)
-    check('pinned', ra.rpcs3_in_use(), str(new))
+    drive = home / '.config/rpcs3/dev_hdd0'
+    check('pinned', (ra.rpcs3_in_use(), ra.rpcs3_drive()), (str(new), (drive, True)))
     info = ra.describe_core_resolution('PlayStation 3', 'ps3')
     check('the core page says so', (info['resolved_core'], info['source']), ('RPCS3', 'standalone'))
 
@@ -150,6 +154,7 @@ def test_choice_and_launch(tmp):
     check('pinned, then removed: the core', ra.standalone_emulator_status('PlayStation 3', 'ps3'), {})
     old.unlink()
     check('...even with no build left', ra.standalone_emulator_status('PlayStation 3', 'ps3'), {})
+    check('...nor a drive', ra.rpcs3_drive(), (None, False))
 
 
 def test_flatpak_command(tmp):

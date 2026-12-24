@@ -2,9 +2,10 @@
 
 Run with `python3 engine/tests/test_ps3_saves.py`.
 """
+import shutil
+import struct
 import sys
 import tempfile
-import struct
 import zipfile
 from pathlib import Path
 
@@ -32,12 +33,13 @@ def param_sfo(**values):
             + index + keys + data)
 
 
-def manager(tmp, game, system, cores=('rpcs3',)):
+def manager(tmp, game, system, cores=('rpcs3',), drive=(None, False)):
     m = wii.manager(tmp / 'saves', game)
     m.get_games = lambda: [{'rom_id': 7, 'platform_slug': 'ps3', 'is_downloaded': True,
                             'local_path': str(game)}]
     m.retroarch.bios_manager = type('B', (), {'system_dir': system})()
     m.retroarch.get_available_cores = lambda: {c: c for c in cores}
+    m.retroarch.rpcs3_drive = lambda: drive
     return m
 
 
@@ -67,6 +69,45 @@ def resolve(tmp):
           ('PS3_GAME/USRDIR/EBOOT.BIN', '.'))
     check('a package is found, to be refused', made('pkg', 'G.pkg'), ('G.pkg', 'G.pkg'))
     check('nothing to start', made('none', 'readme.txt'), (None, None))
+
+
+def standalone(tmp, game, server):
+    """Standalone RPCS3 beside the core, sharing its drive, or without it."""
+    core, own = tmp / 'both/rpcs3', tmp / 'own'
+    old, new = core / 'dev_hdd0', own / 'dev_hdd0'
+
+    def m(in_use, cores=('rpcs3',), drive=new, system=tmp / 'both'):
+        return manager(tmp, game, system, cores, (drive, in_use))
+    check('not played yet, and not picked: not a place for saves', m(False)._ps3_bases(), [core])
+    check('picked: one, even before its first start', m(True)._ps3_bases(), [own, core])
+    wii.run_download(m(True), 7, server)
+    check('restored to both', [(savedata(b) / f'{GAME}-SAVE1/DATA').read_bytes()
+                               for b in (core, own)], [b'newer'] * 2)
+    check('played, then the core picked again: still read', m(False)._ps3_bases(), [core, own])
+
+    def held_by(man):
+        man._folder_inventory_entries()
+        return man._ps3_held_by[7]
+    shutil.rmtree(old)
+    old.symlink_to(new)
+    check('one shared drive is one place, held by the emulator in use',
+          [(m(u)._ps3_bases(), held_by(m(u))) for u in (True, False)],
+          [([own], own), ([core], core)])
+    wii.run_download(m(True), 7, server)
+    check('a restore goes through the link and keeps it',
+          (old.is_symlink(), (savedata(core) / f'{GAME}-SAVE1/DATA').read_bytes()), (True, b'newer'))
+
+    # Another name than dev_hdd0, no RetroArch, no BIOS folder.
+    odd = tmp / 'sd/ps3 disk'
+    alone = m(True, (), odd, None)
+    alone.retroarch.save_dirs = {}
+    check('its disk is away: nothing to read, and no folder made in its place',
+          (alone._folder_inventory_entries(), odd.parent.exists()), ([], False))
+    odd.parent.mkdir()
+    check('restored without RetroArch', wii.run_download(alone, 7, server).get('downloaded'), 1)
+    check('...where vfs.yml says', (odd / f'home/00000001/savedata/{GAME}-SAVE1/DATA').read_bytes(),
+          b'newer')
+    check('...and read back', [r['emulator'] for r in alone._folder_inventory_entries()], ['rpcs3'])
 
 
 def main():
@@ -137,6 +178,7 @@ def main():
         wii.run_download(manager(tmp, game, bare), 7, server)
         check('a save before the core has ever run',
               (savedata(bare / 'rpcs3') / f'{GAME}-SAVE1/DATA').read_bytes(), b'newer')
+        standalone(tmp, game, server)
     print(f"\nFAILED: {', '.join(FAILURES)}" if FAILURES else '\nall passed')
     return 1 if FAILURES else 0
 
