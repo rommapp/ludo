@@ -32,7 +32,7 @@ from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                pcsx2_standalone, play_sessions, ps2_memcard, save_channels,
                save_convert, switch_content,
-               ps3_games, ps3_link, unit_channels, retrodeck_cemu, retrodeck_rpcs3,
+               ps3_games, ps3_install, ps3_link, unit_channels, retrodeck_cemu, retrodeck_rpcs3,
                retrodeck_vita3k, retrodeck_xemu, rpcs3_standalone, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
                title_ids, vita_games, xbox_saves, xbox_sign, xenia)
@@ -12152,6 +12152,25 @@ class RetroArchInterface:
                 return None, False
         return rpcs3_standalone.dev_hdd0(exe), in_use
 
+    def ps3_installer(self):
+        """(RPCS3 that installs packages, the dev_hdd0 of the emulator that
+        plays PS3 games, why not). The core's drive too is filled by RPCS3; for
+        want of one, or in RetroDECK, the first two are None and the last is
+        'none', 'too-old' or 'retrodeck'."""
+        if self._retrodeck_emulator_status('PlayStation 3', 'ps3'):
+            return None, None, 'retrodeck'
+        exe = self.rpcs3_in_use()
+        if exe:
+            return exe, rpcs3_standalone.dev_hdd0(exe), ''
+        spec = rpcs3_standalone.SPEC
+        exe = find_standalone_executable(rpcs3_standalone.KEY, spec, self.settings)
+        if not standalone_usable(spec, exe):
+            return None, None, 'too-old' if exe else 'none'
+        system = getattr(self.bios_manager, 'system_dir', None)
+        if not system or ps3_games.CORE not in (self.get_available_cores() or {}):
+            return exe, rpcs3_standalone.dev_hdd0(exe), ''
+        return exe, ps3_games.core_drive(system), ''
+
     def ps3_running(self):
         """Is an emulator that may have a PS3 drive open running?"""
         return ps3_games.is_running() or self.emulator_process_running()
@@ -12168,10 +12187,12 @@ class RetroArchInterface:
             if drive.is_dir() or drive.is_symlink() or ps3_games.CORE in self.get_available_cores():
                 core = drive
         drive, in_use = self.rpcs3_drive()
+        records = ps3_install.records_dir()
         return ps3_link.Link(
             core, drive if in_use else None, machine_cache_dir() / 'ps3_link.json',
-            self.ps3_running, machine_cache_dir() / 'ps3_link.lock',
-            apps=('org.libretro.RetroArch' if 'flatpak' in exe else '',
+            self.ps3_running, ps3_install.lock_file(records),
+            lambda *a: ps3_install.moved(records, *a),
+            ('org.libretro.RetroArch' if 'flatpak' in exe else '',
              rpcs3_standalone.flatpak_id(self.rpcs3_in_use())))
 
     def standalone_bios_dir(self):

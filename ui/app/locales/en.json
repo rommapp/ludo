@@ -1179,5 +1179,6 @@
   "ps3link.separate": "Keep them separate",
   "ps3link.failed": "Couldn't share the PS3 folder",
   "ps3link.keptTitle": "PS3 folders kept separate",
-  "ps3link.kept": "Each emulator keeps its own updates and DLC. Save sync still brings your saves to both. Pick RPCS3 again in Emulator cores to change this."
+  "ps3link.kept": "Each emulator keeps its own updates and DLC. Save sync still brings your saves to both. Pick RPCS3 again in Emulator cores to change this.",
+  "engine.activity.ps3NotInstalled": "Downloaded, but its updates aren't installed"
 }

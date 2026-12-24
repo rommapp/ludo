@@ -201,6 +201,12 @@ def test_link(tmp):
     check('no core and no folder of its own', sides(cores=())[1], (None, own))
     check('no RetroArch', sides(exe=None)[1], (None, own))
     check('a snap can not be given the folder', sides(exe='snap run retroarch')[1], (None, own))
+    check('packages go where PS3 games run', [sides(pins=p, cores=c)[0].ps3_installer()[1:] for p, c in (
+        (pin, ('rpcs3',)), ({}, ('rpcs3',)), ({}, ()))], [(own, ''), (core, ''), (own, '')])
+    vfs = touch(core.parent / 'vfs.yml', f'/dev_hdd0/: {tmp}/sd/hdd/\n'.encode())
+    check("...also when the core's vfs.yml moved it",
+          (sides(pins={})[0].ps3_installer()[1], sides()[1][0]), (tmp / 'sd/hdd', tmp / 'sd/hdd'))
+    vfs.unlink()
     check('RetroDECK is never linked',
           sides(exe='flatpak run net.retrodeck.retrodeck')[1], (None, None))
     ra, _ = sides(exe='flatpak run org.libretro.RetroArch')

@@ -36,6 +36,13 @@ Stopping the request loop/watcher is not proof the download worker has stopped.
 Frontend-initiated downloads, collection sync, play tracking and BIOS workers
 retain their existing behavior; these two locks do not serialize those workers.
 
+A third lock, `ps3_packages/install.lock` in the machine cache, is held while
+Ludo changes a PS3 hard drive: installing packages (`ps3_install`) and linking
+the drives of RetroArch and RPCS3 (`ps3_link`). A second install is refused as
+busy; a launch leaves the link for the next one. Save sync does not take it, so
+an install does not hold up saves: within one process `ps3_link.LOCK` keeps the
+two apart, and across processes each save folder is put in place by one rename.
+
 The backend also imports Switch mod helpers. Their separate, blocking POSIX
 transaction lock imports `fcntl` only when a transaction starts, so it does not
 prevent the backend from loading on Windows. That lock's behavior is unchanged:

@@ -1179,5 +1179,6 @@
   "ps3link.separate": "Garder séparés",
   "ps3link.failed": "Impossible de partager le dossier PS3",
   "ps3link.keptTitle": "Dossiers PS3 séparés",
-  "ps3link.kept": "Chaque émulateur garde ses mises à jour et ses DLC. La synchronisation apporte toujours vos sauvegardes aux deux. Choisissez à nouveau RPCS3 dans les cœurs d'émulation pour changer."
+  "ps3link.kept": "Chaque émulateur garde ses mises à jour et ses DLC. La synchronisation apporte toujours vos sauvegardes aux deux. Choisissez à nouveau RPCS3 dans les cœurs d'émulation pour changer.",
+  "engine.activity.ps3NotInstalled": "Téléchargé, mais ses mises à jour ne sont pas installées"
 }

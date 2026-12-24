@@ -65,6 +65,11 @@ def flatpak_id(executable):
     return exe.split(':', 1)[1] if exe.startswith('flatpak:') else ''
 
 
+def is_portable(executable):
+    """Does this RPCS3 keep its settings in a folder beside it?"""
+    return (Path(os.path.realpath(executable)).parent / 'portable').is_dir()
+
+
 def config_dir(executable):
     """The settings folder of the RPCS3 at ``executable``, existing or not.
 
@@ -75,9 +80,8 @@ def config_dir(executable):
     exe = str(executable)
     if exe.startswith('flatpak:'):
         return FLATPAK_CONFIG.expanduser()
-    portable = Path(os.path.realpath(exe)).parent / 'portable'
-    if portable.is_dir():
-        return portable
+    if is_portable(exe):
+        return Path(os.path.realpath(exe)).parent / 'portable'
     xdg = os.environ.get('XDG_CONFIG_HOME')
     base = Path(xdg) if xdg and os.path.isabs(xdg) else Path.home() / '.config'
     return base / 'rpcs3'
@@ -95,13 +99,14 @@ def argv(executable, args, grants=(), env=()):
     run only; ``env`` is ((name, value), ...).
     """
     exe = str(executable)
+    setting = [f'{name}={value}' for name, value in env]
     if exe.startswith('flatpak:'):
-        return (['flatpak', 'run']
-                + [f'--env={name}={value}' for name, value in env]
+        # Inside, as flatpak sets the XDG folders itself after --env.
+        return (['flatpak', 'run', *(['--command=env'] if env else [])]
                 + [f'--filesystem={path}' + (':ro' if mode == 'ro' else '')
                    for path, mode in grants]
-                + [exe.split(':', 1)[1], *args])
-    return ([*(['env'] + [f'{n}={v}' for n, v in env] if env else []), exe, *args])
+                + [exe.split(':', 1)[1], *([*setting, 'rpcs3'] if env else []), *args])
+    return [*(['env', *setting] if env else []), exe, *args]
 
 
 def command(executable, target):

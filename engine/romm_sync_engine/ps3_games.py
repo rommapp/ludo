@@ -23,7 +23,7 @@ USER = '00000001'
 # The libretro core's tree, below RetroArch's system directory.
 CORE_DIR = 'rpcs3'
 
-PKG_MESSAGE = 'PS3 .pkg games have to be installed first, which Ludo cannot do yet'
+PKG_MESSAGE = 'PS3 .pkg games are installed by RPCS3, which is not here or is too old'
 
 
 def is_ps3(slug):
@@ -105,6 +105,16 @@ def game_root(rom_path):
     elif name != 'PARAM.SFO':
         return target
     return parent.parent if parent.name.upper() == 'PS3_GAME' else parent
+
+
+def unreadable_dump(root):
+    """Is the program of an unpacked disc no PS3 program? So it is when the
+    disc was copied without being decrypted, and no emulator starts it."""
+    try:
+        with (Path(root) / 'PS3_GAME' / 'USRDIR' / 'EBOOT.BIN').open('rb') as f:
+            return f.read(4) not in (b'SCE\0', b'\x7fELF')
+    except OSError:
+        return False
 
 
 def core_drive(system_dir):
