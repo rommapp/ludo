@@ -32,8 +32,8 @@ from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                pcsx2_standalone, play_sessions, ps2_memcard, save_channels,
                save_convert, switch_content,
-               ps3_games, unit_channels, retrodeck_rpcs3, retrodeck_vita3k, retrodeck_xemu,
-               ryujinx, sigil_saves,
+               ps3_games, unit_channels, retrodeck_cemu, retrodeck_rpcs3,
+               retrodeck_vita3k, retrodeck_xemu, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
                title_ids, vita_games, xbox_saves, xbox_sign, xenia)
 from urllib.parse import urljoin, quote, urlparse
@@ -1382,6 +1382,7 @@ STANDALONE_EMULATORS = {
         # A decrypted title is a folder (code/ content/ meta/), not a file.
         'resolve_rom': 'wiiu',
         'prelaunch': 'cemu_audio_repair',
+        'bundled': retrodeck_cemu.bundled,
     },
     'xenia': {
         'name': 'Xenia Canary',
@@ -10474,6 +10475,8 @@ class RetroArchInterface:
             # Grant the ROM's folder for this run only, read-only, rather than
             # writing a lasting `flatpak override` into the user's setup.
             grants = [f'--filesystem={grant_root}:ro']
+            if key == 'cemu' and executable == retrodeck_cemu.EXECUTABLE:
+                grants += retrodeck_cemu.run_options()
             if key == 'ryujinx':
                 # It opens updates and DLC where they are, and a data folder
                 # set by the user can be anywhere.
@@ -13766,7 +13769,9 @@ class RetroArchInterface:
                 continue
             for child in children:
                 if (xbox_saves.is_folder_drive(child)
-                        or child.name == 'mlc01' and current.name == cemu_saves.CORE_DIR):
+                        or child.name == 'mlc01' and current.name == cemu_saves.CORE_DIR
+                        # RetroDECK's Cemu
+                        or child.name == 'cemu' and current.name == 'wiiu'):
                     continue    # a console's drive, its saves synced as units
                 if child.is_symlink():
                     deferred.append((child, depth + 1))
