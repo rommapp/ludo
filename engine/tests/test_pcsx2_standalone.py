@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from romm_sync_engine import pcsx2_standalone as p2  # noqa: E402
 from romm_sync_engine import ps2_memcard, sync_core  # noqa: E402
+from romm_sync_engine.bios_manager import BiosManager  # noqa: E402
 from romm_sync_engine.sync_core import (  # noqa: E402
     OPTIONAL_STANDALONE_EMULATORS, RetroArchInterface, find_standalone_executable,
     standalone_emulator_for_platform, standalone_spec)
@@ -199,9 +200,18 @@ def test_discs(tmp):
     check('folder -> largest image, never the playlist', p2.disc_to_boot(d), b)
     check('an image is itself', p2.disc_to_boot(a), a)
     bc = tmp / 'bincue'
-    touch(bc / 'Game (Track 1).bin', b'1' * 50)
-    cue = touch(bc / 'Game.cue', b'FILE "Game (Track 1).bin" BINARY\n')
-    check('folder with a .cue -> the .cue, not its larger .bin', p2.disc_to_boot(bc), cue)
+    data = touch(bc / 'Game (Track 1).bin', b'1' * 50)
+    touch(bc / 'Game (Track 2).bin', b'2' * 90)
+    cue = touch(bc / 'Game.cue', b'FILE "Game (Track 1).bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n'
+                                 b'FILE "Game (Track 2).bin" BINARY\r\n  TRACK 02 AUDIO\r\n')
+    check('folder with a .cue -> its data track, not the larger one', p2.disc_to_boot(bc), data)
+    check('.cue -> its data track', p2.disc_to_boot(cue), data)
+    cues = touch(bc / 'Game.m3u', b'Game.cue\n')
+    check('m3u of .cue -> the data track', p2.disc_to_boot(cues), data)
+    old = touch(tmp / 'renamed' / 'New.cue', b'FILE Old.bin BINARY\n')
+    check('.cue whose image is gone is passed as-is', p2.disc_to_boot(old), old)
+    new = touch(tmp / 'renamed' / 'New.bin', b'1')
+    check('renamed dump -> the .bin beside it', p2.disc_to_boot(old), new)
     broken = touch(tmp / 'broken.m3u', b"missing.iso\n")
     check('m3u naming nothing on disk is passed as-is', p2.disc_to_boot(broken), broken)
 
@@ -349,9 +359,10 @@ def test_pinning_and_launch(tmp):
           ['PS2 Bios 30004R V6 Pal.bin', 'ps2-0230a.bin', 'ps2-0230e.bin'])
     check('...as real files the sandbox can read', (fbios / 'ps2-0230e.bin').is_symlink(), False)
 
-    # No RetroArch save folder: no card to point PCSX2 at, so no PCSX2 --
+    # No save folder to be had: no card to point PCSX2 at, so no PCSX2 --
     # it would save on its own cards, which nothing syncs.
     ra.save_dirs = {}
+    ra._standalone_ps2_saves_dir = lambda: None
     check('no save folder -> no PCSX2 launch',
           ra.build_pcsx2_launch_command(iso, str(app)), None)
     sync_core.cache_dir = real_cache
@@ -791,6 +802,75 @@ def test_armsx2(tmp):
         OPTIONAL_STANDALONE_EMULATORS.update(had)
 
 
+def test_without_retroarch(tmp):
+    """No RetroArch anywhere: the game still launches, on a card save sync sees."""
+    home = tmp / 'home'
+    (home / '.config').mkdir(parents=True)
+    os.environ['HOME'] = str(home)
+    os.environ['XDG_CONFIG_HOME'] = str(home / '.config')
+    sync_core.flatpak_app_installed = lambda app: False
+    sync_core.shutil.which = lambda n: None
+    real_cache, sync_core.cache_dir = sync_core.cache_dir, lambda: home / 'cache'
+    try:
+        app = touch(home / 'Applications' / 'pcsx2-v2.9.80-linux-appimage-x64-Qt.AppImage',
+                    NEW_PCSX2, exec_=True)
+        ra = RetroArchInterface.__new__(RetroArchInterface)
+        ra.retroarch_executable = None
+        ra.bios_manager = None
+        ra.flatpak_app_installed = lambda app: False
+        ra._flatpak_installed_cache = {}
+        ra._is_retrodeck_cache = None
+        ra.settings = Settings()
+        aside = app.rename(home / 'aside')
+        check('no PCSX2: no save folder made up', ra.find_retroarch_dirs(), {})
+        check('...nor a BIOS folder', ra.standalone_ps2_bios_dir(), '')
+        aside.rename(app)
+        ra.save_dirs = {}       # as resolved before PCSX2 was installed
+        ra.retroarch_executable = '/usr/bin/retroarch'
+        check('RetroArch there, not pinned: PS2 stays on its core',
+              ra.standalone_emulator_status('PlayStation 2', 'ps2'), {})
+        ra.retroarch_executable = None
+        check('no RetroArch: PCSX2 plays PS2 unpinned',
+              ra.standalone_emulator_status('PlayStation 2', 'ps2').get('key'), 'pcsx2')
+        check('...and nothing else', ra.standalone_emulator_status('PlayStation', 'psx'), {})
+        check('...which the UI is told', [e['active'] for e in
+              ra.standalone_emulators_status() if e['key'] == 'pcsx2'], [True])
+        own = sync_core.library_dir() / 'saves'
+        check("Ludo's own save folder", ra.find_retroarch_dirs(), {'saves': own})
+        check("...and its own BIOS folder", BiosManager(ra, settings=ra.settings).system_dir,
+              sync_core.library_dir() / 'bios')
+
+        iso = touch(home / 'roms' / 'ps2' / 'Game' / 'Game.iso', b'\0' * 64)
+        cmd, err = ra.build_launch_command(iso, 'PlayStation 2', platform_slug='ps2')
+        check('launched without RetroArch', (err, cmd and cmd[0]), (None, str(app)))
+        card = own / 'Game' / 'Game.ps2'
+        check('on a card in that folder', card.is_file(), True)
+        ra.save_dirs = ra.find_retroarch_dirs()
+        check('which save sync lists', [Path(e['path']) for e in
+                                        ra.get_save_files().get('saves', [])], [card])
+
+        # RetroArch comes later: its folder takes over, the progress moves too.
+        card.write_bytes(b'progress')
+        ra.settings = Settings({('CoreOverrides', 'ps2'): 'standalone:pcsx2'})
+        ra.retroarch_executable = '/usr/bin/retroarch'
+        tree = home / '.config' / 'retroarch' / 'saves'
+        check('installed, never run: the folder it will use',
+              ra.find_retroarch_dirs(), {'saves': tree})
+        ra.save_dirs = ra.find_retroarch_dirs()
+        ra.build_launch_command(iso, 'PlayStation 2', platform_slug='ps2')
+        check('the earlier card is brought over',
+              (tree / 'Game' / 'Game.ps2').read_bytes(), b'progress')
+        check('...and the original kept', card.read_bytes(), b'progress')
+
+        # It cannot be prepared: say so, not that RetroArch is missing.
+        ra.retroarch_executable = None
+        ra.build_pcsx2_launch_command = lambda *a, **k: None
+        _, err = ra.build_launch_command(iso, 'PlayStation 2', platform_slug='ps2')
+        check('the error names the emulator', 'PCSX2' in err, True)
+    finally:
+        sync_core.cache_dir = real_cache
+
+
 def main():
     old_home = os.environ.get('HOME', '')
     old_xdg = os.environ.get('XDG_CONFIG_HOME')
@@ -812,7 +892,8 @@ def main():
                      test_too_old_falls_back_to_core,
                      test_launch_fallback_is_a_core_launch,
                      test_card_folder_by_core, test_end_to_end_core_sorting,
-                     test_repeated_keys_kept, test_armsx2):
+                     test_repeated_keys_kept, test_armsx2,
+                     test_without_retroarch):
             with tempfile.TemporaryDirectory() as t:
                 test(Path(t))
     finally:

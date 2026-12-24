@@ -10217,12 +10217,37 @@ class RetroArchInterface:
                     warned.add(key)
                     logging.warning(f"{spec['name']} is pinned for {platform_slug} "
                                     f"but not installed; using the platform's core")
-                return {}
+                break
             if not standalone_usable(spec, exe):
-                return {}       # the spec's check has logged why
+                break       # the spec's check has logged why
             return {'key': key, 'name': spec['name'], 'executable': exe,
                     'installed': True, 'optional': True}
+        key, exe = self._only_standalone()
+        if key and OPTIONAL_STANDALONE_EMULATORS[key]['covers'](
+                platform_name, platform_slug):
+            return {'key': key, 'name': standalone_spec(key)['name'],
+                    'executable': exe, 'installed': True, 'optional': True}
         return {}
+
+    def _only_standalone(self):
+        """(key, executable) of the optional standalone emulator that plays its
+        platforms without being pinned, or ('', '').
+
+        That is when there is no RetroArch: no core can run them, and the core
+        picker, where one would pin it, has nothing to offer. A usable pin wins.
+        """
+        if getattr(self, 'retroarch_executable', None):
+            return '', ''
+        found = '', ''
+        for key, spec in OPTIONAL_STANDALONE_EMULATORS.items():
+            exe = find_standalone_executable(key, spec, self.settings)
+            if not standalone_usable(spec, exe):
+                continue
+            if self._optional_standalone_pinned(key):
+                return key, exe
+            if not found[0]:
+                found = key, exe
+        return found
 
     def standalone_options_for_platform(self, platform_name, platform_slug=None):
         """Optional standalone emulators the core picker can offer here.
@@ -10264,12 +10289,13 @@ class RetroArchInterface:
         frontend. Only an emulator that owns its platforms right now carries
         them, as the UI takes the first entry matching a platform: of the
         Switch emulators, the active one; an `optional` one (PCSX2) only while
-        it is pinned in place of the core, and installed in a build Ludo can
-        use -- otherwise the platform runs on its core. 'active' says the same
+        it is pinned in place of the core (or there is no RetroArch to run
+        one), and installed in a build Ludo can use -- otherwise the platform runs on its core. 'active' says the same
         on its own.
         """
         out = []
         switch_key = switch_emulators.active(self.settings)
+        only = self._only_standalone()[0]
         for optional, table in ((False, STANDALONE_EMULATORS),
                                 (True, OPTIONAL_STANDALONE_EMULATORS)):
             for key, spec in table.items():
@@ -10278,8 +10304,9 @@ class RetroArchInterface:
                 except Exception:
                     exe = ''
                 if optional:
-                    active = (self._optional_standalone_pinned(key)
-                              and standalone_usable(spec, exe))
+                    active = ((self._optional_standalone_pinned(key)
+                               and standalone_usable(spec, exe))
+                              or key == only)
                 else:
                     active = key not in switch_emulators.KEYS or key == switch_key
                 out.append({'key': key, 'name': spec['name'],
@@ -10414,6 +10441,14 @@ class RetroArchInterface:
                             "game's memory card in")
             return None, ()
         if not card.exists():
+            # A card from before RetroArch was installed is still in Ludo's
+            # own folder, and may never have reached the server.
+            earlier = library_dir() / 'saves' / Path(rom_path).parent.name / card.name
+            if earlier != card and earlier.is_file():
+                card.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(earlier, card)
+                logging.info(f"{name}: brought over the memory card {earlier}")
+        if not card.exists():
             # The card PCSX2 would otherwise create itself, written as LRPS2
             # writes one so every PS2 reader in Ludo can open it.
             card.parent.mkdir(parents=True, exist_ok=True)
@@ -10498,6 +10533,9 @@ class RetroArchInterface:
                     rom_path, standalone['executable'], platform_name, platform_slug, key)
                 if cmd:
                     return cmd, None
+                if not self.retroarch_executable:
+                    return None, (f"Could not set up {standalone['name']}'s "
+                                  "memory card for this game")
                 # On to the platform's core, below.
             else:
                 return self.build_standalone_launch_command(
@@ -10757,7 +10795,10 @@ class RetroArchInterface:
         `core_key` is the core whose folder a new card goes in when saves are
         sorted by core; see ps2_card_by_core.
         """
-        saves = (getattr(self, 'save_dirs', None) or {}).get('saves')
+        # Looked up again when there was none: the emulator may have been
+        # picked since the folders were last resolved.
+        saves = ((getattr(self, 'save_dirs', None) or {}).get('saves')
+                 or self._standalone_ps2_saves_dir())
         if not saves:
             return None
         folder = Path(saves)
@@ -11784,7 +11825,11 @@ class RetroArchInterface:
             return mode
 
         # The launch overlay decides this one for a RetroArch that hasn't run.
-        if save_type == 'saves' and self._unconfigured_tree():
+        # So does Ludo's own folder, when there is no RetroArch at all.
+        if save_type == 'saves' and (
+                self._unconfigured_tree()
+                or (not cfg_dir and not self.retroarch_executable
+                    and self._plays_ps2_standalone())):
             return 'content'
         # No config yet. Guessing wrong puts the save where the emulator will
         # never read it, so use the best evidence available, in order.
@@ -11956,7 +12001,39 @@ class RetroArchInterface:
                     print(f"📁 Found RetroArch save dirs (auto-detected): {base_dir}")
                     break
 
+        if 'saves' not in save_dirs:
+            cards = self._standalone_ps2_saves_dir()
+            if cards:
+                save_dirs['saves'] = cards
         return save_dirs
+
+    def _plays_ps2_standalone(self):
+        """True when a standalone emulator Ludo can launch plays PS2 here."""
+        if self._only_standalone()[0] in pcsx2_standalone.KEYS:
+            return True
+        for key in pcsx2_standalone.KEYS:
+            spec = OPTIONAL_STANDALONE_EMULATORS.get(key)
+            if not spec or not self._optional_standalone_pinned(key):
+                continue
+            if standalone_usable(spec, find_standalone_executable(
+                    key, spec, self.settings)):
+                return True
+        return False
+
+    def _standalone_ps2_saves_dir(self):
+        """Save folder for standalone PCSX2/ARMSX2 when RetroArch has none, or None.
+
+        They keep each game's card in RetroArch's save folder, but don't need
+        RetroArch to run. A RetroArch that is installed and hasn't run yet
+        gets the folder it will use; with none, it is Ludo's own.
+        """
+        if not self._plays_ps2_standalone():
+            return None
+        return Path(self.expected_save_dir() or library_dir() / 'saves')
+
+    def standalone_ps2_bios_dir(self):
+        """BIOS folder when RetroArch has none and PS2 runs standalone, or ''."""
+        return str(library_dir() / 'bios') if self._plays_ps2_standalone() else ''
 
     # App ids whose on-disk trees we probe for config/saves/cores. Their data
     # dirs (~/.var/app/<id>, and ~/retrodeck for RetroDECK) outlive the app, so
@@ -16222,6 +16299,8 @@ class AutoSyncManager:
             if not base:
                 return ''
             base = Path(base)
+            if not base.is_dir():  # nothing saved yet
+                return ''
             local_path = game.get('local_path') or ''
             stem = Path(local_path).stem if local_path else (game.get('name') or '')
             if not stem:
@@ -16461,7 +16540,7 @@ class AutoSyncManager:
         """
         try:
             base, target_dir, _ = self.state_location_for_game(game, core_name)
-            if not target_dir:
+            if not target_dir or not base.is_dir():
                 return ''
             # Every name this game's states can carry, not just the ROM's: a
             # disc dump boots a track file whose name differs from the folder,
