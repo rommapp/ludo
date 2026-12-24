@@ -6,6 +6,7 @@ import { GameActionButton, PlatformIcon, UserMenuRow, V2SearchField, V2SettingsR
 import { FaCheck, FaChevronLeft, FaChevronRight, FaDownload, FaLayerGroup, FaPuzzlePiece, FaUndo, FaGamepad, FaSync} from "react-icons/fa";
 import { Focusable, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "../toast";
+import { askPs3Link } from "../ps3Link";
 import { V2_FOCUS_STYLE, v2Page } from "../focus";
 import { V2 } from "../theme";
 import { libBack } from "../nav";
@@ -296,6 +297,7 @@ export function CoresPage() {
         // Pinning a standalone emulator (or leaving one) changes which games
         // need RetroArch at all, which the emulator status answers.
         if (prev?.standalone_default || core.startsWith('standalone:') || prevPin.startsWith('standalone:')) loadEmulatorStatus(true);
+        if (r.ps3_link) await askPs3Link(r.ps3_link);
       }
     } catch { toaster.toast({ title: t('cores.override'), body: t('cores.couldNotSave') }); }
   };

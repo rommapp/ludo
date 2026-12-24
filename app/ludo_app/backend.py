@@ -110,7 +110,7 @@ try:
         qr_matrix,
         romm_io_cancellation,
     )
-    from romm_sync_engine import ps3_games
+    from romm_sync_engine import ps3_games, ps3_link
     from romm_sync_engine import retrodeck_vita3k, vita_games
     from romm_sync_engine import xenia
     SYNC_CORE_AVAILABLE = True
@@ -6348,7 +6348,10 @@ class LudoBackend:
                 if (g.get('platform_slug') or (g.get('romm_data') or {}).get('platform_slug')) == slug:
                     label = self._platform_name_for(g)
                     break
-            return {'success': True, 'mapping': self._core_mapping(label, slug)}
+            # Picking RPCS3 is also how a "no" to the shared folder is revisited.
+            question = (await self._ps3_link_question({'platform_slug': slug}, again=True)
+                        if core == 'standalone:rpcs3' else {})
+            return {'success': True, 'mapping': self._core_mapping(label, slug), **question}
         except Exception as e:
             logging.error(f"set_core_override error: {e}", exc_info=True)
             return {'success': False, 'message': str(e)}
@@ -13213,6 +13216,10 @@ class LudoBackend:
                 launch_path = self._resolve_launch_path(g['local_path'], None, g.get('platform_slug'))
             if not launch_path:
                 return {'success': False, 'message': 'No launchable file found'}
+            # Before the sync, which then reads and writes the one drive.
+            question = await self._ps3_link_question(g)
+            if question:
+                return {'success': False, **question}
             launch_path, why = await self._ready_to_boot(g, launch_path)
             if why:
                 return {'success': False, 'title': "Can't start this game yet",
@@ -13297,6 +13304,30 @@ class LudoBackend:
             return out
         except Exception as e:
             logging.error(f"launch_game error: {e}", exc_info=True)
+            return {'success': False, 'message': str(e)}
+
+    async def _ps3_link_question(self, g, again=False):
+        """Link the PS3 folders of RetroArch and RPCS3 before a launch, or the
+        question to put to the user first: {'ps3_link': {'conflicts': …}}."""
+        if not ps3_games.is_ps3(self._platform_slug_for(g)):
+            return {}
+        try:
+            ask = await asyncio.to_thread(self._retroarch.ps3_link().check, again)
+        except ps3_link.LinkError as e:
+            # Each emulator then keeps to its own folder, as before.
+            logging.warning(f"[PS3] {e}")
+            return {}
+        return {'ps3_link': ask} if ask else {}
+
+    async def answer_ps3_link(self, accept: bool, choices: dict = None):
+        """Link the PS3 folders of RetroArch and RPCS3, or leave them apart.
+        `choices`: {conflict id: 'own' or 'core'} for the saves that differ."""
+        try:
+            await asyncio.to_thread(
+                lambda: self._retroarch.ps3_link().answer(bool(accept), choices or {}))
+            return {'success': True}
+        except Exception as e:
+            logging.error(f"answer_ps3_link error: {e}")
             return {'success': False, 'message': str(e)}
 
     @staticmethod
@@ -14205,6 +14236,9 @@ class LudoBackend:
             if not launch_path:
                 return {'success': False, 'steam_host': False,
                         'message': 'No launchable file found'}
+            question = await self._ps3_link_question(g)
+            if question:
+                return {'success': False, 'steam_host': False, **question}
             launch_path, why = await self._ready_to_boot(g, launch_path)
             if why:
                 return {'success': False, 'steam_host': False,

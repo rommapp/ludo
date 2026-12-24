@@ -59,6 +59,12 @@ def specs():
     return {KEY: SPEC}
 
 
+def flatpak_id(executable):
+    """The app id of an RPCS3 that is a flatpak, or ''."""
+    exe = str(executable)
+    return exe.split(':', 1)[1] if exe.startswith('flatpak:') else ''
+
+
 def config_dir(executable):
     """The settings folder of the RPCS3 at ``executable``, existing or not.
 

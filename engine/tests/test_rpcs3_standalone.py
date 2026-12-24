@@ -180,6 +180,36 @@ def test_flatpak_command(tmp):
            'net.rpcs3.RPCS3', '--no-gui', '--fullscreen', str(game)])
 
 
+def test_link(tmp):
+    """Which two folders are linked."""
+    home = home_in(tmp)
+    touch(home / 'Applications/rpcs3.AppImage', NEW, exec_=True)
+    system = home / 'bios'
+
+    class BM:
+        system_dir = str(system)
+    core, own = system / 'rpcs3/dev_hdd0', home / '.config/rpcs3/dev_hdd0'
+    pin = {('CoreOverrides', 'ps3'): 'standalone:rpcs3'}
+
+    def sides(exe='/usr/bin/retroarch', pins=pin, cores=('rpcs3',)):
+        ra = interface(exe, pins, cores)
+        ra.bios_manager = BM()
+        ra.emulator_process_running = lambda: False
+        return ra, (ra.ps3_link().core, ra.ps3_link().own)
+    check('both', sides()[1], (core, own))
+    check('RPCS3 not picked: its folder is left alone', sides(pins={})[1], (core, None))
+    check('no core and no folder of its own', sides(cores=())[1], (None, own))
+    check('no RetroArch', sides(exe=None)[1], (None, own))
+    check('a snap can not be given the folder', sides(exe='snap run retroarch')[1], (None, own))
+    check('RetroDECK is never linked',
+          sides(exe='flatpak run net.retrodeck.retrodeck')[1], (None, None))
+    ra, _ = sides(exe='flatpak run org.libretro.RetroArch')
+    own.parent.mkdir(parents=True)
+    check('linked', (ra.ps3_link().check(), core.resolve()), (None, own.resolve()))
+    ra.rpcs3_in_use = lambda: 'flatpak:net.rpcs3.RPCS3'
+    check('which of the two are flatpaks', ra.ps3_link().apps, ('org.libretro.RetroArch', 'net.rpcs3.RPCS3'))
+
+
 def test_without_retroarch(tmp):
     """Each console finds its own emulator, whatever else is installed."""
     home = home_in(tmp)
@@ -215,7 +245,7 @@ def test_without_retroarch(tmp):
 def main():
     test_covers()
     for test in (test_drives, test_config_dir, test_choice_and_launch, test_flatpak_command,
-                 test_without_retroarch):
+                 test_link, test_without_retroarch):
         with tempfile.TemporaryDirectory() as td:
             test(Path(td))
     print(f"\nFAILED: {', '.join(FAILURES)}" if FAILURES else '\nall passed')

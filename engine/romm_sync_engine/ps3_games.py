@@ -9,6 +9,7 @@ what Argosy uploads.
 """
 import hashlib
 import os
+import struct
 from pathlib import Path
 
 from . import proc_watch, retrodeck_rpcs3, rpcs3_common
@@ -71,6 +72,24 @@ def resolve_rom(rom_path):
             return f
     return (largest_iso(files)
             or next((f for f in files if f.suffix.lower() == '.pkg'), None))
+
+
+def read_sfo(path):
+    """The text values of a PARAM.SFO; {} when it can't be read."""
+    try:
+        raw = Path(path).read_bytes()
+        magic, _version, keys, data, count = struct.unpack_from('<4sIIII', raw)
+        if magic != b'\0PSF':
+            return {}
+        out = {}
+        for i in range(count):
+            key_at, kind, length, _room, at = struct.unpack_from('<HHIII', raw, 20 + i * 16)
+            if kind in (0x0204, 0x0004):
+                key = raw[keys + key_at:raw.index(b'\0', keys + key_at)].decode('ascii')
+                out[key] = raw[data + at:data + at + length].split(b'\0')[0].decode('utf-8', 'replace')
+        return out
+    except (OSError, ValueError, struct.error):
+        return {}
 
 
 def game_root(rom_path):

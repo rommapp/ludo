@@ -32,7 +32,7 @@ from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                pcsx2_standalone, play_sessions, ps2_memcard, save_channels,
                save_convert, switch_content,
-               ps3_games, unit_channels, retrodeck_cemu, retrodeck_rpcs3,
+               ps3_games, ps3_link, unit_channels, retrodeck_cemu, retrodeck_rpcs3,
                retrodeck_vita3k, retrodeck_xemu, rpcs3_standalone, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
                title_ids, vita_games, xbox_saves, xbox_sign, xenia)
@@ -12152,6 +12152,28 @@ class RetroArchInterface:
                 return None, False
         return rpcs3_standalone.dev_hdd0(exe), in_use
 
+    def ps3_running(self):
+        """Is an emulator that may have a PS3 drive open running?"""
+        return ps3_games.is_running() or self.emulator_process_running()
+
+    def ps3_link(self):
+        """The link between the core's PS3 drive and standalone RPCS3's, see
+        ps3_link. It needs both emulators, with RPCS3 the one that plays."""
+        core = None
+        system = getattr(self.bios_manager, 'system_dir', None)
+        exe = (self.retroarch_executable or '').lower()
+        # A snap can't be given a folder from outside for one run.
+        if system and exe and 'snap' not in exe and 'retrodeck' not in exe:
+            drive = ps3_games.core_drive(system)
+            if drive.is_dir() or drive.is_symlink() or ps3_games.CORE in self.get_available_cores():
+                core = drive
+        drive, in_use = self.rpcs3_drive()
+        return ps3_link.Link(
+            core, drive if in_use else None, machine_cache_dir() / 'ps3_link.json',
+            self.ps3_running, machine_cache_dir() / 'ps3_link.lock',
+            apps=('org.libretro.RetroArch' if 'flatpak' in exe else '',
+             rpcs3_standalone.flatpak_id(self.rpcs3_in_use())))
+
     def standalone_bios_dir(self):
         """BIOS folder when RetroArch has none and PS2 or PS3 games run on a
         standalone emulator, or ''."""
@@ -17702,6 +17724,11 @@ class AutoSyncManager:
                  if g.get('is_downloaded') and _platform_of(g) == 'ps3']
         if not games or not sigil_saves.available():
             return units
+        with ps3_link.LOCK:
+            return self._read_ps3_units(games)
+
+    def _read_ps3_units(self, games):
+        units = []
         bases = self._ps3_bases()
         if not bases or self.is_retroarch_running() or ps3_games.is_running():
             return units
@@ -17736,6 +17763,10 @@ class AutoSyncManager:
         if not found:
             raise ValueError('the game is not here to identify it')
         game, disc = found
+        with ps3_link.LOCK:
+            return self._write_ps3_save(rom_id, data, backups, game, disc)
+
+    def _write_ps3_save(self, rom_id, data, backups, game, disc):
         bases = self._ps3_bases()
         if not bases:
             raise ValueError('no PS3 emulator here yet')

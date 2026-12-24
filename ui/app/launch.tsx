@@ -5,6 +5,7 @@ import { libNavigate } from "./nav";
 import { libCacheSetDownloaded } from "./libcache";
 import { launchGame, prepareSteamLaunch, downloadCore, getSyncEpoch, setCoreOverride, resolveSaveConflict } from "./rpc";
 import { askSaveConflict } from "./saveConflict";
+import { askPs3Link } from "./ps3Link";
 import { useEffect, useRef, useState } from "react";
 import { t } from "./i18n";
 import { V2_FOCUS_STYLE } from "./focus";
@@ -334,6 +335,10 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
       }
       return;
     }
+    if (r?.ps3_link) {
+      again = await askPs3Link(r.ps3_link);
+      return;
+    }
     if (r?.success && r?.switch_warning) {
       // The emulator starts and then sits there when it has no firmware or no keys.
       // Firmware is not a BIOS file, so the BIOS check above never sees it;
@@ -443,7 +448,7 @@ export async function launchGameSmart(romId: number, disc: string | null = null,
   try {
     if (await host.launcher.hasTile()) {
       const prep = await prepareSteamLaunch(romId, disc, siblingRomId, resume);
-      if (prep?.save_conflict) return prep;
+      if (prep?.save_conflict || prep?.ps3_link) return prep;
       if (prep?.steam_host) {
         if (await host.launcher.launchTile(romId)) {
           // Carry the prep's BIOS verdict through: this path returns a synthetic

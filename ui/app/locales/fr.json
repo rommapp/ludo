@@ -1171,5 +1171,13 @@
   "emulators.savesCopied_other": "{{count}} sauvegardes copiées",
   "emulators.switchRunning": "Un émulateur Switch est ouvert",
   "emulators.switchRunningBody": "Fermez Eden et Ryujinx, puis choisissez à nouveau.",
-  "emulators.switchFailed": "Impossible de changer d'émulateur Switch"
+  "emulators.switchFailed": "Impossible de changer d'émulateur Switch",
+  "ps3link.title": "Un seul dossier pour les deux émulateurs PS3",
+  "ps3link.explains": "RetroArch et RPCS3 gardent chacun les mises à jour, les DLC et les sauvegardes dans leur propre dossier. En partageant un seul dossier, les deux voient tout. Rien n'est effacé : le dossier remplacé est gardé à côté du nouveau.",
+  "ps3link.differ": "Ces sauvegardes sont différentes. Appuyez sur une ligne pour changer celle à utiliser ; l'autre est mise de côté.",
+  "ps3link.share": "Partager un dossier",
+  "ps3link.separate": "Garder séparés",
+  "ps3link.failed": "Impossible de partager le dossier PS3",
+  "ps3link.keptTitle": "Dossiers PS3 séparés",
+  "ps3link.kept": "Chaque émulateur garde ses mises à jour et ses DLC. La synchronisation apporte toujours vos sauvegardes aux deux. Choisissez à nouveau RPCS3 dans les cœurs d'émulation pour changer."
 }
