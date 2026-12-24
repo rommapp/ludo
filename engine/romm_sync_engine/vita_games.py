@@ -6,6 +6,7 @@ installed title), or a folder with the title's ``eboot.bin`` beside
 ``ux0/user/00/savedata``. Sigil's ``vita3k`` layout packs that folder as one
 zip, which is what Argosy uploads.
 """
+import logging
 import os
 from pathlib import Path
 
@@ -77,6 +78,17 @@ def game_source(rom_path):
     if target is None:
         return None
     return target.parent if target.name.lower() == 'eboot.bin' else target
+
+
+def title_id(source):
+    """The game's title id, read from its ``param.sfo``, or ''."""
+    from . import sigil_saves, title_ids
+    try:
+        result = title_ids._Sigil.get().extract(source, platform='psvita')
+        return sigil_saves.Game.from_result('psvita', result).title_id.upper()
+    except Exception as e:
+        logging.warning(f'could not read the title id of {source}: {e}')
+        return ''
 
 
 def savedata_dir(base):

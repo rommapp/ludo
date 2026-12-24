@@ -111,7 +111,7 @@ try:
         romm_io_cancellation,
     )
     from romm_sync_engine import ps3_games
-    from romm_sync_engine import vita_games
+    from romm_sync_engine import retrodeck_vita3k, vita_games
     from romm_sync_engine import xenia
     SYNC_CORE_AVAILABLE = True
 except ImportError as e:
@@ -12689,6 +12689,20 @@ class LudoBackend:
             logging.error(f"could not block save downloads for rom {rom_id}: {e}")
         return removed
 
+    @staticmethod
+    def _delete_vita_install(game, target):
+        """Delete the copy of a Vita game Ludo installed in RetroDECK's Vita3K."""
+        if not game or not target or not target.exists() \
+                or not vita_games.is_vita(game.get('platform_slug')):
+            return
+        try:
+            data, source = retrodeck_vita3k.data_dir(), vita_games.game_source(target)
+            if data and source and retrodeck_vita3k.remove_installed(
+                    data, vita_games.title_id(source)):
+                logging.info(f"deleted Vita3K's installed copy of {target.name}")
+        except Exception as e:
+            logging.warning(f"could not delete Vita3K's copy of {target.name}: {e}")
+
     async def delete_game(self, rom_id: int):
         """Delete a single game's local files."""
         try:
@@ -12730,6 +12744,7 @@ class LudoBackend:
             # gone can still have saves on disk, and those are exactly the
             # strays a re-download would inherit.
             removed_saves = self._delete_saves_for_rom(rom_id)
+            self._delete_vita_install(g, target)
             # Its Steam shortcut would launch a game that isn't here (#105).
             self._forget_steam_shortcuts([rom_id])
             if not target or not target.exists():

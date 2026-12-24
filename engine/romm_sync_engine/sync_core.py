@@ -32,7 +32,8 @@ from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                pcsx2_standalone, play_sessions, ps2_memcard, save_channels,
                save_convert, switch_content,
-               ps3_games, unit_channels, retrodeck_rpcs3, retrodeck_xemu, ryujinx, sigil_saves,
+               ps3_games, unit_channels, retrodeck_rpcs3, retrodeck_vita3k, retrodeck_xemu,
+               ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
                title_ids, vita_games, xbox_saves, xbox_sign, xenia)
 from urllib.parse import urljoin, quote, urlparse
@@ -9826,7 +9827,7 @@ class RetroArchInterface:
         rd_choices = self._retrodeck_core_map().get(system_slug, []) if system_slug else []
         rd_default = self._retrodeck_core_for_slug(system_slug, available_cores) if system_slug else None
         own = self.standalone_emulator_status(platform_name, system_slug)
-        if own.get('key') in ('xemu', 'rpcs3') and own['installed']:
+        if own.get('key') in ('xemu', 'rpcs3', 'vita3k') and own['installed']:
             # The same emulator as the core, so the core's BIOS needs apply.
             resolved, source = own['key'], 'standalone'
         elif own.get('optional'):
@@ -10194,11 +10195,12 @@ class RetroArchInterface:
         """
         match = standalone_emulator_for_platform(platform_name, platform_slug)
         if not match:
-            # Xbox and PS3 run on a core everywhere but RetroDECK, whose core
+            # Xbox, PS3 and Vita run on a core everywhere but RetroDECK, whose core
             # set is fixed and lacks them; it has the emulators instead.
             if 'retrodeck' in (self.retroarch_executable or '').lower():
                 for key, name, own in (('xemu', 'xemu', retrodeck_xemu),
-                                       ('rpcs3', 'RPCS3', retrodeck_rpcs3)):
+                                       ('rpcs3', 'RPCS3', retrodeck_rpcs3),
+                                       ('vita3k', 'Vita3K', retrodeck_vita3k)):
                     if own.covers(platform_name, platform_slug):
                         found = own.installed()
                         return {'key': key, 'name': name, 'installed': found,
@@ -10545,6 +10547,13 @@ class RetroArchInterface:
                     env=self._host_subprocess_env())
                 return (None, err) if err else (
                     retrodeck_rpcs3.command(ps3_games.game_root(rom_path)), None)
+            if key == 'vita3k':
+                source = vita_games.game_source(rom_path)
+                if source is None:
+                    return None, 'There is no PS Vita game in this folder'
+                return retrodeck_vita3k.command(
+                    source, vita_games.title_id(source),
+                    getattr(getattr(self, 'bios_manager', None), 'system_dir', None))
             if key in pcsx2_standalone.KEYS:
                 cmd = self.build_pcsx2_launch_command(
                     rom_path, standalone['executable'], platform_name, platform_slug, key)
@@ -15034,6 +15043,7 @@ class AutoSyncManager:
             ryujinx_was_running = False
             xenia_was_running = False
             pcsx2_was_running = False
+            vita3k_was_running = False
             last_network_state = False  # Local variable, not self._last_network_state
             startup_grace_period = True
             network_retry_count = 0
@@ -15046,7 +15056,7 @@ class AutoSyncManager:
                     # (RetroArch, Eden, Cemu, xemu, RPCS3, ...), or just the PIDs already known.
                     (retroarch_running, eden_running, cemu_running,
                      xemu_running, rpcs3_running, ryujinx_running,
-                     xenia_running, pcsx2_running) = self._emulators_running()
+                     xenia_running, pcsx2_running, vita3k_running) = self._emulators_running()
 
                     # 2. Check if RetroArch network is responding (also returns content path).
                     # With no RetroArch process there is nothing to answer, and
@@ -15082,7 +15092,7 @@ class AutoSyncManager:
                     now_running = bool(retroarch_running or eden_running
                                        or cemu_running or xemu_running
                                        or rpcs3_running or ryujinx_running
-                                       or xenia_running or pcsx2_running)
+                                       or xenia_running or pcsx2_running or vita3k_running)
                     if now_running != self.game_running:
                         self.game_running = now_running
                         _events.publish('game')
@@ -15114,6 +15124,13 @@ class AutoSyncManager:
                             self.log("🎮 RPCS3 closed")
                             self.trigger_session_save_sync("RPCS3 closed")
                         rpcs3_was_running = rpcs3_running
+                    if vita3k_running != vita3k_was_running:
+                        if vita3k_running:
+                            self.log("🎮 Vita3K launched")
+                        else:
+                            self.log("🎮 Vita3K closed")
+                            self.trigger_session_save_sync("Vita3K closed")
+                        vita3k_was_running = vita3k_running
                     # PCSX2 writes the game's PS2 card in place: the card is
                     # final, and safe to restore into, once PCSX2 has exited.
                     # The card sits in RetroArch's saves, so the watcher has
@@ -15248,18 +15265,20 @@ class AutoSyncManager:
         self._play_watch.start()
 
     def _emulators_running(self):
-        """(retroarch, eden, cemu, xemu, rpcs3, ryujinx, xenia, pcsx2) running, for the
-        monitor and the play watch."""
+        """(retroarch, eden, cemu, xemu, rpcs3, ryujinx, xenia, pcsx2, vita3k)
+        running, for the monitor and the play watch."""
         a_game = not retrodeck_rpcs3.installing.is_set()
         watch = getattr(self, '_proc_watch', None)
         if watch is not None:
             up = watch.poll()
             return (up['retroarch'], up['eden'], up['cemu'], up['xemu'],
-                    up['rpcs3'] and a_game, up['ryujinx'], up['xenia'], up['pcsx2'])
+                    up['rpcs3'] and a_game, up['ryujinx'], up['xenia'], up['pcsx2'],
+                    up['vita3k'])
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
                 emulator_saves.cemu_is_running(), xbox_saves.is_running(),
                 a_game and ps3_games.is_running(), emulator_saves.ryujinx_is_running(),
-                xenia.is_running(), bool(self._pcsx2_running()))
+                xenia.is_running(), bool(self._pcsx2_running()),
+                retrodeck_vita3k.is_running())
 
     @staticmethod
     def _pcsx2_running():
@@ -17636,12 +17655,20 @@ class AutoSyncManager:
 
     # ── PS Vita saves: Vita3K's savedata folder, through Sigil ───────────────
 
-    def _vita_base(self, rom_id):
-        """The folder with the core's ``ux0`` for this game, or None.
+    def _vita_standalone(self):
+        """Do Vita games run on RetroDECK's own Vita3K here?"""
+        return ('retrodeck' in (getattr(self.retroarch, 'retroarch_executable', None) or '').lower()
+                and retrodeck_vita3k.installed())
 
-        Sorted by content it is named after the folder of the file that starts
-        the game, which for an unpacked game is the title's own.
+    def _vita_base(self, rom_id):
+        """The folder with the ``ux0`` holding this game's save, or None.
+
+        RetroDECK's Vita3K has one of its own. The core's, when sorted by
+        content, is named after the folder of the file that starts the game,
+        which for an unpacked game is the title's own.
         """
+        if self._vita_standalone():
+            return retrodeck_vita3k.data_dir()
         base = (self.retroarch.save_dirs or {}).get('saves')
         local = Path((self._game_for_rom(rom_id) or {}).get('local_path') or '')
         if (base and self.retroarch.get_save_subdir_mode('saves') == 'content'
@@ -17668,10 +17695,11 @@ class AutoSyncManager:
     def _vita_units(self):
         """Folder-save units for every downloaded Vita game with a save here.
 
-        Nothing while RetroArch runs: a game writes its folder file by file.
+        Nothing while an emulator runs: a game writes its folder file by file.
         """
         units = []
-        if not sigil_saves.available() or self.is_retroarch_running():
+        if (not sigil_saves.available() or self.is_retroarch_running()
+                or retrodeck_vita3k.is_running()):
             return units
         for g in (self.get_games() or []):
             if not g.get('is_downloaded') or _platform_of(g) != 'psvita':
@@ -18096,6 +18124,10 @@ class AutoSyncManager:
             return False
         if platform == 'ps3' and ps3_games.is_running():
             self.log("ℹ️ Save-sync: RPCS3 is running; the save will restore "
+                     "once it is closed.")
+            return False
+        if platform == 'psvita' and retrodeck_vita3k.is_running():
+            self.log("ℹ️ Save-sync: Vita3K is running; the save will restore "
                      "once it is closed.")
             return False
         if platform == 'xbox360' and xenia.is_running():
