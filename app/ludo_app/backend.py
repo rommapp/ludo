@@ -502,7 +502,10 @@ def _prefer_platform_games(games, folder, platform_slug):
     download lands in
     ("<roms>/gba/<game>/"), which is a RomM slug or an ES-DE folder name.
     """
-    exts = extensions_for(platform_slug or folder.parent.name)
+    parent = folder.parent
+    if parent.name == 'roms':   # EmuDeck's wiiu/roms
+        parent = parent.parent
+    exts = extensions_for(platform_slug or parent.name)
     if not exts or not games:
         return games
     own = [f for f in games if f.suffix.lower() in exts]
@@ -573,7 +576,7 @@ def _resolve_download_path(download_dir, platform_slug, file_name, listing=None)
     every game that isn't downloaded, which is most of them; with it, candidates
     stay strings and only a name actually present costs a stat.
     """
-    folders = platform_folder_candidates(platform_slug)
+    folders = platform_folder_candidates(platform_slug, download_dir)
     root = str(download_dir)
 
     def names():
@@ -601,7 +604,7 @@ def _resolve_download_path(download_dir, platform_slug, file_name, listing=None)
         cand = Path(folder_path) / name
         if is_path_validly_downloaded(cand):
             return cand, True
-    # Not downloaded — report where it *would* go, i.e. the ES-DE folder.
+    # Not downloaded — report where it *would* go.
     return Path(download_dir) / folders[0] / file_name, False
 
 
@@ -1402,7 +1405,8 @@ class LudoBackend:
                 if is_downloaded and local_path:
                     discs[rid] = _detect_multi_disc(local_path, True)
                 if not has_local and download_dir is not None and slug and name:
-                    downloaded[rid] = is_path_validly_downloaded(download_dir / slug / name)
+                    downloaded[rid] = _resolve_download_path(
+                        download_dir, slug, name)[1]
             return discs, downloaded
         return await self._run_rpc_io(probe)
 
@@ -6629,7 +6633,7 @@ class LudoBackend:
                     fn = g.get('file_name')
                     if not (slug and fn):
                         continue
-                    lp = download_dir / slug / fn
+                    lp, _dl = _resolve_download_path(download_dir, slug, fn)
                 rom_path = Path(lp)
                 try:
                     if rom_path.is_dir():
@@ -13112,8 +13116,8 @@ class LudoBackend:
                         d = r.json()
                         slug = d.get('platform_slug', 'Unknown')
                         fn = d.get('fs_name') or f"{d.get('name', 'rom')}.rom"
-                        candidate = download_dir / slug / fn
-                        if is_path_validly_downloaded(candidate):
+                        candidate, on_disk = _resolve_download_path(download_dir, slug, fn)
+                        if on_disk:
                             is_md, dc = _detect_multi_disc(str(candidate), True)
                             found = {
                                 'rom_id': effective_rom_id,
