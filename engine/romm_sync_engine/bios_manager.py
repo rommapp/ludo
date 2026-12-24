@@ -238,6 +238,9 @@ class BiosManager:
         expected = ''
         if os.name != 'nt' and hasattr(self.retroarch, 'expected_bios_dir'):
             expected = self.retroarch.expected_bios_dir()
+            if not expected and hasattr(self.retroarch, 'standalone_ps2_bios_dir'):
+                # No RetroArch at all: standalone PCSX2/ARMSX2 still needs one.
+                expected = self.retroarch.standalone_ps2_bios_dir()
         if expected and not dead(Path(expected)):
             try:
                 Path(expected).mkdir(parents=True, exist_ok=True)
