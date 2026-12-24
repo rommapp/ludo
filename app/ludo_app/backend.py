@@ -12950,6 +12950,12 @@ class LudoBackend:
                 auto.note_launch_content(game, launch_path)
             except Exception as e:
                 logging.warning(f"could not record launch content name: {e}")
+        # Before anything is compared or downloaded: the launch may change the
+        # folder this game's core reads its save from.
+        try:
+            await asyncio.to_thread(auto.settle_folder_save, game)
+        except Exception as e:
+            logging.warning(f"could not settle the save folder: {e}")
         # Asked before anything is downloaded: the legacy pull below would
         # otherwise settle the conflict by timestamps on its own.
         rom_id = game.get('rom_id')

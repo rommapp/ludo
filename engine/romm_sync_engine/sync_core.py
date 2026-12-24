@@ -16841,27 +16841,23 @@ class AutoSyncManager:
     def _gci_card_dir(self, rom_id, code, saves_dir):
         """Where Dolphin reads this game's GCIs: its card folder.
 
-        The folder already holding the game's GCIs wins. Otherwise the core's
-        user directory is the save directory RetroArch hands it -- per core,
-        per content or flat, as RetroArch is sorting -- plus "User".
+        The core's user directory is the save directory RetroArch hands it --
+        per core, per content or flat, as RetroArch is sorting -- plus "User".
+        When its card has none of the game's GCIs, a folder that does wins.
         """
+        target = None
+        if saves_dir:
+            base = self._folder_save_base(rom_id, self._DOLPHIN_CORE_DIR, saves_dir)
+            target = gamecube_saves.card_dir(base / 'User', code)
+            if gamecube_saves.members_in(target, code):
+                return target
         for entry in (self.retroarch.get_save_files() or {}).get('saves', []):
             path = Path(entry['path'])
             if (path.suffix.lower() == gamecube_saves.GCI_SUFFIX
                     and gamecube_saves.in_card(path)
                     and gamecube_saves.game_code(path) == code):
                 return path.parent
-        if not saves_dir:
-            return None
-        base = Path(saves_dir)
-        mode = self.retroarch.get_save_subdir_mode('saves')
-        if mode == 'core':
-            base = base / 'dolphin-emu'
-        elif mode == 'content':
-            game = self._game_for_rom(rom_id) or {}
-            base = base / (self._content_dir_for_game(game)
-                           or platform_folder_name(game.get('platform_slug')) or 'gc')
-        return gamecube_saves.card_dir(base / 'User', code)
+        return target
 
     def _stage_save(self, op, staged, device_id, session_id):
         """Put a server save's bytes at ``staged``: the ones ``op`` carries, a
@@ -17657,9 +17653,9 @@ class AutoSyncManager:
                 return found['save_id']
         return None
 
-    def _folder_save_base(self, rom_id, core_dir):
+    def _folder_save_base(self, rom_id, core_dir, saves_dir=None):
         """The save directory RetroArch hands this game's core, as it sorts saves."""
-        base = (self.retroarch.save_dirs or {}).get('saves')
+        base = saves_dir or (self.retroarch.save_dirs or {}).get('saves')
         if not base:
             return None
         base = Path(base)
@@ -17730,32 +17726,148 @@ class AutoSyncManager:
 
     def _psp_savedata_for(self, rom_id, serial):
         """The libretro core's SAVEDATA folder this game's save goes in."""
+        base = self._folder_save_base(rom_id, self._PSP_CORE_DIR)
+        own = base / 'PSP' / 'SAVEDATA' if base else None
         dirs = folder_saves.psp_savedata_dirs(self._folder_save_roots())
-        for savedata in dirs:
+        for savedata in ([own] if own else []) + dirs:
             if folder_saves.psp_folders(savedata, serial):
                 return savedata
-        if dirs:
-            return dirs[0]
-        base = self._folder_save_base(rom_id, self._PSP_CORE_DIR)
-        return base / 'PSP' / 'SAVEDATA' if base else None
+        # Another game's folder is no place for it: the core never looks there.
+        others = self._core_save_dirs('PSP', 'SAVEDATA')
+        return next((d for d in dirs if d not in others), own)
+
+    def _n3ds_own_sd_root(self, rom_id):
+        """The SD card the libretro core uses for this game (it may not exist yet)."""
+        base = self._folder_save_base(rom_id, self._N3DS_CORE_DIRS[0])
+        if not base:
+            return None
+        cards = [base / name / 'sdmc' / 'Nintendo 3DS' for name in self._N3DS_CORE_DIRS]
+        core = str(self._core_for_game(self._game_for_rom(rom_id) or {}) or '').lower()
+        if 'azahar' in core:
+            cards.reverse()
+        return next((c for c in cards if c.is_dir()), cards[0])
 
     def _n3ds_unit_for(self, rom_id, title_id):
         """The data/extdata folders this title's save goes in."""
+        own = self._n3ds_own_sd_root(rom_id)
         sd_roots = folder_saves.n3ds_sd_roots(self._folder_save_roots())
         key = self._title_id_key(title_id)
-        for sd_root in sd_roots:
+        for sd_root in ([own] if own else []) + sd_roots:
             for tid, unit in folder_saves.n3ds_units(sd_root).items():
                 if tid == key:
                     return unit
-        if sd_roots:
-            sd_root = sd_roots[0]
-        else:
-            base = self._folder_save_base(rom_id, self._N3DS_CORE_DIRS[0])
-            if not base:
+        others = [d for name in self._N3DS_CORE_DIRS
+                  for d in self._core_save_dirs(name, 'sdmc', 'Nintendo 3DS')]
+        sd_root = next((d for d in sd_roots if d not in others), own)
+        if not sd_root:
+            return None
+        return folder_saves.n3ds_unit(
+            sd_root / folder_saves.N3DS_ID / folder_saves.N3DS_ID, key)
+
+    def _core_save_dirs(self, *parts):
+        """``parts`` under every directory RetroArch may have handed a core:
+        the save folder itself and each folder in it, whatever the sorting."""
+        out = []
+        for root in self._folder_save_roots():
+            try:
+                subs = sorted(d for d in root.iterdir() if d.is_dir() and not d.is_symlink())
+            except OSError:
+                subs = []
+            out += [d.joinpath(*parts) for d in [root] + subs]
+        return [d for d in out if d.is_dir()]
+
+    def settle_folder_save(self, game):
+        """Before a launch, put a game's folder save where its core will read it.
+
+        The launch makes RetroArch sort saves by content, which hands the core
+        another directory: a save restored or played before that stayed in the
+        old one, and the game started without it. reconcile_game_saves does this
+        for saves that are one file named after the ROM; this is for the ones
+        that are folders (Wii, PSP, 3DS) or named by the game (GameCube).
+
+        Only when the core's own directory has no save of the game, so nothing
+        is ever replaced. Returns the folder it moved to, or None.
+        """
+        platform = _platform_of(game)
+        if platform not in ('wii', 'gamecube', 'psp', '3ds') or self.is_retroarch_running():
+            return None
+        rom_id = game.get('rom_id')
+        try:
+            self.retroarch.ensure_content_save_sorting()
+            moves = self._folder_save_moves(platform, rom_id)
+            if not moves:
                 return None
-            sd_root = base / self._N3DS_CORE_DIRS[0] / 'sdmc' / 'Nintendo 3DS'
-        id1 = sd_root / folder_saves.N3DS_ID / folder_saves.N3DS_ID
-        return folder_saves.n3ds_unit(id1, key)
+            for src, dest in moves:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest.is_dir():
+                    dest.rmdir()  # empty, or this raises and nothing is lost
+                shutil.move(str(src), str(dest))
+            self.log(f"📁 Save moved where RetroArch reads it: {moves[0][1].parent}")
+            return moves[0][1].parent
+        except Exception as e:
+            self.log(f"⚠️ Could not settle the save folder for "
+                     f"{game.get('name', 'this game')}: {e}")
+            return None
+
+    def _folder_save_moves(self, platform, rom_id):
+        """[(from, to)] that bring this game's save to its core's directory;
+        empty when it is there already, or nowhere."""
+        def newest(found):
+            """The save written to last, of [[paths], ...]."""
+            return max(found, key=folder_saves.unit_newest, default=[])
+
+        if platform == 'wii':
+            found, base = self._wii_game(rom_id), self._wii_save_base(rom_id)
+            if not found or not base:
+                return []
+            category, _, code = found[0].save_id.lower().rpartition('/')
+            rel = Path('User', 'Wii', 'title', category or '00010000', code, 'data')
+            own = base / rel
+            if folder_saves.unit_newest([own]):
+                return []
+            return [(src, own) for src in newest(
+                [[d] for d in self._core_save_dirs(*rel.parts)
+                 if folder_saves.unit_newest([d])])]
+        save_id = self._rom_save_id(rom_id, platform)
+        if not save_id:
+            return []
+        if platform == 'gamecube':
+            code = save_id[:4].upper()
+            base = self._folder_save_base(rom_id, self._DOLPHIN_CORE_DIR)
+            if not base:
+                return []
+            own = gamecube_saves.card_dir(base / 'User', code)
+            if gamecube_saves.members_in(own, code):
+                return []
+            region = own.parent.name
+            cards = [gamecube_saves.members_in(d, code)
+                     for d in self._core_save_dirs('User', 'GC', region, own.name)]
+            return [(f, own / f.name) for f in newest([c for c in cards if c])]
+        if platform == 'psp':
+            serial = save_id[:9]
+            base = self._folder_save_base(rom_id, self._PSP_CORE_DIR)
+            if not base:
+                return []
+            own = base / 'PSP' / 'SAVEDATA'
+            if folder_saves.psp_folders(own, serial):
+                return []
+            found = [folder_saves.psp_folders(d, serial)
+                     for d in self._core_save_dirs('PSP', 'SAVEDATA')]
+            return [(f, own / f.name) for f in newest([f for f in found if f])]
+        key, own = self._title_id_key(save_id), self._n3ds_own_sd_root(rom_id)
+        if not own or key in folder_saves.n3ds_units(own):
+            return []
+        found = []
+        for name in self._N3DS_CORE_DIRS:
+            for card in self._core_save_dirs(name, 'sdmc', 'Nintendo 3DS'):
+                unit = folder_saves.n3ds_units(card).get(key)
+                if unit:
+                    found.append((unit, [d for d in (unit['data'], unit['extdata']) if d.is_dir()]))
+        if not found:
+            return []
+        unit, folders = max(found, key=lambda f: folder_saves.unit_newest(f[1]))
+        to = folder_saves.n3ds_unit(own / folder_saves.N3DS_ID / folder_saves.N3DS_ID, key)
+        return [(unit[k], to[k]) for k in ('data', 'extdata') if unit[k] in folders]
 
     def _restore_folder_save(self, op, device_id, session_id):
         """Put a PSP or 3DS save zip from the server into the emulator's folders.
