@@ -23,7 +23,8 @@ import zipfile
 from pathlib import Path
 
 from . import (cemu_saves, emulator_saves, folder_saves, gamecube_saves, ps2_memcard, ps3_games,
-               save_channels, sigil_saves, switch_emulators, title_ids, vita_games, xbox_saves, xenia)
+               retrodeck_vita3k, save_channels, sigil_saves, switch_emulators, title_ids,
+               vita_games, xbox_saves, xenia)
 
 
 class UnreadableSave(Exception):
@@ -549,7 +550,7 @@ class Ps3Unit(_FolderUnit):
 
 
 class VitaUnit(_FolderUnit):
-    """A PS Vita game's savedata folder, from the Vita3K core."""
+    """A PS Vita game's savedata folder, from the Vita3K core or RetroDECK's Vita3K."""
 
     kind = 'psvita'
 
@@ -560,8 +561,13 @@ class VitaUnit(_FolderUnit):
         return [lambda: self.m._vita_collect(self.rom_id)]
 
     def stamp(self):
+        if self.m._vita_standalone():
+            return 'vita3k', None
         return 'retroarch', (self.m.retroarch.core_library_id(vita_games.CORE)
                              or vita_games.CORE)
+
+    def busy(self):
+        return super().busy() or ('Vita3K' if retrodeck_vita3k.is_running() else None)
 
     def contents(self, data):
         return _files_of(data, 'a Vita save')
