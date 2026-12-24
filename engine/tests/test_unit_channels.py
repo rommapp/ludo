@@ -855,6 +855,32 @@ def test_at_play():
                   b.m._save_in_channel(7, 'b'), False)
 
 
+def test_deleted_then_played():
+    for cls in KINDS:
+        with world() as (tmp, server):
+            b = cls(tmp, 'b', server)
+            pushed(cls, tmp, server, cls.NEWER)
+            b.here()
+            b.m._save_in_channel(7, 'b')
+            b.sync()
+            fetched = []
+            pull = b.m._pull_unit_channels
+            b.m._pull_unit_channels = lambda *a, **k: fetched.append(1) or pull(*a, **k)
+            check(f'{cls.slug}: a save still here is not fetched at Play',
+                  (b.m._save_in_channel(7, 'b'), fetched, b.files()), (True, [], cls.NEWER))
+            b.wipe()
+            check(f'{cls.slug}: one deleted since the sync is',
+                  (b.m._save_in_channel(7, 'b'), b.files()), (True, cls.NEWER))
+            b.sync()
+            b.wipe()
+
+            def offline(*a, **k):
+                raise OSError('offline')
+            b.m._pull_unit_channels = offline
+            check(f'{cls.slug}: unreachable, no older row replaces it',
+                  b.m._save_in_channel(7, 'b'), True)
+
+
 def test_rom_file():
     pick = lambda names, stem=None: (save_channels.rom_file_for_game(
         [f if isinstance(f, dict) else {'id': i, 'file_name': f}

@@ -1874,29 +1874,41 @@ def platform_folder_name(platform_slug):
     return ES_DE_FOLDER_BY_SLUG.get(slug, platform_slug or '')
 
 
-def platform_folder_candidates(platform_slug):
+def platform_folder_candidates(platform_slug, download_dir=None):
     """Folders a ROM for this platform may live in, best first.
 
     The mapped folder, then the raw slug — because every library downloaded
     before this mapping existed sits in the slug folder, and re-reporting those
     games as "not downloaded" (and re-downloading them) would be worse than the
-    naming problem being fixed. Detection reads both; only writes use
-    platform_folder_name.
+    naming problem being fixed. Detection reads all of them; new downloads go
+    to the first (see platform_download_dir).
+
+    With ``download_dir``, EmuDeck's Wii U layout is honoured: it keeps the
+    games one level down, in wiiu/roms, and its Cemu and Steam ROM Manager
+    look only there. The folder exists only where EmuDeck made it.
     """
     mapped = platform_folder_name(platform_slug)
     out = [mapped]
     if platform_slug and platform_slug not in out:
         out.append(platform_slug)
+    if download_dir and str(platform_slug or '').lower() in WIIU_SLUGS:
+        inner = [os.path.join(f, 'roms') for f in out]
+        out = [f for f in inner if os.path.isdir(os.path.join(str(download_dir), f))] + out
     return out
 
 
-def existing_rom_path(download_dir, platform_slug, file_name):
-    """The path a ROM already occupies, across both folder names, or None.
+def platform_download_dir(download_dir, platform_slug):
+    """The folder a new ROM of this platform is downloaded into."""
+    return Path(download_dir) / platform_folder_candidates(platform_slug, download_dir)[0]
 
-    Use this for "is it downloaded?"; use platform_folder_name for where to put
-    a new one.
+
+def existing_rom_path(download_dir, platform_slug, file_name):
+    """The path a ROM already occupies, across its platform's folders, or None.
+
+    Use this for "is it downloaded?"; use platform_download_dir for where to
+    put a new one.
     """
-    for folder in platform_folder_candidates(platform_slug):
+    for folder in platform_folder_candidates(platform_slug, download_dir):
         candidate = Path(download_dir) / folder / file_name
         if is_path_validly_downloaded(candidate):
             return candidate
@@ -19450,12 +19462,12 @@ class AutoSyncManager:
                 out = push(start_channel)
             except Exception as e:
                 out = save_channels.ChannelOutcome('failed', reason=str(e))
-            in_channel = self.__dict__.setdefault('_unit_channel_roms', set())
+            in_channel = self.__dict__.setdefault('_unit_channel_roms', {})
             if out.kind == 'no_channel':
-                in_channel.discard(rom_id)
+                in_channel.pop(rom_id, None)
                 return None
             if out.channel:
-                in_channel.add(rom_id)
+                in_channel[rom_id] = entry['_path']
             if states is not None and states.folder:
                 self.__dict__.setdefault('_channel_state_dirs', {}).setdefault(
                     rom_id, set()).add(str(Path(states.folder).resolve()))
@@ -19593,15 +19605,30 @@ class AutoSyncManager:
         if not device_id or not (getattr(self.romm_client, 'server_features', None)
                                  or {}).get('save_snapshots'):
             return False
-        if rom_id in self.__dict__.get('_unit_channel_roms', ()):
+        known = rom_id in self.__dict__.get('_unit_channel_roms', ())
+        if known and self._channel_save_here(rom_id):
             return True
         summary = {'uploaded': 0, 'downloaded': 0, 'conflicts': [], 'no_op': 0, 'errors': 0,
                    '_per_game': defaultdict(lambda: {'up': 0, 'down': 0})}
         try:
             return rom_id in self._pull_unit_channels(device_id, summary, {rom_id},
-                                                      at_play=True)
+                                                      at_play=True) or known
         except Exception as e:
             logging.warning(f"[CHANNELS] save of rom {rom_id} not checked: {e}")
+            return known
+
+    def _channel_save_here(self, rom_id):
+        """Is the save last synced through this game's channel still on disk?
+        One deleted since must be fetched again. False when that can't be
+        told: the fetch leaves a save it finds alone."""
+        try:
+            synced = Path(self._unit_channel_roms[rom_id]).read_bytes()
+            game = next(g for g in (self.get_games() or []) if g.get('rom_id') == rom_id)
+            unit = self._unit_without_save(
+                game, (self.retroarch.get_save_files() or {}).get('saves', []))
+            return bool(unit and unit.occupied(unit.contents(synced)))
+        except Exception as e:
+            logging.debug(f"[CHANNELS] save of rom {rom_id} not found here: {e}")
             return False
 
     def _unit_without_save(self, game, saves):
@@ -21631,7 +21658,7 @@ class AutoSyncManager:
                 # while the game sits in roms/dc — stopping at the first
                 # existing folder finds nothing and silently falls back to the
                 # platform name, sending saves somewhere RetroArch never reads.
-                for folder in platform_folder_candidates(platform_slug):
+                for folder in platform_folder_candidates(platform_slug, rom_dir):
                     platform_dir = rom_dir / folder
                     if not platform_dir.exists():
                         continue
@@ -23324,7 +23351,7 @@ class CollectionSyncManager:
             # moving 400 ROMs behind the user's back is not a naming fix.
             existing = existing_rom_path(download_dir, platform_slug, file_name)
             platform_dir = (existing.parent if existing
-                            else download_dir / platform_folder_name(platform_slug))
+                            else platform_download_dir(download_dir, platform_slug))
             local_path = platform_dir / file_name
             rom_file_count = len(game_files(rom)) if len(game_files(rom)) > 1 else 1
 
@@ -24547,9 +24574,10 @@ class SteamShortcutManager:
                     if not file_name:
                         self.log(f"[Steam] container file_obj has no filename: {file_obj}")
                         continue
-                    local_path = download_dir / _platform_slug / parent_folder / file_name
-                    self.log(f"[Steam] variant path check: {local_path} exists={local_path.exists()}")
-                    if not is_path_validly_downloaded(local_path):
+                    local_path = existing_rom_path(
+                        download_dir, _platform_slug, str(Path(parent_folder) / file_name))
+                    self.log(f"[Steam] variant path check: {file_name} at {local_path}")
+                    if not local_path:
                         continue
                     variant_name = Path(file_name).stem
                     entry = self.build_shortcut_entry(
@@ -24609,7 +24637,7 @@ class SteamShortcutManager:
                 # ES-DE folders, so existence proves nothing.
                 found = existing_rom_path(download_dir, platform_slug, file_name)
                 platform_dir = (found.parent if found
-                                else download_dir / platform_folder_name(platform_slug))
+                                else platform_download_dir(download_dir, platform_slug))
                 local_path = platform_dir / file_name
                 self.log(f"[Steam] single ROM flat check: {local_path} exists={local_path.exists()}")
                 if not is_path_validly_downloaded(local_path):
@@ -24786,8 +24814,9 @@ class SteamShortcutManager:
                         continue
                     if not file_name:
                         continue
-                    local_path = download_dir / _platform_slug / parent_folder / file_name
-                    if not is_path_validly_downloaded(local_path):
+                    local_path = existing_rom_path(
+                        download_dir, _platform_slug, str(Path(parent_folder) / file_name))
+                    if not local_path:
                         continue
                     variant_name = Path(file_name).stem
                     entry = self.build_shortcut_entry(
@@ -24842,7 +24871,7 @@ class SteamShortcutManager:
                 # ES-DE folders, so existence proves nothing.
                 found = existing_rom_path(download_dir, platform_slug, file_name)
                 platform_dir = (found.parent if found
-                                else download_dir / platform_folder_name(platform_slug))
+                                else platform_download_dir(download_dir, platform_slug))
                 local_path = platform_dir / file_name
                 if not is_path_validly_downloaded(local_path):
                     # Regional variant files land inside a parent-named subdirectory.
