@@ -417,6 +417,12 @@ export function HomeSkeleton() {
   );
 }
 
+/** "A", "A and B", "A, B and C". */
+function joinNames(names: string[]) {
+  return names.length < 2 ? names.join('')
+    : `${names.slice(0, -1).join(', ')} ${t('firmware.and')} ${names[names.length - 1]}`;
+}
+
 export function EmulatorBanner() {
   const status = useEmulatorStatus();
   const install = useEmulatorInstall();
@@ -454,6 +460,8 @@ export function EmulatorBanner() {
   };
 
   const advice = emulatorAdvice(status);
+  // Emulators that play their own platforms without RetroDECK or RetroArch.
+  const others = status.standalone.filter((e) => e.installed).map((e) => e.name);
   const body = install.active
     ? [install.phase || t('emu.installing', { name: advice.name }),
        installSize(install),
@@ -462,7 +470,9 @@ export function EmulatorBanner() {
       .filter(Boolean).join(' · ')
     : status.installed
       ? copy.body
-      : advice.text;
+      : others.length && status.install.available
+        ? t('emu.othersReady', { count: others.length, names: joinNames(others), name: advice.name })
+        : advice.text;
 
   return (
     <div style={{ padding: '4px 20px 12px' }}>
@@ -482,7 +492,8 @@ export function EmulatorBanner() {
           <div style={{ fontSize: '14px', fontWeight: 700 }}>
             {install.active ? t('emu.installing', { name: advice.name })
               : status.installed ? copy.title
-                : t('emu.noneInstalled')}
+                : others.length ? t('emu.mostGamesNeed', { name: advice.name })
+                  : t('emu.noneInstalled')}
           </div>
           <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.4, marginTop: '2px' }}>{body}</div>
           {install.active && <InstallProgressBar pct={install.pct} />}
