@@ -33,7 +33,7 @@ from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_s
                pcsx2_standalone, play_sessions, ps2_memcard, save_channels,
                save_convert, switch_content,
                ps3_games, unit_channels, retrodeck_cemu, retrodeck_rpcs3,
-               retrodeck_vita3k, retrodeck_xemu, ryujinx, sigil_saves,
+               retrodeck_vita3k, retrodeck_xemu, rpcs3_standalone, ryujinx, sigil_saves,
                switch_carry, switch_emulators, switch_nsz,
                title_ids, vita_games, xbox_saves, xbox_sign, xenia)
 from urllib.parse import urljoin, quote, urlparse
@@ -1401,7 +1401,7 @@ STANDALONE_EMULATORS = {
 # user pins one in the core picker ([CoreOverrides] holds its 'standalone:<key>'
 # value), and without that the platform stays on RetroArch. Same spec shape as
 # above, so detection and the build picker work unchanged.
-OPTIONAL_STANDALONE_EMULATORS = pcsx2_standalone.specs()
+OPTIONAL_STANDALONE_EMULATORS = {**pcsx2_standalone.specs(), **rpcs3_standalone.specs()}
 
 
 def standalone_spec(key):
@@ -9831,11 +9831,12 @@ class RetroArchInterface:
         rd_choices = self._retrodeck_core_map().get(system_slug, []) if system_slug else []
         rd_default = self._retrodeck_core_for_slug(system_slug, available_cores) if system_slug else None
         own = self.standalone_emulator_status(platform_name, system_slug)
-        if own.get('key') in ('xemu', 'rpcs3', 'vita3k') and own['installed']:
+        if own.get('key') in ('xemu', 'rpcs3', 'vita3k') and own['installed'] \
+                and not own.get('optional'):
             # The same emulator as the core, so the core's BIOS needs apply.
             resolved, source = own['key'], 'standalone'
         elif own.get('optional'):
-            # Pinned by the user in place of the core (PCSX2 for PS2).
+            # Pinned by the user in place of the core (PCSX2 for PS2, RPCS3).
             resolved, source = own['name'], 'standalone'
         elif override and override in available_cores:
             resolved, source = override, 'override'
@@ -10212,17 +10213,8 @@ class RetroArchInterface:
         """
         match = standalone_emulator_for_platform(platform_name, platform_slug)
         if not match:
-            # Xbox, PS3 and Vita run on a core everywhere but RetroDECK, whose core
-            # set is fixed and lacks them; it has the emulators instead.
-            if 'retrodeck' in (self.retroarch_executable or '').lower():
-                for key, name, own in (('xemu', 'xemu', retrodeck_xemu),
-                                       ('rpcs3', 'RPCS3', retrodeck_rpcs3),
-                                       ('vita3k', 'Vita3K', retrodeck_vita3k)):
-                    if own.covers(platform_name, platform_slug):
-                        found = own.installed()
-                        return {'key': key, 'name': name, 'installed': found,
-                                'executable': own.EXECUTABLE if found else ''}
-            return self._pinned_standalone_status(platform_name, platform_slug)
+            return (self._retrodeck_emulator_status(platform_name, platform_slug)
+                    or self._pinned_standalone_status(platform_name, platform_slug))
         key, spec = match
         if key in switch_emulators.KEYS:
             key = switch_emulators.active(self.settings)
@@ -10269,6 +10261,22 @@ class RetroArchInterface:
         files = self._core_option_files(library_name)
         line = self._cfg_raw_lines(files[1], (key,)).get(key) if files else None
         return self._cfg_line_value(line) or ''
+
+    def _retrodeck_emulator_status(self, platform_name, platform_slug=None):
+        """standalone_emulator_status for RetroDECK's own emulators, or {}.
+
+        Xbox, PS3 and Vita run on a core everywhere but RetroDECK, whose core set is
+        fixed and lacks them; it has the emulators instead.
+        """
+        if 'retrodeck' in (self.retroarch_executable or '').lower():
+            for key, name, own in (('xemu', 'xemu', retrodeck_xemu),
+                                   ('rpcs3', 'RPCS3', retrodeck_rpcs3),
+                                   ('vita3k', 'Vita3K', retrodeck_vita3k)):
+                if own.covers(platform_name, platform_slug):
+                    found = own.installed()
+                    return {'key': key, 'name': name, 'installed': found,
+                            'executable': own.EXECUTABLE if found else ''}
+        return {}
 
     def _pinned_standalone_status(self, platform_name, platform_slug=None):
         """The optional standalone emulator the user pinned for a platform, or {}.
@@ -10334,6 +10342,8 @@ class RetroArchInterface:
         unless it is the current pin.
         """
         out = []
+        if self._retrodeck_emulator_status(platform_name, platform_slug):
+            return out      # RetroDECK's own runs it, and a pin would change nothing
         for key, spec in OPTIONAL_STANDALONE_EMULATORS.items():
             if not spec['covers'](platform_name, platform_slug):
                 continue
@@ -10601,6 +10611,13 @@ class RetroArchInterface:
             if key == 'xemu':
                 err = retrodeck_xemu.prepare()
                 return (None, err) if err else (retrodeck_xemu.command(rom_path), None)
+            if key == 'rpcs3' and standalone.get('optional'):
+                exe = standalone['executable']
+                err = rpcs3_standalone.prepare(
+                    exe, getattr(self.bios_manager, 'system_dir', None),
+                    env=self._host_subprocess_env())
+                return (None, err) if err else (
+                    rpcs3_standalone.command(exe, ps3_games.game_root(rom_path)), None)
             if key == 'rpcs3':
                 err = retrodeck_rpcs3.prepare(
                     getattr(getattr(self, 'bios_manager', None), 'system_dir', None),
@@ -12115,9 +12132,17 @@ class RetroArchInterface:
             return None
         return Path(self.expected_save_dir() or library_dir() / 'saves')
 
-    def standalone_ps2_bios_dir(self):
-        """BIOS folder when RetroArch has none and PS2 runs standalone, or ''."""
-        return str(library_dir() / 'bios') if self._plays_ps2_standalone() else ''
+    def rpcs3_in_use(self):
+        """The standalone RPCS3 PS3 games launch in, or ''. RetroDECK's isn't
+        one: it has its own path everywhere."""
+        status = self.standalone_emulator_status('PlayStation 3', 'ps3')
+        return status['executable'] if status.get('optional') else ''
+
+    def standalone_bios_dir(self):
+        """BIOS folder when RetroArch has none and PS2 or PS3 games run on a
+        standalone emulator, or ''."""
+        return (str(library_dir() / 'bios')
+                if self._plays_ps2_standalone() or self.rpcs3_in_use() else '')
 
     # App ids whose on-disk trees we probe for config/saves/cores. Their data
     # dirs (~/.var/app/<id>, and ~/retrodeck for RetroDECK) outlive the app, so
@@ -15328,16 +15353,15 @@ class AutoSyncManager:
     def _emulators_running(self):
         """(retroarch, eden, cemu, xemu, rpcs3, ryujinx, xenia, pcsx2, vita3k)
         running, for the monitor and the play watch."""
-        a_game = not retrodeck_rpcs3.installing.is_set()
         watch = getattr(self, '_proc_watch', None)
         if watch is not None:
             up = watch.poll()
             return (up['retroarch'], up['eden'], up['cemu'], up['xemu'],
-                    up['rpcs3'] and a_game, up['ryujinx'], up['xenia'], up['pcsx2'],
+                    up['rpcs3'], up['ryujinx'], up['xenia'], up['pcsx2'],
                     up['vita3k'])
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
                 emulator_saves.cemu_is_running(), xbox_saves.is_running(),
-                a_game and ps3_games.is_running(), emulator_saves.ryujinx_is_running(),
+                ps3_games.is_running(), emulator_saves.ryujinx_is_running(),
                 xenia.is_running(), bool(self._pcsx2_running()),
                 retrodeck_vita3k.is_running())
 

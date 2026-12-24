@@ -45,10 +45,9 @@ import os
 import platform
 import re
 import shutil
-import subprocess
-import tempfile
 from pathlib import Path
 
+from . import emulator_build
 from . import retrodeck_xemu as retrodeck
 
 log = logging.getLogger(__name__)
@@ -69,12 +68,6 @@ MIN_VERSION = 'v2.9.80'
 # ARMSX2 numbers its own releases: the oldest seen to have it.
 ARMSX2_MIN_VERSION = 'v2.9.2'
 _GAMECFG = b'-gamecfg'
-# Where flatpak deploys apps: user, system, and system seen from a container.
-_FLATPAK_ROOTS = ('~/.local/share/flatpak', '/var/lib/flatpak',
-                  '/run/host/var/lib/flatpak')
-# (path, mtime, size) of a build -> whether it has -gamecfg. The core page and
-# every status fetch ask, and an AppImage takes a fraction of a second to read.
-_gamecfg_builds = {}
 
 # PCSX2's default folder names, under its data directory, when PCSX2.ini does
 # not name them (Pcsx2Config.cpp, EmuFolders::LoadConfig).
@@ -90,57 +83,6 @@ def covers(platform_name, platform_slug=None):
     return 'playstation 2' in hay or bool(re.search(r'(?<![a-z0-9])ps2(?![a-z0-9])', hay))
 
 
-def _binary_has_gamecfg(path):
-    """Whether the PCSX2 binary at ``path`` knows -gamecfg; None if unreadable.
-
-    Every build that parses the option has its name in the binary, and none
-    before does (v2.8.2 against v2.9.243). Read, not run: pcsx2-qt needs a
-    display even for -help or -version, which Ludo's backend may not have.
-    """
-    tail = b''
-    try:
-        with open(path, 'rb') as f:
-            while block := f.read(1 << 20):
-                block = tail + block
-                if _GAMECFG in block:
-                    return True
-                tail = block[-len(_GAMECFG):]
-    except OSError as e:
-        log.warning("could not read %s: %s", path, e)
-        return None
-    return False
-
-
-def _is_appimage(path):
-    """A type 2 AppImage: an ELF whose header carries 'AI' 0x02 at offset 8."""
-    try:
-        with open(path, 'rb') as f:
-            head = f.read(11)
-    except OSError:
-        return False
-    return head[:4] == b'\x7fELF' and head[8:] == b'AI\x02'
-
-
-def _appimage_has_gamecfg(appimage, program):
-    """_binary_has_gamecfg for ``program`` inside an AppImage.
-
-    The AppImage's own runtime extracts that one file, without starting PCSX2.
-    It must not inherit the libraries of the bundle Ludo itself may run from.
-    """
-    env = {k: v for k, v in os.environ.items()
-           if k not in ('LD_LIBRARY_PATH', 'LD_PRELOAD')}
-    try:
-        with tempfile.TemporaryDirectory(prefix='ludo-pcsx2-') as tmp:
-            subprocess.run([str(appimage), '--appimage-extract', f'usr/bin/{program}'],
-                           cwd=tmp, env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=30, check=True)
-            return _binary_has_gamecfg(
-                Path(tmp, 'squashfs-root', 'usr', 'bin', program))
-    except (OSError, subprocess.SubprocessError) as e:
-        log.warning("could not look inside %s: %s", appimage, e)
-        return None
-
-
 def _binary_path(executable):
     """The file behind ``executable``, a path or 'flatpak:<id>', or None."""
     exe = str(executable)
@@ -149,14 +91,7 @@ def _binary_path(executable):
     if exe == retrodeck.EXECUTABLE:
         folder = retrodeck.component('pcsx2', binary='pcsx2-qt')
         return Path(os.path.realpath(folder / 'bin' / 'pcsx2-qt')) if folder else None
-    for root in _FLATPAK_ROOTS:
-        # current/active links to the deployed commit, so an update to the
-        # flatpak changes the resolved path.
-        binary = (Path(root).expanduser() / 'app' / exe.split(':', 1)[1]
-                  / 'current' / 'active' / 'files' / 'bin' / 'pcsx2-qt')
-        if binary.is_file():
-            return Path(os.path.realpath(binary))
-    return None
+    return emulator_build.flatpak_binary(exe.split(':', 1)[1], 'pcsx2-qt')
 
 
 def supports_gamecfg(executable, program='pcsx2-qt', min_version=MIN_VERSION):
@@ -165,27 +100,10 @@ def supports_gamecfg(executable, program='pcsx2-qt', min_version=MIN_VERSION):
 
     -gamecfg came in v2.9.80 (PCSX2/pcsx2#14915). An older build stops at
     "Unknown parameter" and, started without it, would save to its own cards,
-    which nothing syncs. A build that can't be read counts as one without it.
-    ``program`` is the emulator's binary inside an AppImage.
+    which nothing syncs. ``program`` is the emulator's binary inside an
+    AppImage.
     """
-    binary = _binary_path(executable)
-    try:
-        st = binary.stat() if binary else None
-    except OSError:
-        st = None
-    if not st:
-        return False
-    build = (str(binary), st.st_mtime_ns, st.st_size)
-    if build not in _gamecfg_builds:
-        has = (_appimage_has_gamecfg(binary, program) if _is_appimage(binary)
-               else _binary_has_gamecfg(binary))
-        if has is None:
-            return False        # not an answer: ask again next time
-        _gamecfg_builds[build] = has
-        if not has:
-            log.warning("%s has no -gamecfg, it needs %s or later",
-                        executable, min_version)
-    return _gamecfg_builds[build]
+    return emulator_build.holds(_binary_path(executable), program, _GAMECFG, min_version)
 
 
 def bundled():

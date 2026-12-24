@@ -10,7 +10,7 @@ what Argosy uploads.
 import os
 from pathlib import Path
 
-from . import retrodeck_rpcs3
+from . import proc_watch, retrodeck_rpcs3
 
 SLUGS = ('ps3', 'playstation-3', 'playstation3', 'sony-playstation-3')
 EMULATOR = 'rpcs3'
@@ -112,16 +112,17 @@ def save_folders(base, title_id):
 
 
 def is_running():
-    """Is a standalone RPCS3 running?"""
+    """Is a standalone RPCS3 running a game, or showing its window?"""
     try:
         import psutil
     except ImportError:
         return False
-    for proc in psutil.process_iter(['name', 'cmdline']):
+    for proc in psutil.process_iter(['pid', 'name', 'cmdline', 'status']):
         try:
-            cmd = proc.info['cmdline'] or []
-            exe = Path(cmd[0]).name.lower() if cmd else ''
-            if exe == 'rpcs3' or (proc.info['name'] or '').lower() == 'rpcs3':
+            info = proc.info
+            if info['status'] not in ('zombie', 'dead') and proc_watch.is_rpcs3(
+                    info['name'] or '', info['cmdline'] or [],
+                    proc_watch.read_exe(info['pid'])):
                 return True
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue

@@ -5,17 +5,13 @@ core, but it carries the emulator itself.
 """
 import re
 import subprocess
-import threading
 from pathlib import Path
 
+from . import rpcs3_common
 from .retrodeck_xemu import APP_ID, EXECUTABLE, component  # noqa: F401
 
-FIRMWARE = 'PS3UPDAT.PUP'
 _IN_SANDBOX = '/app/retrodeck/components/rpcs3'
 _PLATFORMS = ('ps3', 'playstation 3', 'sony playstation 3', 'sony - playstation 3')
-
-# Set while the firmware installs: that is RPCS3 running, but not a game.
-installing = threading.Event()
 
 
 def covers(platform_name, platform_slug=None):
@@ -89,47 +85,10 @@ def command(target, home=None):
     return cmd
 
 
-def firmware_installed(data):
-    return (Path(data) / 'dev_flash/vsh/etc/version.txt').is_file()
-
-
 def prepare(bios_dir, home=None, run=subprocess.run, env=None):
     """Install the PS3 firmware if it isn't yet. An error message, or None."""
     data = data_dir(home)
     if data is None:
         return 'Open RetroDECK once so it can set up its PS3 emulator, then try again.'
-    if firmware_installed(data):
-        return None
-    pup = _find_firmware(bios_dir)
-    if pup is None:
-        return f"PS3 games need a firmware file that isn't here: {FIRMWARE}"
-    installing.set()
-    try:
-        # Headless is the one mode that asks nothing. Its exit code says
-        # nothing either: RPCS3 aborts while closing after a good install.
-        run(_argv([pup.parent], ['--headless', '--installfw', str(pup)]),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=300, env=env)
-    except subprocess.TimeoutExpired:
-        # Half an install must not pass for a whole one next time.
-        (data / 'dev_flash/vsh/etc/version.txt').unlink(missing_ok=True)
-    except OSError:
-        pass
-    finally:
-        installing.clear()
-    if not firmware_installed(data):
-        return f'The PS3 firmware could not be installed. Check {FIRMWARE} and try again.'
-    return None
-
-
-def _find_firmware(bios_dir):
-    if not bios_dir:
-        return None
-    for folder in (Path(bios_dir), Path(bios_dir) / 'rpcs3'):
-        try:
-            for f in sorted(folder.iterdir()):
-                if f.name.upper() == FIRMWARE and f.is_file():
-                    return f
-        except OSError:
-            continue
-    return None
+    return rpcs3_common.install_firmware(
+        data / 'dev_flash', bios_dir, lambda folder, args: _argv([folder], args), run, env)

@@ -108,6 +108,23 @@ def test_matching():
     check('PCSX2, ARMSX2 and their AppImages by name prefix, any case', found['pcsx2'],
           {17, 18, 19, 20})
 
+    # RPCS3's AppImage: its runtime, and the program under a name many share.
+    fp = FakeProc()
+    game = ['--no-gui', '--fullscreen', '/saves/retroarch/content/G']
+    def wrapped(pid, exe, args=()):
+        fp.add(pid, 'AppRun.wrapped', ['/tmp/.mount_x/AppRun.wrapped', *args])
+        os.symlink(exe, os.path.join(fp.root, str(pid), 'exe'))
+    fp.add(60, 'rpcs3.AppImage', ['/home/u/Applications/rpcs3.AppImage', *game])
+    fp.add(61, 'rpcs3-v0.0.44-2', ['/home/u/rpcs3-v0.0.44-20769_linux64.AppImage'])
+    wrapped(62, '/tmp/.mount_x/usr/bin/rpcs3', game)
+    wrapped(63, '/tmp/.mount_y/usr/bin/other-app')
+    wrapped(64, '/tmp/.mount_x/usr/bin/rpcs3', ['--headless', '--installpkg', '/p'])
+    fp.add(65, 'rpcs3', ['/app/bin/rpcs3', '--headless', '--installfw', '/f'])
+    fp.add(66, 'rpcs3.AppImage', ['/a/rpcs3.AppImage', '--appimage-extract', 'usr/bin/rpcs3'])
+    found = proc_watch.ProcWatch(own_app_id='ludo', self_pid=1).scan()
+    check('RPCS3 through its AppImage, not another app nor an install',
+          (found['rpcs3'], found['retroarch']), ({60, 61, 62}, set()))
+
     fp = FakeProc()
     fp.add(20, 'retroarch', RA_ARGV, state='Z')
     fp.add(21, 'eden', state='Z')
