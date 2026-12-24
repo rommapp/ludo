@@ -108,6 +108,17 @@ def unit_members(path):
     return members
 
 
+def members_in(card, code):
+    """This game's GCIs in one card folder; empty when it has none there."""
+    try:
+        first = next((f for f in sorted(Path(card).iterdir())
+                      if f.is_file() and f.suffix.lower() == GCI_SUFFIX
+                      and game_code(f) == code), None)
+    except OSError:
+        return []
+    return unit_members(first) if first else []
+
+
 def pack(members, destination):
     """The artifact a unit travels as: one GCI raw, several as a flat zip.
 
