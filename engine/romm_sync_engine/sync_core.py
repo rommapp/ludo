@@ -19450,12 +19450,12 @@ class AutoSyncManager:
                 out = push(start_channel)
             except Exception as e:
                 out = save_channels.ChannelOutcome('failed', reason=str(e))
-            in_channel = self.__dict__.setdefault('_unit_channel_roms', set())
+            in_channel = self.__dict__.setdefault('_unit_channel_roms', {})
             if out.kind == 'no_channel':
-                in_channel.discard(rom_id)
+                in_channel.pop(rom_id, None)
                 return None
             if out.channel:
-                in_channel.add(rom_id)
+                in_channel[rom_id] = entry['_path']
             if states is not None and states.folder:
                 self.__dict__.setdefault('_channel_state_dirs', {}).setdefault(
                     rom_id, set()).add(str(Path(states.folder).resolve()))
@@ -19593,15 +19593,30 @@ class AutoSyncManager:
         if not device_id or not (getattr(self.romm_client, 'server_features', None)
                                  or {}).get('save_snapshots'):
             return False
-        if rom_id in self.__dict__.get('_unit_channel_roms', ()):
+        known = rom_id in self.__dict__.get('_unit_channel_roms', ())
+        if known and self._channel_save_here(rom_id):
             return True
         summary = {'uploaded': 0, 'downloaded': 0, 'conflicts': [], 'no_op': 0, 'errors': 0,
                    '_per_game': defaultdict(lambda: {'up': 0, 'down': 0})}
         try:
             return rom_id in self._pull_unit_channels(device_id, summary, {rom_id},
-                                                      at_play=True)
+                                                      at_play=True) or known
         except Exception as e:
             logging.warning(f"[CHANNELS] save of rom {rom_id} not checked: {e}")
+            return known
+
+    def _channel_save_here(self, rom_id):
+        """Is the save last synced through this game's channel still on disk?
+        One deleted since must be fetched again. False when that can't be
+        told: the fetch leaves a save it finds alone."""
+        try:
+            synced = Path(self._unit_channel_roms[rom_id]).read_bytes()
+            game = next(g for g in (self.get_games() or []) if g.get('rom_id') == rom_id)
+            unit = self._unit_without_save(
+                game, (self.retroarch.get_save_files() or {}).get('saves', []))
+            return bool(unit and unit.occupied(unit.contents(synced)))
+        except Exception as e:
+            logging.debug(f"[CHANNELS] save of rom {rom_id} not found here: {e}")
             return False
 
     def _unit_without_save(self, game, saves):
