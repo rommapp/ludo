@@ -95,6 +95,8 @@ def test_matching():
     fp.add(17, 'pcsx2-qt', ['/tmp/.mount_pcsx2/usr/bin/pcsx2-qt'])
     # The AppImage's runtime, named after the file, cut to 15 characters.
     fp.add(18, 'pcsx2-Qt.AppIm', ['/home/deck/Applications/pcsx2-Qt.AppImage'])
+    fp.add(19, 'armsx2-qt', ['/tmp/.mount_armsx2/usr/bin/armsx2-qt'])
+    fp.add(20, 'ARMSX2-3.0.5-Li', ['/home/u/Applications/ARMSX2-3.0.5-Linux-arm64.AppImage'])
     w = proc_watch.ProcWatch(own_app_id='ludo', self_pid=1)
     found = w.scan()
     check('retroarch by name', found['retroarch'], {11})
@@ -103,7 +105,8 @@ def test_matching():
     check('xemu by name', found['xemu'], {14})
     check('RPCS3 by name', found['rpcs3'], {15})
     check('Ryujinx by name', found['ryujinx'], {16})
-    check('PCSX2 and its AppImage by name prefix, any case', found['pcsx2'], {17, 18})
+    check('PCSX2, ARMSX2 and their AppImages by name prefix, any case', found['pcsx2'],
+          {17, 18, 19, 20})
 
     fp = FakeProc()
     fp.add(20, 'retroarch', RA_ARGV, state='Z')

@@ -124,8 +124,8 @@ def classify_comm(comm):
     if name in ('xemu', 'rpcs3'):
         return name
     # pcsx2-qt, or its AppImage's runtime ("pcsx2-Qt.AppIm", the file name
-    # cut to 15 characters).
-    if name.startswith('pcsx2'):
+    # cut to 15 characters). ARMSX2 is its ARM fork, and shares its saves.
+    if name.startswith(('pcsx2', 'armsx2')):
         return 'pcsx2'
     return '?'
 

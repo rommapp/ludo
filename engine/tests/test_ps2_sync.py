@@ -92,7 +92,7 @@ def manager(tmp, games, cards=(), mode='flat', running=False, server=None,
     m.rom_id_for_save = lambda p: 7 if Path(p).stem.startswith('Rogue') else None
     m.is_retroarch_running = lambda: running
     # Standalone PCSX2 opens the same card; never the real /proc here.
-    m._pcsx2_running = lambda: pcsx2
+    m._pcsx2_running = lambda: 'PCSX2' if pcsx2 else ''
 
     def download(save_id, kind, target, **kw):
         Path(target).write_bytes(server)

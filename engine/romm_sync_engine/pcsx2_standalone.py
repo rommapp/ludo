@@ -34,10 +34,15 @@ comes ahead of "Loading game settings"). It boots whatever its own setting or
 its scan of the Bios folder finds, and its fast boot skips the region check.
 What Ludo can do is make sure that folder HAS a BIOS: when it holds none,
 Ludo's PS2 BIOS images are copied in (provide_bios), never over a file.
+
+ARMSX2, the PCSX2 fork for ARM, is offered the same way on ARM machines. It
+keeps PCSX2's options, settings and memory cards (PCSX2.ini by name too), so
+only its key, its program and its data directory differ.
 """
 
 import logging
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -49,6 +54,8 @@ from . import retrodeck_xemu as retrodeck
 log = logging.getLogger(__name__)
 
 KEY = 'pcsx2'
+ARMSX2_KEY = 'armsx2'
+KEYS = (KEY, ARMSX2_KEY)
 
 FLATPAK_CONFIG = Path('~/.var/app/net.pcsx2.PCSX2/config/PCSX2')
 
@@ -59,6 +66,8 @@ _IN_RETRODECK = '/app/retrodeck/components/pcsx2'
 # The first PCSX2 with -gamecfg, for messages; supports_gamecfg looks for the
 # option itself, as an AppImage or a PATH build doesn't tell its version.
 MIN_VERSION = 'v2.9.80'
+# ARMSX2 numbers its own releases: the oldest seen to have it.
+ARMSX2_MIN_VERSION = 'v2.9.2'
 _GAMECFG = b'-gamecfg'
 # Where flatpak deploys apps: user, system, and system seen from a container.
 _FLATPAK_ROOTS = ('~/.local/share/flatpak', '/var/lib/flatpak',
@@ -112,8 +121,8 @@ def _is_appimage(path):
     return head[:4] == b'\x7fELF' and head[8:] == b'AI\x02'
 
 
-def _appimage_has_gamecfg(appimage):
-    """_binary_has_gamecfg for the PCSX2 inside an AppImage.
+def _appimage_has_gamecfg(appimage, program):
+    """_binary_has_gamecfg for ``program`` inside an AppImage.
 
     The AppImage's own runtime extracts that one file, without starting PCSX2.
     It must not inherit the libraries of the bundle Ludo itself may run from.
@@ -122,11 +131,11 @@ def _appimage_has_gamecfg(appimage):
            if k not in ('LD_LIBRARY_PATH', 'LD_PRELOAD')}
     try:
         with tempfile.TemporaryDirectory(prefix='ludo-pcsx2-') as tmp:
-            subprocess.run([str(appimage), '--appimage-extract', 'usr/bin/pcsx2-qt'],
+            subprocess.run([str(appimage), '--appimage-extract', f'usr/bin/{program}'],
                            cwd=tmp, env=env, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30, check=True)
             return _binary_has_gamecfg(
-                Path(tmp, 'squashfs-root', 'usr', 'bin', 'pcsx2-qt'))
+                Path(tmp, 'squashfs-root', 'usr', 'bin', program))
     except (OSError, subprocess.SubprocessError) as e:
         log.warning("could not look inside %s: %s", appimage, e)
         return None
@@ -150,13 +159,14 @@ def _binary_path(executable):
     return None
 
 
-def supports_gamecfg(executable):
+def supports_gamecfg(executable, program='pcsx2-qt', min_version=MIN_VERSION):
     """True when the PCSX2 at ``executable`` (a path or 'flatpak:<id>') takes
     -gamecfg, without which it cannot be pointed at the RetroArch card.
 
     -gamecfg came in v2.9.80 (PCSX2/pcsx2#14915). An older build stops at
     "Unknown parameter" and, started without it, would save to its own cards,
     which nothing syncs. A build that can't be read counts as one without it.
+    ``program`` is the emulator's binary inside an AppImage.
     """
     binary = _binary_path(executable)
     try:
@@ -167,14 +177,14 @@ def supports_gamecfg(executable):
         return False
     build = (str(binary), st.st_mtime_ns, st.st_size)
     if build not in _gamecfg_builds:
-        has = (_appimage_has_gamecfg if _is_appimage(binary)
-               else _binary_has_gamecfg)(binary)
+        has = (_appimage_has_gamecfg(binary, program) if _is_appimage(binary)
+               else _binary_has_gamecfg(binary))
         if has is None:
             return False        # not an answer: ask again next time
         _gamecfg_builds[build] = has
         if not has:
-            log.warning("PCSX2 at %s has no -gamecfg, it needs %s or later",
-                        executable, MIN_VERSION)
+            log.warning("%s has no -gamecfg, it needs %s or later",
+                        executable, min_version)
     return _gamecfg_builds[build]
 
 
@@ -218,7 +228,33 @@ SPEC = {
 }
 
 
-def data_dir(executable):
+def _armsx2_supports_gamecfg(executable):
+    return supports_gamecfg(executable, 'armsx2-qt', ARMSX2_MIN_VERSION)
+
+
+ARMSX2_SPEC = {
+    'name': 'ARMSX2',
+    'platforms': SPEC['platforms'],
+    'covers': covers,
+    'usable': _armsx2_supports_gamecfg,
+    'min_version': ARMSX2_MIN_VERSION,
+    # EmuDeck installs ~/Applications/armsx2.AppImage; upstream ships
+    # ARMSX2-<ver>-Linux-arm64.AppImage.
+    'binaries': ('armsx2-qt', 'armsx2'),
+    'args': SPEC['args'],
+}
+
+
+def specs(machine=None):
+    """{key: spec} of the emulators this machine can run: ARMSX2 has only ARM
+    builds, so elsewhere it isn't mentioned at all."""
+    out = {KEY: SPEC}
+    if (machine or platform.machine()).lower() in ('aarch64', 'arm64'):
+        out[ARMSX2_KEY] = ARMSX2_SPEC
+    return out
+
+
+def data_dir(executable, key=KEY):
     """The data directory the PCSX2 at ``executable`` uses, existing or not.
 
     Native and AppImage builds use $XDG_CONFIG_HOME/PCSX2 (~/.config/PCSX2),
@@ -226,6 +262,8 @@ def data_dir(executable):
     it followed XDG (EmuFolders::SetDataDirectory). The Flathub build keeps it
     inside its sandbox, and RetroDECK's inside RetroDECK's. PCSX2 resolves the
     directory through symlinks, and so does this.
+
+    ARMSX2 follows the same rule with its own name, without the old ~/PCSX2.
     """
     if str(executable or '') == retrodeck.EXECUTABLE:
         return Path(os.path.realpath(RETRODECK_CONFIG.expanduser()))
@@ -233,6 +271,8 @@ def data_dir(executable):
         return Path(os.path.realpath(FLATPAK_CONFIG.expanduser()))
     xdg = os.environ.get('XDG_CONFIG_HOME')
     base = Path(xdg) if xdg and os.path.isabs(xdg) else Path.home() / '.config'
+    if key == ARMSX2_KEY:
+        return Path(os.path.realpath(base / 'ARMSX2'))
     xdg_dir = base / 'PCSX2'
     legacy = Path.home() / 'PCSX2'
     if not xdg_dir.is_dir() and legacy.is_dir():
