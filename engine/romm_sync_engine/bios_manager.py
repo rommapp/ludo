@@ -40,6 +40,7 @@ BIOS_SUBDIR_BY_PLATFORM = {
     'Sega - Naomi GD-ROM': 'dc',
     'Atomiswave': 'dc',
     'Sony - PlayStation 2': 'pcsx2/bios',  # lrps2; both components lowercase
+    'Sony - PlayStation Vita': 'vita3k',  # installs every .pup it finds there
 }
 
 # The names RomM lists these under, matched exactly: 'naomi' is inside
@@ -82,6 +83,10 @@ class BiosManager:
             'ps2': 'Sony - PlayStation 2',
             'playstation-3': 'Sony - PlayStation 3',
             'ps3': 'Sony - PlayStation 3',
+            'playstation-vita': 'Sony - PlayStation Vita',
+            'ps-vita': 'Sony - PlayStation Vita',
+            'psvita': 'Sony - PlayStation Vita',
+            'vita': 'Sony - PlayStation Vita',
             'sega-saturn': 'Sega - Saturn',
             'saturn': 'Sega - Saturn',
             'sega-cd': 'Sega - Mega-CD - Sega CD',
@@ -309,8 +314,10 @@ class BiosManager:
                     continue
                 if not stat.S_ISREG(st.st_mode):
                     continue
-                # Skip very large files (likely not BIOS)
-                if st.st_size > 50 * 1024 * 1024:  # 50MB
+                # Skip very large files (likely not BIOS), but for the PS3's
+                # and Vita's firmware: unseen, it was downloaded every time.
+                if (st.st_size > 50 * 1024 * 1024  # 50MB
+                        and not path.lower().endswith('.pup')):
                     continue
                 entry = {
                     'path': path,
@@ -447,6 +454,7 @@ class BiosManager:
                 'Sony - PlayStation': ['PlayStation', 'Sony PlayStation', 'PS1', 'PSX'],
                 'Sony - PlayStation 2': ['PlayStation 2', 'Sony PlayStation 2', 'PS2'],
                 'Sony - PlayStation 3': ['PlayStation 3', 'Sony PlayStation 3', 'PS3'],
+                'Sony - PlayStation Vita': ['PlayStation Vita', 'Sony PlayStation Vita', 'PSVita', 'PS Vita'],
                 'Nintendo - Game Boy Advance': ['Game Boy Advance', 'GBA', 'Nintendo Game Boy Advance'],
                 'Nintendo - Game Boy': ['Game Boy', 'GB', 'Nintendo Game Boy'],
                 'Nintendo - Game Boy Color': ['Game Boy Color', 'GBC', 'Nintendo Game Boy Color'],

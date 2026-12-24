@@ -111,6 +111,7 @@ try:
         romm_io_cancellation,
     )
     from romm_sync_engine import ps3_games
+    from romm_sync_engine import vita_games
     from romm_sync_engine import xenia
     SYNC_CORE_AVAILABLE = True
 except ImportError as e:
@@ -5915,8 +5916,10 @@ class LudoBackend:
 
     def _archive_stays_zipped(self, archive: Path, platform_slug) -> bool:
         """True when this archive is launched as-is rather than unpacked."""
-        if archive_launches_as_is(platform_slug, _archive_member_names(archive)):
+        if archive_launches_as_is(platform_slug, _archive_member_names(archive), archive):
             return True
+        if vita_games.is_vita(platform_slug):
+            return False
         if always_unpacked(platform_slug):
             return False
         return not self._archive_needs_extract(archive)
@@ -9479,6 +9482,9 @@ class LudoBackend:
         if p.is_dir() and ps3_games.is_ps3(platform_slug):
             target = ps3_games.resolve_rom(p)
             return str(target) if target else None
+        if p.is_dir() and vita_games.is_vita(platform_slug):
+            target = vita_games.resolve_rom(p)
+            return str(target) if target else None
         # And an Xbox 360 one, unless it is a game on several discs.
         if (p.is_dir() and xenia.is_xbox360(platform_slug)
                 and len(xenia.images(p)) < 2):
@@ -9573,9 +9579,9 @@ class LudoBackend:
             if not g or not g.get('is_downloaded') or not g.get('local_path'):
                 return {'success': True, 'discs': [], 'last': ''}
             slug = g.get('platform_slug')
-            if always_unpacked(slug) and not (
+            if vita_games.is_vita(slug) or always_unpacked(slug) and not (
                     xenia.is_xbox360(slug) and len(xenia.images(g['local_path'])) > 1):
-                # One launch file per Wii U or PS3 title; there is nothing to pick.
+                # One launch file per Wii U, PS3 or Vita title; there is nothing to pick.
                 return {'success': True, 'discs': [], 'last': ''}
             discs = self._list_local_discs(g['local_path'], g.get('platform_slug'))
             last = self._get_last_disc(rom_id)
