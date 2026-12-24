@@ -24035,6 +24035,7 @@ class BiosTrackingManager:
 
                 platform_status = {}
                 needs_download = {}
+                switched_off = getattr(self.romm_client, 'disabled_platform_slugs', None) or ()
                 for platform_slug, platform_name in platforms_in_library.items():
                     try:
                         normalized_platform = bios_manager.normalize_platform_name(platform_name)
@@ -24068,7 +24069,10 @@ class BiosTrackingManager:
                                 self.platforms_ready.add(platform_slug)
                             else:
                                 self.platforms_ready.discard(platform_slug)
-                        if not is_ready:
+                        # A switched-off platform stays in the library while it
+                        # has games on disk. Report it, but fetch nothing in the
+                        # background: Play still gets what a game needs.
+                        if not is_ready and platform_slug.strip().lower() not in switched_off:
                             needs_download[platform_slug] = platform_name
 
                     except Exception as e:
