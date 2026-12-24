@@ -261,6 +261,8 @@ def test_pinning_and_launch(tmp):
     check("EmuDeck's AppImage found", find_standalone_executable('pcsx2', spec), str(app))
 
     ra = RetroArchInterface.__new__(RetroArchInterface)
+    ra.cores_dir = None
+    ra.core_download_support = lambda: {'available': False}
     ra.retroarch_executable = '/usr/bin/retroarch'
     ra.settings = Settings()
     check('not pinned: PS2 stays on its core',
@@ -465,6 +467,8 @@ def test_retrodeck(tmp):
     spec = standalone_spec('pcsx2')
     rd = 'flatpak:net.retrodeck.retrodeck'
     ra = RetroArchInterface.__new__(RetroArchInterface)
+    ra.cores_dir = None
+    ra.core_download_support = lambda: {'available': False}
     ra.retroarch_executable = 'flatpak run net.retrodeck.retrodeck'
     ra.settings = Settings({('CoreOverrides', 'ps2'): 'standalone:pcsx2'})
 
@@ -538,6 +542,8 @@ def test_too_old_falls_back_to_core(tmp):
     sync_core.shutil.which = lambda n: None
     app = touch(home / 'Applications' / 'pcsx2-Qt.AppImage', OLD_PCSX2, exec_=True)
     ra = RetroArchInterface.__new__(RetroArchInterface)
+    ra.cores_dir = None
+    ra.core_download_support = lambda: {'available': False}
     ra.retroarch_executable = None
     ra.settings = Settings()
     opts = ra.standalone_options_for_platform('PlayStation 2', 'ps2')
@@ -563,6 +569,8 @@ def test_too_old_falls_back_to_core(tmp):
 def test_launch_fallback_is_a_core_launch(tmp):
     """PCSX2 giving way to the core at launch is reported as the core."""
     ra = RetroArchInterface.__new__(RetroArchInterface)
+    ra.cores_dir = None
+    ra.core_download_support = lambda: {'available': False}
     ra.retroarch_executable = '/usr/bin/retroarch'
     ra.standalone_emulator_status = lambda *a: {
         'key': 'pcsx2', 'name': 'PCSX2', 'installed': True, 'optional': True}
@@ -601,6 +609,8 @@ def test_card_folder_by_core(tmp):
     folder of the core Ludo would use."""
     saves = tmp / 'saves'
     ra = RetroArchInterface.__new__(RetroArchInterface)
+    ra.cores_dir = None
+    ra.core_download_support = lambda: {'available': False}
     ra.save_dirs = {'saves': str(saves)}
     ra.get_save_subdir_mode = lambda kind: 'core'
     rom = tmp / 'roms' / 'ps2' / 'Game (USA).iso'
@@ -655,6 +665,8 @@ def test_end_to_end_core_sorting(tmp):
         card = touch(saves / 'LRPS2' / 'Game.ps2', b'progress')
         (saves / 'PCEE2').mkdir()
         ra = RetroArchInterface.__new__(RetroArchInterface)
+        ra.cores_dir = None
+        ra.core_download_support = lambda: {'available': False}
         ra.settings = Settings({('CoreOverrides', 'ps2'): 'standalone:pcsx2'})
         ra.save_dirs = {'saves': str(saves)}
         ra.get_save_subdir_mode = lambda kind: 'core'
@@ -750,6 +762,8 @@ def test_armsx2(tmp):
         app = touch(home / 'Applications' / 'ARMSX2-3.0.5-Linux-arm64.AppImage',
                     b'\x7fELF\x02\x01\x01\x00AI\x02', exec_=True)
         ra = RetroArchInterface.__new__(RetroArchInterface)
+        ra.cores_dir = None
+        ra.core_download_support = lambda: {'available': False}
         ra.retroarch_executable = '/usr/bin/retroarch'
         ra.settings = Settings()
         offered = {o['key']: (o['installed'], o['supported'])
@@ -815,6 +829,8 @@ def test_without_retroarch(tmp):
         app = touch(home / 'Applications' / 'pcsx2-v2.9.80-linux-appimage-x64-Qt.AppImage',
                     NEW_PCSX2, exec_=True)
         ra = RetroArchInterface.__new__(RetroArchInterface)
+        ra.cores_dir = None
+        ra.core_download_support = lambda: {'available': False}
         ra.retroarch_executable = None
         ra.bios_manager = None
         ra.flatpak_app_installed = lambda app: False

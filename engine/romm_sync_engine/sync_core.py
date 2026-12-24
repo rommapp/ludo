@@ -8295,6 +8295,9 @@ class RetroArchInterface:
             # PS Vita core
             'vita3k': 'Vita3K',
 
+            # Wii U core
+            'cemu': 'Cemu',
+
             # GameCube cores. The libretro core names itself "dolphin-emu", and
             # that is the folder RetroArch sorts its states (and saves) into;
             # "Dolphin" is only the display name, and states moved there were
@@ -9867,7 +9870,20 @@ class RetroArchInterface:
             # Standalone emulators that may replace the core here (PCSX2).
             'standalone_options': self.standalone_options_for_platform(
                 platform_name, system_slug),
+            # The standalone emulator Auto means where a core can be picked
+            # instead of it (Cemu for Wii U), or ''.
+            'standalone_default': self._standalone_default(
+                platform_name, system_slug, available_cores),
         }
+
+    def _standalone_default(self, platform_name, platform_slug, available_cores):
+        match = standalone_emulator_for_platform(platform_name, platform_slug)
+        if (not match or match[0] != 'cemu'
+                or not find_standalone_executable(*match, self.settings)
+                or not (cemu_saves.CORE in available_cores
+                        or self.core_download_support()['available'])):
+            return ''
+        return match[1]['name']
 
     # platform_core_map names a few cores the way libretro's docs do, while the
     # buildbot ships them under their upstream (Mednafen) filename. Map ours to
@@ -10211,8 +10227,47 @@ class RetroArchInterface:
             key = switch_emulators.active(self.settings)
             spec = STANDALONE_EMULATORS[key]
         exe = find_standalone_executable(key, spec, self.settings)
+        if key == 'cemu' and (self.wiiu_on_core(exe)
+                              or (not exe and self.core_download_support()['available'])):
+            return {}
         return {'key': key, 'name': spec['name'], 'executable': exe,
                 'installed': bool(exe)}
+
+    def wiiu_on_core(self, executable=None):
+        """Do Wii U games run on RetroArch's Cemu core here?
+
+        Standalone Cemu is the first choice; the core plays them when the user
+        picked it, or when there is no standalone Cemu. ``executable`` is that
+        Cemu when the caller has looked already ('' for none).
+        """
+        if (not getattr(self, 'retroarch_executable', None)
+                or cemu_saves.CORE not in self.get_available_cores()):
+            return False
+        if any(self.get_core_override(slug) == cemu_saves.CORE for slug in WIIU_SLUGS):
+            return True
+        if executable is None:
+            executable = find_standalone_executable(
+                'cemu', STANDALONE_EMULATORS['cemu'], self.settings)
+        return not executable
+
+    def _core_option_files(self, library_name):
+        """(the file RetroArch writes this core's options to, the one it reads
+        them from), or None. It starts a core's own file from the shared one."""
+        cfg_dir = self.find_retroarch_config_dir() or self._unconfigured_tree()
+        if not cfg_dir:
+            return None
+        shared = Path(cfg_dir) / 'retroarch-core-options.cfg'
+        own = Path(cfg_dir) / 'config' / library_name / f'{library_name}.opt'
+        use_shared = str(self.get_retroarch_config_setting(
+            'global_core_options', 'false') or '').strip().lower() == 'true'
+        target = shared if use_shared else own
+        return target, target if target.is_file() else shared
+
+    def core_option(self, library_name, key):
+        """What a core's option is set to, or '' while it has its default."""
+        files = self._core_option_files(library_name)
+        line = self._cfg_raw_lines(files[1], (key,)).get(key) if files else None
+        return self._cfg_line_value(line) or ''
 
     def _pinned_standalone_status(self, platform_name, platform_slug=None):
         """The optional standalone emulator the user pinned for a platform, or {}.
@@ -10328,6 +10383,8 @@ class RetroArchInterface:
                               or key == only)
                 else:
                     active = key not in switch_emulators.KEYS or key == switch_key
+                    if key == 'cemu' and not self.standalone_emulator_status('', 'wiiu'):
+                        active = False      # Wii U runs on the core
                 out.append({'key': key, 'name': spec['name'],
                             'installed': bool(exe), 'executable': exe,
                             'platforms': list(spec['platforms']) if active else [],
@@ -10573,6 +10630,11 @@ class RetroArchInterface:
 
         is_retrodeck = 'retrodeck' in self.retroarch_executable.lower()
 
+        # An unpacked Wii U title is a folder; the core is handed one file.
+        if (standalone_emulator_for_platform(platform_name, platform_slug)
+                or ('',))[0] == 'cemu':
+            rom_path = resolve_wiiu_rom(rom_path)[0]
+
         # If no core specified, try to suggest one. Pass the ES-DE system slug
         # (derived from the ROM's roms/<slug>/ path) so RetroDECK's own per-system
         # core choice can win over our generic guesses.
@@ -10704,17 +10766,10 @@ class RetroArchInterface:
         it on in RetroArch's menu sticks.
         """
         try:
-            cfg_dir = self.find_retroarch_config_dir() or self._unconfigured_tree()
-            if not cfg_dir:
+            files = self._core_option_files(xbox_saves.HAKUX_NAME)
+            if not files:
                 return
-            shared = Path(cfg_dir) / 'retroarch-core-options.cfg'
-            own = (Path(cfg_dir) / 'config' / xbox_saves.HAKUX_NAME
-                   / f'{xbox_saves.HAKUX_NAME}.opt')
-            use_shared = str(self.get_retroarch_config_setting(
-                'global_core_options', 'false') or '').strip().lower() == 'true'
-            target = shared if use_shared else own
-            # RetroArch starts a core's own file from the shared one.
-            source = target if target.is_file() else shared
+            target, source = files
             if self._cfg_raw_lines(source, (self.HAKUX_NETWORK_KEY,)):
                 return
             self._write_core_option(target, self.HAKUX_NETWORK_KEY, 'disabled')
@@ -13710,8 +13765,9 @@ class RetroArchInterface:
             except OSError:
                 continue
             for child in children:
-                if xbox_saves.is_folder_drive(child):
-                    continue    # games' files, synced as units: _xbox_units
+                if (xbox_saves.is_folder_drive(child)
+                        or child.name == 'mlc01' and current.name == cemu_saves.CORE_DIR):
+                    continue    # a console's drive, its saves synced as units
                 if child.is_symlink():
                     deferred.append((child, depth + 1))
                 else:
@@ -15332,7 +15388,8 @@ class AutoSyncManager:
                     # too. The app_id test below can't catch this one: our
                     # launches pass --appendconfig <app>-launch.cfg, which puts
                     # the app's own name on RetroArch's command line.
-                    if cmdline and Path(cmdline[0]).name.lower() == 'retroarch':
+                    if cmdline and (Path(cmdline[0]).name.lower() == 'retroarch'
+                                    or proc_watch.runs_a_core(cmdline)):
                         return True
                     elif len(cmdline) > 0:
                         cmd_str = ' '.join(cmdline).lower()
@@ -18005,13 +18062,13 @@ class AutoSyncManager:
         another directory: a save restored or played before that stayed in the
         old one, and the game started without it. reconcile_game_saves does this
         for saves that are one file named after the ROM; this is for the ones
-        that are folders (Wii, PSP, 3DS, Vita) or named by the game (GameCube).
+        that are folders (Wii, Wii U, PSP, 3DS, Vita) or named by the game (GameCube).
 
         Only when the core's own directory has no save of the game, so nothing
         is ever replaced. Returns the folder it moved to, or None.
         """
         platform = _platform_of(game)
-        if platform not in ('wii', 'gamecube', 'psp', '3ds', 'psvita') or self.is_retroarch_running():
+        if platform not in ('wii', 'wiiu', 'gamecube', 'psp', '3ds', 'psvita') or self.is_retroarch_running():
             return None
         rom_id = game.get('rom_id')
         try:
@@ -18050,6 +18107,20 @@ class AutoSyncManager:
             return [(src, own) for src in newest(
                 [[d] for d in self._core_save_dirs(*rel.parts)
                  if folder_saves.unit_newest([d])])]
+        if platform == 'wiiu':
+            title = self._wiiu_title_id(rom_id)
+            if not title or not self.retroarch.wiiu_on_core():
+                return []
+            rom_id = self._save_rom_id(rom_id)
+            inst, pid = self._cemu_target(create=True, rom_id=rom_id)
+            own = cemu_saves.unit(inst.mlc, title, pid)
+            if title in cemu_saves.units(inst.mlc, pid):
+                return []
+            here = [cemu_saves.units(d, pid).get(title) for d in self._core_save_dirs(
+                cemu_saves.CORE_DIR, 'mlc01')]
+            found = max((u for u in here if u), key=cemu_saves.newest, default={})
+            return [(src, own[part]) for part, src in found.items()
+                    if src.is_dir() and not own[part].exists()]
         if platform == 'psvita':
             found, base = self._disc_game(rom_id, 'psvita'), self._vita_base(rom_id)
             if not found or not base:
@@ -18353,14 +18424,50 @@ class AutoSyncManager:
                       _t1 - _t0, time.monotonic() - _t1, len(saves), len(entries))
         return entries
 
-    def _cemu_target(self, create=False):
+    def _wiiu_core_install(self, rom_id):
+        """The Cemu core's folder for this game, or None. It keeps its console
+        drive in the save folder RetroArch hands it, so sorted by content every
+        folder of games has its own."""
+        base = (self.retroarch.save_dirs or {}).get('saves')
+        game = self._game_for_rom(rom_id) or {}
+        version = (game.get('_variant_downloads') or {}).get(str(rom_id)) or {}
+        local = Path(version.get('local_path') or game.get('local_path') or '')
+        if (base and self.retroarch.get_save_subdir_mode('saves') == 'content'
+                and local.exists()):
+            base = Path(base) / resolve_wiiu_rom(local)[0].parent.name
+        else:
+            base = self._folder_save_base(rom_id, cemu_saves.CORE_DIR)
+        return cemu_saves.core_install(base) if base else None
+
+    def _wiiu_busy(self):
+        """The program that has Wii U saves open, or None."""
+        if emulator_saves.cemu_is_running():
+            return 'Cemu'
+        return ('RetroArch' if self._wiiu_on_core() and self.is_retroarch_running()
+                else None)
+
+    def _wiiu_on_core(self):
+        ra = getattr(self, 'retroarch', None)
+        return bool(ra) and ra.wiiu_on_core()
+
+    def _cemu_target(self, create=False, rom_id=None):
         """(install, account id) whose Wii U saves this profile syncs, or None.
+
+        On RetroArch's Cemu core both are ``rom_id``'s own (see
+        _wiiu_core_install); its account is a core option, and a profile's
+        saves are apart already by RetroArch's save folder.
 
         The install is the one the configured Cemu runs (its mlc folder may
         not exist yet when ``create``). The account is the profile's own
         (see profiles.cemu_account), or Cemu's active one without profiles.
         """
         from . import profiles
+        if self._wiiu_on_core():
+            inst = self._wiiu_core_install(rom_id)
+            if not inst or not (create or inst.mlc.is_dir()):
+                return None
+            return inst, cemu_saves.core_account(
+                inst, self.retroarch.core_option(cemu_saves.CORE_DIR, 'cemu_account'))
         try:
             exe = find_standalone_executable('cemu', STANDALONE_EMULATORS['cemu'],
                                              self.settings) or ''
@@ -18385,8 +18492,34 @@ class AutoSyncManager:
         return cemu_saves.pack(
             unit, title_id, cache_dir() / 'packed_saves' / 'cemu' / f'{title_id}.zip')
 
+    def _wiiu_units(self):
+        """[(title id, rom id, unit)] for the Wii U games with a save here."""
+        if not self._wiiu_on_core():
+            target = self._cemu_target()
+            out = []
+            for title_id, unit in (cemu_saves.units(target[0].mlc, target[1]).items()
+                                   if target else ()):
+                rom_id = self._save_rom_id(self._rom_id_for_title_id(title_id))
+                if rom_id:
+                    out.append((title_id, rom_id, unit))
+                else:
+                    logging.debug(f"Cemu save {title_id} matches no known ROM; skipping")
+            return out
+        # The core's folder follows from the game, so go by the games.
+        out = []
+        for game in (self.get_games() or []):
+            if not game.get('is_downloaded') or _platform_of(game) != 'wiiu':
+                continue
+            rom_id = self._played_rom_id(game)
+            title_id = self._wiiu_title_id(rom_id)
+            target = title_id and self._cemu_target(rom_id=rom_id)
+            unit = target and cemu_saves.units(target[0].mlc, target[1]).get(title_id)
+            if unit:
+                out.append((title_id, rom_id, unit))
+        return out
+
     def _cemu_inventory_entries(self):
-        """Inventory rows for Cemu's Wii U saves, one zip per game.
+        """Inventory rows for the Wii U saves here, one zip per game.
 
         Cemu keeps a save as folders under mlc01/usr/save/<title id>/, out
         of RetroArch's save root, so nothing else finds them. Packed into our
@@ -18395,21 +18528,14 @@ class AutoSyncManager:
         Cemu's close triggers picks the finished save up seconds later.
         """
         entries = []
-        if emulator_saves.cemu_is_running():
+        if self._wiiu_busy():
             return entries
         try:
-            target = self._cemu_target()
+            found = self._wiiu_units()
         except Exception as e:
             logging.debug(f"Cemu save discovery failed: {e}")
             return entries
-        if not target:
-            return entries
-        inst, pid = target
-        for title_id, unit in cemu_saves.units(inst.mlc, pid).items():
-            rom_id = self._save_rom_id(self._rom_id_for_title_id(title_id))
-            if not rom_id:
-                logging.debug(f"Cemu save {title_id} matches no known ROM; skipping")
-                continue
+        for title_id, rom_id, unit in found:
             try:
                 packed = self._pack_cemu_save(title_id, unit)
                 if not packed:
@@ -18455,8 +18581,9 @@ class AutoSyncManager:
         """Put a Wii U save zip from the server into Cemu, for this profile's
         account only. Deferred (False) while Cemu runs or when nothing says
         which title it is; the op stands for the next sync."""
-        if emulator_saves.cemu_is_running():
-            self.log("ℹ️ Save-sync: Cemu is running; the Wii U save will restore "
+        busy = self._wiiu_busy()
+        if busy:
+            self.log(f"ℹ️ Save-sync: {busy} is running; the Wii U save will restore "
                      "once it is closed.")
             return False
         rom_id = op.get('rom_id')
@@ -18464,7 +18591,7 @@ class AutoSyncManager:
         if not file_name.lower().endswith('.zip'):
             self.log(f"⚠️ Save-sync: {file_name!r} is not a Wii U save pack; not restoring it")
             return False
-        target = self._cemu_target(create=True)
+        target = self._cemu_target(create=True, rom_id=rom_id)
         if not target:
             return False
         inst, pid = target

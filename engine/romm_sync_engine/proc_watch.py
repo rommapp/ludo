@@ -131,6 +131,13 @@ def classify_comm(comm):
     return '?'
 
 
+def runs_a_core(cmdline):
+    """``-L <a libretro core>`` is on this command line: RetroArch, whatever its
+    program is called (an AppImage's is its file name, or AppRun)."""
+    return any(flag == '-L' and '_libretro.' in Path(core).name.lower()
+               for flag, core in zip(cmdline, cmdline[1:]))
+
+
 def cmdline_is_retroarch(cmdline, comm, own_app_id):
     """AutoSyncManager.is_retroarch_running()'s command-line rules."""
     if not cmdline:
@@ -141,6 +148,10 @@ def cmdline_is_retroarch(cmdline, comm, own_app_id):
         return True
     if comm.strip().lower() in NOT_EMULATORS:
         return False
+    # Before the test for our own name, which a game started from our library
+    # folder has on its command line too.
+    if runs_a_core(cmdline):
+        return True
     cmd = ' '.join(cmdline).lower()
     return ('retroarch' in cmd
             and (not own_app_id or own_app_id not in cmd)

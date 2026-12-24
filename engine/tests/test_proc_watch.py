@@ -124,6 +124,13 @@ def test_matching():
     check('renamed thread, bwrap and flatpak wrappers count', found['retroarch'], {30, 31, 32})
 
     fp = FakeProc()
+    argv = ['-L', '/h/.config/retroarch/cores/cemu_libretro.so', '/h/Ludo/roms/wiiu/G.wua']
+    fp.add(35, 'RetroArch-Linux', ['/h/Applications/RetroArch-Linux-x86_64.AppImage', *argv])
+    fp.add(36, 'AppRun', ['/tmp/.mount_RetroA/AppRun', *argv])
+    found = proc_watch.ProcWatch(own_app_id='ludo', self_pid=1).scan()
+    check('an AppImage playing a game from our own folder counts', found['retroarch'], {35, 36})
+
+    fp = FakeProc()
     fp.add(40, 'grep', ['grep', 'retroarch', 'content_history.lpl'])
     fp.add(41, 'bash', ['bash', '-c', 'echo retroarch --verbose'])
     fp.add(42, 'python3', ['python3', '-m', 'ludo_app', '--retroarch-content'])

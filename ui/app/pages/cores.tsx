@@ -78,14 +78,14 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
   const coreRow = (core: string) => (
     <UserMenuRow key={core}
       icon={current === core ? <FaCheck size={13} /> : <FaPuzzlePiece size={13} />}
-      label={core + (row?.retrodeck_default === core ? `  · ${t('cores.retrodeckDefault')}` : (rdSet.has(core) ? '  · RetroDECK' : ''))}
+      label={(row?.standalone_default ? t('cores.retroarchCore', { core }) : core) + (row?.retrodeck_default === core ? `  · ${t('cores.retrodeckDefault')}` : (rdSet.has(core) ? '  · RetroDECK' : ''))}
       onSelect={() => pick(core)} />
   );
 
   const downloadRow = (core: string) => (
     <UserMenuRow key={`dl-${core}`}
       icon={<FaDownload size={13} />}
-      label={t('cores.downloadShort', { core })}
+      label={t(row?.standalone_default ? 'cores.retroarchCore' : 'cores.downloadShort', { core })}
       onSelect={() => grab(core)} />
   );
 
@@ -120,7 +120,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           {match('auto') && (
             <UserMenuRow
               icon={!current ? <FaCheck size={13} /> : <FaUndo size={13} />}
-              label={`${t('cores.auto')}${row?.retrodeck_default ? `  ·  ${row.retrodeck_default}` : (row?.resolved_core ? `  ·  ${row.resolved_core}` : '')}`}
+              label={`${t('cores.auto')}${row?.standalone_default ? `  ·  ${t('cores.standaloneNamed', { name: row.standalone_default })}` : row?.retrodeck_default ? `  ·  ${row.retrodeck_default}` : (row?.resolved_core ? `  ·  ${row.resolved_core}` : '')}`}
               onSelect={() => pick('')} />
           )}
           {rdOrdered.length > 0 && <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />}
@@ -148,7 +148,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           ))}
           {/* No installed core runs this platform — say so instead of leaving a
               bare "Auto" that resolves to nothing. */}
-          {relevant.length === 0 && !q && (
+          {relevant.length === 0 && !q && !row?.standalone_default && (
             <>
               <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />
               <div style={{ padding: '8px 10px', fontSize: '11.5px', color: V2.fgMuted, lineHeight: 1.45 }}>
@@ -287,14 +287,15 @@ export function CoresPage() {
 
   const apply = async (slug: string, core: string) => {
     // Read before the await: the pin this replaces.
-    const prevPin: string = rows.find((x) => x.slug === slug)?.override || '';
+    const prev = rows.find((x) => x.slug === slug);
+    const prevPin: string = prev?.override || '';
     try {
       const r = await setCoreOverride(slug, core);
       if (r?.success && r.mapping) {
         setRows((prev) => prev.map((x) => x.slug === slug ? { ...r.mapping } : x));
         // Pinning a standalone emulator (or leaving one) changes which games
         // need RetroArch at all, which the emulator status answers.
-        if (core.startsWith('standalone:') || prevPin.startsWith('standalone:')) loadEmulatorStatus(true);
+        if (prev?.standalone_default || core.startsWith('standalone:') || prevPin.startsWith('standalone:')) loadEmulatorStatus(true);
       }
     } catch { toaster.toast({ title: t('cores.override'), body: t('cores.couldNotSave') }); }
   };
@@ -378,7 +379,9 @@ export function CoresPage() {
             subtitle={busy === row.slug
               ? t('cores.downloadingCoreShort')
               : row.standalone
-                ? (row.standalone.installed
+                ? (row.standalone_default
+                  ? t('cores.standaloneOrCore', { name: row.standalone.name })
+                  : row.standalone.installed
                   ? t('cores.standaloneOnItsOwn', { name: row.standalone.name })
                   : t('cores.standaloneNotInstalled', { name: row.standalone.name }))
               : row.source === 'none'
@@ -392,7 +395,7 @@ export function CoresPage() {
                   : row.source === 'standalone' && String(row.override || '').startsWith('standalone:')
                     ? t('cores.standalonePinned', { name: row.resolved_core })
                     : t('cores.autoResolved')}
-            onClick={() => { if (!row.standalone) openPicker(row); }}
+            onClick={() => { if (!row.standalone || row.standalone_default) openPicker(row); }}
             right={badge(row)} />
         ))}
       </V2SettingsSection>

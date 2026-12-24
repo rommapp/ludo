@@ -45,6 +45,9 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 FLATPAK_ID = 'info.cemu.Cemu'
+# RetroArch's Cemu core, and the folder it keeps its files in.
+CORE = 'cemu'
+CORE_DIR = 'Cemu'
 MIN_ACCOUNT = 0x80000001
 MAX_ACCOUNTS = 12
 PACK_ACCOUNT = '80000001'
@@ -89,6 +92,23 @@ def install_for(executable):
     config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config') / 'Cemu'
     data = Path(os.environ.get('XDG_DATA_HOME') or home / '.local/share') / 'Cemu'
     return Install(config, data)
+
+
+def core_install(save_dir):
+    """The Cemu core's "install" in the save folder RetroArch hands it. It adds
+    its own folder unless that one is called Cemu already (RetroArch sorting
+    saves by core)."""
+    base = Path(save_dir)
+    base = base if base.name == CORE_DIR else base / CORE_DIR
+    return Install(base, base)
+
+
+def core_account(inst, option=''):
+    """The account the core plays as: its ``cemu_account`` option, a hex id,
+    when that account exists, else the one every new console starts with."""
+    listed = accounts(inst.mlc)
+    pid = int(option, 16) if _HEX8.match(option or '') else MIN_ACCOUNT
+    return pid if pid in listed else active_account(inst)
 
 
 def installs(executable=None):
