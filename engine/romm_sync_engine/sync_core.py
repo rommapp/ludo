@@ -1399,9 +1399,7 @@ STANDALONE_EMULATORS = {
 # user pins one in the core picker ([CoreOverrides] holds its 'standalone:<key>'
 # value), and without that the platform stays on RetroArch. Same spec shape as
 # above, so detection and the build picker work unchanged.
-OPTIONAL_STANDALONE_EMULATORS = {
-    pcsx2_standalone.KEY: pcsx2_standalone.SPEC,
-}
+OPTIONAL_STANDALONE_EMULATORS = pcsx2_standalone.specs()
 
 
 def standalone_spec(key):
@@ -10374,7 +10372,8 @@ class RetroArchInterface:
         return [executable] + args
 
     def _pcsx2_game_config(self, rom_path, disc, executable,
-                           platform_name=None, platform_slug=None):
+                           platform_name=None, platform_slug=None,
+                           key=pcsx2_standalone.KEY):
         """Write PCSX2's -gamecfg for this game and return (path, grants).
 
         Points slot 1 at the game's RetroArch card -- the one LRPS2 and PCEE2
@@ -10382,23 +10381,24 @@ class RetroArchInterface:
         BIOS to boot; see pcsx2_standalone. (None, ()) when there is no save
         folder to put a card in.
         """
-        data = pcsx2_standalone.data_dir(executable)
+        name = standalone_spec(key)['name']
+        data = pcsx2_standalone.data_dir(executable, key)
         folders = pcsx2_standalone.folders(data)
         try:
             copied = pcsx2_standalone.provide_bios(
                 folders['Bios'], self._ps2_bios_images())
             if copied:
-                logging.info(f"PCSX2: its BIOS folder {folders['Bios']} had no "
+                logging.info(f"{name}: its BIOS folder {folders['Bios']} had no "
                              f"PS2 BIOS; copied {', '.join(copied)} from Ludo's")
         except Exception as e:
-            logging.warning(f"PCSX2: could not check its BIOS folder: {e}")
+            logging.warning(f"{name}: could not check its BIOS folder: {e}")
         # Which core's folder a new card goes in matters only when RetroArch
         # sorts saves by core.
         core = (self._ps2_core_for_card(rom_path, platform_name, platform_slug)
                 if self.get_save_subdir_mode('saves') == 'core' else None)
         card = self._pcee2_card_home(rom_path, core)
         if not card:
-            logging.warning("PCSX2: no RetroArch save folder to keep this "
+            logging.warning(f"{name}: no RetroArch save folder to keep this "
                             "game's memory card in")
             return None, ()
         if not card.exists():
@@ -10416,27 +10416,30 @@ class RetroArchInterface:
         out = cache_dir() / 'pcsx2' / f"{Path(rom_path).stem}.ini"
         pcsx2_standalone.write_game_config(
             out, card, folders['MemoryCards'], base_settings=own)
-        logging.info(f"PCSX2: memory card {card}"
+        logging.info(f"{name}: memory card {card}"
                      + (f", settings from {own.name}" if own else ''))
         return out, [(card.parent, 'rw'), (out.parent, 'ro')]
 
     def build_pcsx2_launch_command(self, rom_path, executable,
-                                   platform_name=None, platform_slug=None):
-        """argv for standalone PCSX2, with its game config written, or None.
+                                   platform_name=None, platform_slug=None,
+                                   key=pcsx2_standalone.KEY):
+        """argv for standalone PCSX2 (or ARMSX2, by `key`), with its game
+        config written, or None.
 
         None when the game config could not be written: PCSX2 would then save
         to its own cards, which nothing syncs, so the caller runs the game on
         its core instead, as it does when PCSX2 is missing.
         """
+        name = standalone_spec(key)['name']
         disc = pcsx2_standalone.disc_to_boot(rom_path)
         try:
             gamecfg, grants = self._pcsx2_game_config(
-                rom_path, disc, executable, platform_name, platform_slug)
+                rom_path, disc, executable, platform_name, platform_slug, key)
         except Exception as e:
-            logging.warning(f"PCSX2: could not prepare the game config: {e}")
+            logging.warning(f"{name}: could not prepare the game config: {e}")
             gamecfg, grants = None, ()
         if not gamecfg:
-            logging.warning("PCSX2: not launched without its game config, whose "
+            logging.warning(f"{name}: not launched without its game config, whose "
                             "memory card is the synced one; using the core")
             return None
         grants = [(Path(disc).parent, 'ro'), *grants]
@@ -10478,9 +10481,9 @@ class RetroArchInterface:
                     env=self._host_subprocess_env())
                 return (None, err) if err else (
                     retrodeck_rpcs3.command(ps3_games.game_root(rom_path)), None)
-            if key == pcsx2_standalone.KEY:
+            if key in pcsx2_standalone.KEYS:
                 cmd = self.build_pcsx2_launch_command(
-                    rom_path, standalone['executable'], platform_name, platform_slug)
+                    rom_path, standalone['executable'], platform_name, platform_slug, key)
                 if cmd:
                     return cmd, None
                 # On to the platform's core, below.
@@ -15150,24 +15153,26 @@ class AutoSyncManager:
         return (self.is_retroarch_running(), emulator_saves.eden_is_running(),
                 emulator_saves.cemu_is_running(), xbox_saves.is_running(),
                 a_game and ps3_games.is_running(), emulator_saves.ryujinx_is_running(),
-                xenia.is_running(), self._pcsx2_running())
+                xenia.is_running(), bool(self._pcsx2_running()))
 
     @staticmethod
     def _pcsx2_running():
-        """Is standalone PCSX2 running? It holds the game's PS2 card open.
+        """The running standalone PCSX2 or ARMSX2, by name, or ''. It holds
+        the game's PS2 card open.
 
         A direct look rather than the monitor's ProcWatch: restores ask from
         the sync thread, and must not move the monitor's own tracking.
         """
-        return bool(emulator_saves._pids_named('pcsx2'))
+        for key, name in (('pcsx2', 'PCSX2'), ('armsx2', 'ARMSX2')):
+            if emulator_saves._pids_named(key):
+                return name
+        return ''
 
     def _ps2_card_in_use(self):
         """Name of the emulator holding PS2 cards open, or ''."""
         if self.is_retroarch_running():
             return 'RetroArch'
-        if self._pcsx2_running():
-            return 'PCSX2'
-        return ''
+        return self._pcsx2_running()
 
     def _monitor_interval(self, running):
         watch = getattr(self, '_proc_watch', None)

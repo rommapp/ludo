@@ -126,7 +126,7 @@ export function CorePickerModal({ row, availableCores, canDownload, noDownloadRe
           {rdOrdered.length > 0 && <div style={{ height: '1px', background: V2.border, margin: '4px 4px' }} />}
           {rdOrdered.map(coreRow)}
           {/* An emulator outside RetroArch that can run this platform instead
-              of a core (PCSX2 for PS2). Picking it pins it like a core; Auto
+              of a core (PCSX2 or ARMSX2 for PS2). Picking it pins it like a core; Auto
               goes back to the core. */}
           {standaloneOpts.length > 0 && (
             <>

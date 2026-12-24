@@ -14,7 +14,8 @@ checks:
 * nothing changes for a PS2 platform that is not pinned;
 * a PCSX2 without -gamecfg (before v2.9.80) is never offered nor launched;
 * with saves sorted by core, PCSX2 opens the card the game already has;
-* repeated keys in the user's settings (one "Enable =" per patch) survive.
+* repeated keys in the user's settings (one "Enable =" per patch) survive;
+* ARMSX2 is offered on ARM only, and shares the same card.
 """
 
 import configparser
@@ -710,6 +711,86 @@ def test_repeated_keys_kept(tmp):
           "[Patches]\nSlot1_Filename = z\n[MemoryCards]\nSlot1_Filename = x\n")
 
 
+def test_armsx2(tmp):
+    """ARMSX2, on ARM machines only: same options and card, its own folders."""
+    check('not offered on a PC', list(p2.specs('x86_64')), ['pcsx2'])
+    check('offered on ARM', [list(p2.specs(m)) for m in ('aarch64', 'arm64')],
+          [['pcsx2', 'armsx2']] * 2)
+
+    home = tmp / 'home'
+    (home / '.config').mkdir(parents=True)
+    os.environ['HOME'] = str(home)
+    os.environ['XDG_CONFIG_HOME'] = str(home / '.config')
+    sync_core.flatpak_app_installed = lambda app: False
+    sync_core.shutil.which = lambda n: None
+    real_cache, sync_core.cache_dir = sync_core.cache_dir, lambda: home / 'cache'
+    real_pids = sync_core.emulator_saves._pids_named
+    had = dict(OPTIONAL_STANDALONE_EMULATORS)
+    OPTIONAL_STANDALONE_EMULATORS.update(p2.specs('aarch64'))
+    real_run = p2.subprocess.run
+    try:
+        # Upstream's AppImage: the program inside is armsx2-qt.
+        asked = []
+
+        def extract(argv, cwd, **kw):
+            asked.append(argv[2])
+            touch(Path(cwd) / 'squashfs-root' / argv[2], NEW_PCSX2)
+        p2.subprocess.run = extract
+        app = touch(home / 'Applications' / 'ARMSX2-3.0.5-Linux-arm64.AppImage',
+                    b'\x7fELF\x02\x01\x01\x00AI\x02', exec_=True)
+        ra = RetroArchInterface.__new__(RetroArchInterface)
+        ra.retroarch_executable = '/usr/bin/retroarch'
+        ra.settings = Settings()
+        offered = {o['key']: (o['installed'], o['supported'])
+                   for o in ra.standalone_options_for_platform('PlayStation 2', 'ps2')}
+        check('its AppImage is found and usable, and is no PCSX2', offered,
+              {'pcsx2': (False, False), 'armsx2': (True, True)})
+        check('its own program is looked at', set(asked), {'usr/bin/armsx2-qt'})
+        check('not pinned: PS2 stays on its core',
+              ra.standalone_emulator_status('PlayStation 2', 'ps2'), {})
+
+        ra.settings = Settings({('CoreOverrides', 'ps2'): 'standalone:armsx2'})
+        saves = home / 'saves'
+        saves.mkdir()
+        ra.save_dirs = {'saves': str(saves)}
+        ra.get_save_subdir_mode = lambda kind: 'content'
+
+        class BM:
+            system_dir = str(home / 'system')
+        ra.bios_manager = BM()
+        rv = b'PS20230EC20080220'
+        touch(home / 'system/pcsx2/bios/bios.bin', rv + b'\0' * (p2.BIOS_SIZE - len(rv)))
+        cards = home / 'armcards'
+        cards.mkdir()
+        data = home / '.config' / 'ARMSX2'
+        touch(data / 'inis' / 'PCSX2.ini', f"[Folders]\nMemoryCards = {cards}\n".encode())
+        iso = touch(home / 'roms' / 'ps2' / 'Game' / 'Game.iso', b'\0' * 64)
+        cmd, err = ra.build_launch_command(iso, 'PlayStation 2', platform_slug='ps2')
+        check('a pinned ARMSX2 is launched', (err, cmd[:5], cmd[-2:]),
+              (None, [str(app), '-batch', '-nogui', '-fullscreen', '-gamecfg'],
+               ['--', str(iso)]))
+        cfg = read_ini(cmd[5])
+        check('...on the RetroArch card, from its own MemoryCards folder',
+              as_pcsx2_opens(cards, cfg.get('MemoryCards', 'Slot1_Filename')),
+              (saves / 'Game' / 'Game.ps2').resolve())
+        check('...with a BIOS in its own folder',
+              [p.name for p in (data / 'bios').iterdir()], ['bios.bin'])
+        (home / 'PCSX2').mkdir()
+        check("an old ~/PCSX2 isn't ARMSX2's", p2.data_dir(app, 'armsx2'), data)
+
+        m = sync_core.AutoSyncManager.__new__(sync_core.AutoSyncManager)
+        m.is_retroarch_running = lambda: False
+        for prefix, name in (('armsx2', 'ARMSX2'), ('pcsx2', 'PCSX2'), (None, '')):
+            sync_core.emulator_saves._pids_named = lambda p, want=prefix: [1] * (p == want)
+            check(f'who holds the PS2 card: {name or "nobody"}', m._ps2_card_in_use(), name)
+    finally:
+        p2.subprocess.run = real_run
+        sync_core.emulator_saves._pids_named = real_pids
+        sync_core.cache_dir = real_cache
+        OPTIONAL_STANDALONE_EMULATORS.clear()
+        OPTIONAL_STANDALONE_EMULATORS.update(had)
+
+
 def main():
     old_home = os.environ.get('HOME', '')
     old_xdg = os.environ.get('XDG_CONFIG_HOME')
@@ -731,7 +812,7 @@ def main():
                      test_too_old_falls_back_to_core,
                      test_launch_fallback_is_a_core_launch,
                      test_card_folder_by_core, test_end_to_end_core_sorting,
-                     test_repeated_keys_kept):
+                     test_repeated_keys_kept, test_armsx2):
             with tempfile.TemporaryDirectory() as t:
                 test(Path(t))
     finally:
