@@ -10297,24 +10297,25 @@ class RetroArchInterface:
                 break       # the spec's check has logged why
             return {'key': key, 'name': spec['name'], 'executable': exe,
                     'installed': True, 'optional': True}
-        key, exe = self._only_standalone()
-        if key and OPTIONAL_STANDALONE_EMULATORS[key]['covers'](
-                platform_name, platform_slug):
+        key, exe = self._only_standalone(platform_name, platform_slug)
+        if key:
             return {'key': key, 'name': standalone_spec(key)['name'],
                     'executable': exe, 'installed': True, 'optional': True}
         return {}
 
-    def _only_standalone(self):
-        """(key, executable) of the optional standalone emulator that plays its
-        platforms without being pinned, or ('', '').
+    def _only_standalone(self, platform_name, platform_slug=None):
+        """(key, executable) of the optional standalone emulator that plays this
+        platform without being pinned, or ('', '').
 
-        That is when there is no RetroArch: no core can run them, and the core
+        That is when there is no RetroArch: no core can run it, and the core
         picker, where one would pin it, has nothing to offer. A usable pin wins.
         """
         if getattr(self, 'retroarch_executable', None):
             return '', ''
         found = '', ''
         for key, spec in OPTIONAL_STANDALONE_EMULATORS.items():
+            if not spec['covers'](platform_name, platform_slug):
+                continue
             exe = find_standalone_executable(key, spec, self.settings)
             if not standalone_usable(spec, exe):
                 continue
@@ -10370,7 +10371,6 @@ class RetroArchInterface:
         """
         out = []
         switch_key = switch_emulators.active(self.settings)
-        only = self._only_standalone()[0]
         for optional, table in ((False, STANDALONE_EMULATORS),
                                 (True, OPTIONAL_STANDALONE_EMULATORS)):
             for key, spec in table.items():
@@ -10381,7 +10381,7 @@ class RetroArchInterface:
                 if optional:
                     active = ((self._optional_standalone_pinned(key)
                                and standalone_usable(spec, exe))
-                              or key == only)
+                              or key == self._only_standalone(spec['platforms'][0])[0])
                 else:
                     active = key not in switch_emulators.KEYS or key == switch_key
                     if key == 'cemu' and not self.standalone_emulator_status('', 'wiiu'):
@@ -12093,7 +12093,7 @@ class RetroArchInterface:
 
     def _plays_ps2_standalone(self):
         """True when a standalone emulator Ludo can launch plays PS2 here."""
-        if self._only_standalone()[0] in pcsx2_standalone.KEYS:
+        if self._only_standalone('PlayStation 2', 'ps2')[0] in pcsx2_standalone.KEYS:
             return True
         for key in pcsx2_standalone.KEYS:
             spec = OPTIONAL_STANDALONE_EMULATORS.get(key)
