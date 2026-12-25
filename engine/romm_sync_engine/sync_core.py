@@ -1458,6 +1458,7 @@ def resolve_wiiu_rom(rom_path):
     """
     path = Path(rom_path)
     if path.is_dir():
+        path = cemu_saves.game_folder(path)
         # A folder game holding a disc image or .wua at its top level: the
         # largest one wins, as in argosy-launcher's findPrimaryRomInFolder
         # (its tiebreak is size, with no preference between the formats).
@@ -2972,12 +2973,13 @@ def _unpack_download(archive_path, platform_slug, on_progress=None):
 def _unpack_folder_game(folder, files, platform_slug, on_progress=None):
     """Unpack the game's own archives in a downloaded folder game. (ok, message).
 
-    A PS3 or Xbox 360 game kept with its updates is a folder, and the game in
-    it may still be a .7z: neither emulator opens one, and without the disc
+    A PS3, Xbox 360 or Wii U game kept with its updates is a folder, and the
+    game in it may still be a .7z: no emulator opens one, and without the disc
     its updates can't be matched to a title. Archives RomM files as an update
     or DLC stay as they are, for whoever installs those.
     """
-    if not (ps3_games.is_ps3(platform_slug) or xenia.is_xbox360(platform_slug)):
+    if not (ps3_games.is_ps3(platform_slug) or xenia.is_xbox360(platform_slug)
+            or str(platform_slug or '').lower() in WIIU_SLUGS):
         return True, ''
     for f in files:
         archive = Path(folder) / Path(str(f.get('file_name') or '')).name

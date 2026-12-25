@@ -16,8 +16,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from romm_sync_engine import ps3_games, xenia  # noqa: E402
-from romm_sync_engine.sync_core import RomMClient  # noqa: E402
+from romm_sync_engine import cemu_saves, ps3_games, xenia  # noqa: E402
+from romm_sync_engine.sync_core import RomMClient, resolve_wiiu_rom  # noqa: E402
 from test_folder_unpack_progress import Body, Details, Session  # noqa: E402
 
 FAILURES = []
@@ -68,6 +68,34 @@ def main():
             check(f"{slug}: its archive is gone", (dest / 'Game.zip').exists(), False)
             check(f"{slug}: the DLC's archive is left", (dest / 'Extra.zip').is_file(), True)
             check(f"{slug}: the update's archive is left",
+                  (dest / 'update' / 'Update.zip').is_file(), True)
+
+    def meta(title):
+        return f'<menu><title_id type="hexBinary">{title}</title_id></menu>'.encode()
+
+    # Wii U: the emulator gets a file from the folder the archive went into.
+    game, update = '0005000010101D00', '0005000E10101D00'
+    layouts = {
+        'image': ({'Game.wux': b'disc'}, 'Game/Game.wux', None),
+        'title': ({'code/Main.rpx': b'x', 'meta/meta.xml': meta(game)},
+                  'Game/code/Main.rpx', game),
+        'wrapped': ({'Disc/code/Main.rpx': b'x', 'Disc/meta/meta.xml': meta(game)},
+                    'Game/Disc/code/Main.rpx', game),
+    }
+    for name, (files, launch, title) in layouts.items():
+        with tempfile.TemporaryDirectory() as d:
+            dest, ok, _ = download(d, 'wiiu', zipped(files))
+            # Unpacked updates, one in RomM's folder and one named to sort first.
+            for folder in ('update/v32', 'A patch'):
+                for member, data in (('code/Main.rpx', b'newer'), ('meta/meta.xml', meta(update))):
+                    (dest / folder / member).parent.mkdir(parents=True, exist_ok=True)
+                    (dest / folder / member).write_bytes(data)
+            root = (dest / launch).parent
+            root = root.parent if root.name == 'code' else root
+            check(f"wiiu {name}: the game starts, not its update",
+                  (ok, resolve_wiiu_rom(dest)), (True, (dest / launch, root)))
+            check(f"wiiu {name}: saves find its title", cemu_saves.title_id_from_rom(dest), title)
+            check(f"wiiu {name}: the update's archive is left",
                   (dest / 'update' / 'Update.zip').is_file(), True)
 
     with tempfile.TemporaryDirectory() as d:
