@@ -31,7 +31,9 @@ _OWN_FOLDERS = ('TEST12345', '$LOCKS', '\uff04LOCKS', '.LOCKS')
 # Where a save goes that lost to the other side's, in the folder set aside.
 REPLACED = 'ludo-replaced'
 _RUNNING = 'Quit the game that is running first.'
-_PARTIAL = '.ludo-partial'
+# Before the name, not after: a save folder is known by how its name starts, so
+# neither save sync nor a game takes a half-made copy for the save.
+_PARTIAL = '.ludo-partial-'
 _MARGIN = 256 << 20
 # Held by whatever reads or changes the PS3 drives: this, save sync, installs.
 # Within this process; alone() is for the other Ludo of this machine.
@@ -59,9 +61,30 @@ def alone(lock_file):
 def children(folder, want=Path.is_dir):
     try:
         return sorted(p for p in Path(folder).iterdir()
-                      if want(p) and not p.name.endswith(_PARTIAL))
+                      if want(p) and not p.name.startswith(_PARTIAL))
     except OSError:
         return []
+
+
+def _out_of_reach(drive):
+    """The first folder of ``drive`` that is there but can't be read, such as a
+    link to a card that isn't in, or None. It would pass for an empty one."""
+    drive = Path(drive)
+    look = [drive, drive / 'game', drive / 'home']
+    for user in children(drive / 'home'):
+        look += [user, user / 'savedata', user / 'exdata', user / 'trophy']
+    for folder in look:
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_symlink() and not os.path.exists(entry.path):
+                        return Path(entry.path)
+        except FileNotFoundError:
+            if folder.is_symlink():
+                return folder
+        except OSError:
+            return folder
+    return None
 
 
 def _contents(drive):
@@ -110,8 +133,8 @@ def plan(core, own, apps=('', '')):
     ``apps``: the flatpak id of each of the two emulators, or ''.
     ``state``: 'linked', 'ready' (one side holds nothing: no need to ask),
     'ask' (both hold something) or 'unavailable' (a disk that is not here, a
-    link of the user's own that leads nowhere, or a drive the other emulator's
-    sandbox hides from it). With 'ready' and 'ask',
+    link of the user's own that leads nowhere, a folder that can't be read, or a
+    drive the other emulator's sandbox hides from it). With 'ready' and 'ask',
     ``keep`` is the drive that stays and ``other`` the one to become a link;
     ``conflicts`` lists the saves of one game that differ: {'id', 'name',
     'own', 'core'}, the last two when each was written.
@@ -126,6 +149,11 @@ def plan(core, own, apps=('', '')):
     # unless vfs.yml names a disk that is not plugged in.
     if not own.exists() and not own.parent.is_dir():
         return {'state': 'unavailable', 'path': str(own)}
+    for drive in (core, own):
+        # A mount point can't be renamed, so no link could take its place.
+        lost = drive if os.path.ismount(drive) else _out_of_reach(drive)
+        if lost:
+            return {'state': 'unavailable', 'path': str(lost)}
     held = {side: _contents(drive) for side, drive in (('core', core), ('own', own))}
     has = {side: any(kinds[k] for k in ('games', 'saves', 'licences'))
            for side, kinds in held.items()}
@@ -155,14 +183,21 @@ def _put(src, dst, move):
             return
         except OSError:
             pass        # another disk: copied, and the original stays aside
-    partial = dst.with_name(dst.name + _PARTIAL)
+    partial = dst.with_name(_PARTIAL + dst.name)
     if partial.is_dir():
         shutil.rmtree(partial)
-    if src.is_dir():
-        shutil.copytree(src, partial, symlinks=True)
-    else:
-        shutil.copy2(src, partial)
-    os.rename(partial, dst)
+    try:
+        if src.is_dir():
+            shutil.copytree(src, partial, symlinks=True)
+        else:
+            shutil.copy2(src, partial)
+        os.rename(partial, dst)
+    except OSError:
+        if partial.is_dir():
+            shutil.rmtree(partial, ignore_errors=True)
+        else:
+            partial.unlink(missing_ok=True)
+        raise
 
 
 def free_name(path):

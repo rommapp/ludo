@@ -17814,8 +17814,7 @@ class AutoSyncManager:
         if not bases:
             raise ValueError('no PS3 emulator here yet')
         # Under the name the save itself has, which can be another edition's.
-        serial = ps3_games.save_id(game.title_id, ps3_games.titles(disc),
-                                   ps3_games.saves_in(data)) or game.title_id
+        serial = self._ps3_save_id(rom_id, ps3_games.saves_in(data)) or game.title_id
         failure, done = None, 0
         for n, base in enumerate(bases):
             try:

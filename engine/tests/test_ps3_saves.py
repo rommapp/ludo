@@ -164,6 +164,19 @@ def another_serial(tmp):
     write(tmp / 'n.iso', b'x')
     check('...and one that is no disc has none', ps3_games.titles(tmp / 'n.iso'), set())
 
+    theirs = tmp / 'carbon/theirs'
+    write(savedata(theirs / 'rpcs3') / 'BLUS30016-A/PARAM.SFO', param_sfo(TITLE='Need for Speed Carbon'))
+    write(savedata(theirs / 'rpcs3') / 'BLUS30016-A/DATA', b'US')
+    check("a save of another PS3 edition is not this game's, even alone",
+          manager(tmp, game, theirs)._folder_inventory_entries(), [])
+    american = tmp / 'american.zip'
+    with zipfile.ZipFile(american, 'w') as z:
+        z.writestr('BLUS30016-A/PARAM.SFO', param_sfo(TITLE='Need for Speed Carbon'))
+        z.writestr('BLUS30016-A/DATA', b'old')
+    wii.run_download(manager(tmp, game, theirs), 7, american)
+    check('...nor is it written over by one from the server',
+          (savedata(theirs / 'rpcs3') / 'BLUS30016-A/DATA').read_bytes(), b'US')
+
     twin = tmp / 'carbon/roms/Carbon (USA)'
     write(twin / 'PS3_GAME/PARAM.SFO', param_sfo(TITLE_ID='BLUS30016', TITLE='Need for Speed™ Carbon'))
     write(twin / 'PS3_GAME/USRDIR/EBOOT.BIN', b'x' * 999)
@@ -171,6 +184,8 @@ def another_serial(tmp):
                               'local_path': str(twin)}]
     m.get_games = lambda: games
     check('two games of that title: neither gets it', m._folder_inventory_entries(), [])
+    check('...nor one from the server', refused(TITLE='Need for Speed Carbon'),
+          'no save of BLES00020 in it')
     write(saves / 'BLES00020-A/DATA', b'own')
     check("the disc's own serial comes first",
           [(r['rom_id'], zipfile.ZipFile(r['_path']).namelist())

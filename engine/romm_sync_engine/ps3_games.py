@@ -146,14 +146,16 @@ def save_id(title_id, names, saves):
 
     It is the title id, but some games use another edition's: the European NFS
     Carbon (BLES00020) saves as SLES54322, its PS2 one. Then the title in the
-    save's own PARAM.SFO tells. ``names``: the game's titles. ``saves``: the
-    PARAM.SFO values of each save folder, by its name.
+    save's own PARAM.SFO tells. Not for the serial of another PS3 edition (B... on
+    disc, N... from the store): that save is that edition's, here or not.
+    ``names``: the game's titles. ``saves``: the PARAM.SFO values of each save
+    folder, by its name.
     """
     title_id = title_id.upper()
     if any(folder.upper().startswith(title_id) for folder in saves):
         return title_id
     found = {m.group() for folder, sfo in saves.items()
-             if (m := re.match(r'[A-Z]{4}\d{5}', folder.upper()))
+             if (m := re.match(r'[AC-MO-Z][A-Z]{3}\d{5}', folder.upper()))
              and _plain(sfo.get('TITLE', '')) in names}
     return found.pop() if len(found) == 1 else ''
 

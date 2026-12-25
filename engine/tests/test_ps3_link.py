@@ -238,6 +238,52 @@ def missing(tmp):
     check('it comes back: linked again without asking', pl.plan(core, own)['state'], 'ready')
 
 
+def out_of_reach(tmp):
+    """Saves that can't be seen now are not "no saves"."""
+    for side in (0, 1):
+        drives = pair(tmp, f'card{side}')
+        write(drives[side] / 'game/TEST12345/x')
+        write(drives[1 - side] / f'{USER}/savedata/B-1/D')
+        (drives[side] / USER).mkdir(parents=True)
+        (drives[side] / USER / 'savedata').symlink_to(tmp / 'no card/savedata')
+        what = pl.plan(*drives)
+        check('savedata on a card that is not in', (what['state'], what.get('path')),
+              ('unavailable', str(drives[side] / USER / 'savedata')))
+        check('...is not replaced', (bool(refused(lambda: pl.link(*drives))),
+              [d.is_symlink() for d in drives]), (True, [False, False]))
+    core, own = pair(tmp, 'mounted')
+    write(own / 'game/BCES00001/v')
+    core.mkdir(parents=True)
+    real, pl.os.path.ismount = os.path.ismount, lambda p: str(p) == str(core)
+    try:
+        check('a drive that is a mount point', pl.plan(core, own)['state'], 'unavailable')
+    finally:
+        pl.os.path.ismount = real
+
+
+def cut_copy(tmp):
+    """The disk fills up in the middle of a save."""
+    core, own = pair(tmp, 'cut copy')
+    sd = USER + '/savedata'
+    write(core / f'{sd}/BCES00001-S/A', b'a')
+    write(core / f'{sd}/BCES00001-S/Z', b'progress')
+    write(own / 'game/BCES00511/v')
+    before, during, real = tree(own), [], pl.shutil.copytree
+
+    def full(src, dst, **k):
+        write(Path(dst) / 'A', b'a')
+        during.extend(p.name for p in (own / sd).iterdir())
+        raise OSError(28, 'No space left on device')
+    pl.shutil.copytree = full
+    try:
+        check('said', 'No space' in refused(lambda: pl.link(core, own)), True)
+    finally:
+        pl.shutil.copytree = real
+    check('no half of a save is left', (tree(own), list((own / sd).iterdir())), (before, []))
+    check('...nor does it pass for one while it is made',
+          [n for n in during if n.startswith('BCES00001')], [])
+
+
 def asking(tmp):
     """When the user is asked, and what an answer does."""
     core, own = pair(tmp, 'asking')
@@ -319,7 +365,8 @@ def refusals(tmp):
 
 def main():
     with tempfile.TemporaryDirectory() as td:
-        for test in (one_side, both, again, other_disk, missing, asking, sandboxes, refusals):
+        for test in (one_side, both, again, other_disk, missing, out_of_reach, cut_copy, asking,
+                     sandboxes, refusals):
             test(Path(td))
     print(f"\nFAILED: {', '.join(FAILURES)}" if FAILURES else '\nall passed')
     return 1 if FAILURES else 0

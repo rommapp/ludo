@@ -542,10 +542,8 @@ class Ps3Unit(_FolderUnit):
         found = self.m._disc_game(self.rom_id, 'ps3')
         if not found:
             return ''
-        game, disc = found
-        return ('' if ps3_games.save_id(game.title_id, ps3_games.titles(disc),
-                                        ps3_games.saves_in(data))
-                else f'no save of {game.title_id} in it')
+        return ('' if self.m._ps3_save_id(self.rom_id, ps3_games.saves_in(data))
+                else f'no save of {found[0].title_id} in it')
 
     def waits(self, names):
         if not self.m._disc_game(self.rom_id, 'ps3'):
