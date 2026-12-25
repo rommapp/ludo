@@ -2969,6 +2969,26 @@ def _unpack_download(archive_path, platform_slug, on_progress=None):
     return True, ''
 
 
+def _unpack_folder_game(folder, files, platform_slug, on_progress=None):
+    """Unpack the game's own archives in a downloaded folder game. (ok, message).
+
+    A PS3 or Xbox 360 game kept with its updates is a folder, and the game in
+    it may still be a .7z: neither emulator opens one, and without the disc
+    its updates can't be matched to a title. Archives RomM files as an update
+    or DLC stay as they are, for whoever installs those.
+    """
+    if not (ps3_games.is_ps3(platform_slug) or xenia.is_xbox360(platform_slug)):
+        return True, ''
+    for f in files:
+        archive = Path(folder) / Path(str(f.get('file_name') or '')).name
+        if (archive.suffix.lower() in ('.zip', '.7z') and archive.is_file()
+                and str(f.get('category') or 'game').lower() == 'game'):
+            ok, why = _unpack_download(archive, platform_slug, on_progress)
+            if not ok:
+                return False, why
+    return True, ''
+
+
 def _sevenzip_total_size(exe, archive_path):
     """Total uncompressed byte size of a .7z's members, via `7z l -slt`.
 
@@ -6377,6 +6397,11 @@ class RomMClient:
                     # Clean up temporary file
                     if temp_path and os.path.exists(temp_path):
                         os.unlink(temp_path)
+                if not file_ids:
+                    unpacked, why = _unpack_folder_game(
+                        download_path, files, rom_details.get('platform_slug'), _unpack_pct)
+                    if not unpacked:
+                        return False, why
             else:
                 # Written to a .part and renamed, never straight to the
                 # final name. A dropped connection used to leave 4.4 GB of a
