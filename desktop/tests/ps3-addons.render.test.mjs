@@ -97,25 +97,31 @@ describe("PS3 updates & DLC", { skip: SKIP }, () => {
       installed: { version: "02.16", update: "02.16", dlc: [], managed: true } };
     test(`${what}: progress and result are its own`, () => onFiles(before, async ({ r, press, text }) => {
       const reply = (result) => ({ contentType: "application/json", body: JSON.stringify({ result }) });
-      let done = false;
+      let done = false, finish;
+      const finished = new Promise((go) => { finish = go; });
       await r.page.route("**/api/ps3_add_ons_progress", (route) => route.fulfill(reply(
         done ? {} : { state: "installing", percent: 40, file_name: "", what })));
       await r.page.route("**/api/ps3_add_ons", (route) => route.fulfill(reply(!done ? before
         : { ...before, installed: after, dlc: [{ ...STATE.dlc[0], enabled: after.dlc.length > 0 }] })));
       await r.page.route("**/api/set_ps3_add_ons", async (route) => {
-        await new Promise((go) => setTimeout(go, 2500));
+        await finished;
         done = true;
         await route.fulfill(reply({ status: "ok" }));
       });
       await press(open);
       for (const p of pick) await press(p);
-      await r.page.waitForTimeout(1300);
-      const during = await text();
-      assert.ok(during.includes(row) && during.includes(other), during.slice(0, 500));
-      await r.page.waitForTimeout(1500);
-      const said = await r.page.evaluate(() => document.body.innerText);
-      assert.ok(said.includes(what === "dlc" ? "DLC changed in RPCS3" : "Installed in RPCS3"), said.slice(-400));
-      assert.ok(said.includes(says), said.slice(-400));
+      const shows = async (get, ...wanted) => {
+        let now = "";
+        for (const end = Date.now() + 15000; Date.now() < end; await r.page.waitForTimeout(100)) {
+          now = await get();
+          if (wanted.every((w) => now.includes(w))) return;
+        }
+        assert.fail(`${wanted.join(" + ")} not in: ${now.slice(-900)}`);
+      };
+      await shows(text, row, other);
+      finish();
+      await shows(() => r.page.evaluate(() => document.body.innerText),
+        what === "dlc" ? "DLC changed in RPCS3" : "Installed in RPCS3", says);
     }));
   }
 
