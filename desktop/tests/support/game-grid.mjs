@@ -30,14 +30,14 @@ export async function openGrid(browser, origin, { search = false, noIO = false, 
   if (noIO) {
     await r.page.addInitScript(() => { window.IntersectionObserver = undefined; });
     await r.page.reload();
-    await r.page.waitForTimeout(1200);
+    await r.settle(1200);
   }
   await r.activateText(search ? "Search" : collection ? "Collections" : "Platforms");
   if (search) {
     await r.page.locator("input:visible").first().fill("grid");
   } else await r.activateText(GROUPS[0].label);
   await r.page.locator(".romm-gt-wrap:visible").first().waitFor();
-  await r.page.waitForTimeout(700);
+  await r.settle(700);
   return r;
 }
 

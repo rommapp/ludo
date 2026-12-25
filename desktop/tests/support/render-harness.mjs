@@ -131,13 +131,47 @@ const PROBE = () => {
   };
 };
 
+// How long a page may take to go quiet before a test looks at it anyway. Its
+// own assertion then says what is missing.
+const QUIET_LIMIT_MS = 10000;
+
+/**
+ * Wait until the page has nothing left to do: no request in flight, and no
+ * change to what it says for ten frames in a row with the main thread idle.
+ *
+ * Counted in frames, not milliseconds: on a busy machine frames come slower, so
+ * the wait stretches with it. A fixed wait is right on a fast machine and too
+ * short on a loaded one, which reads as a missing tile.
+ */
+async function waitForQuiet(page, inFlight) {
+  const deadline = Date.now() + QUIET_LIMIT_MS;
+  while (Date.now() < deadline) {
+    if (inFlight.size) { await page.waitForTimeout(20); continue; }
+    const quiet = await page.evaluate((limit) => new Promise((done) => {
+      const end = performance.now() + limit;
+      let still = 0;
+      const seen = new MutationObserver(() => { still = 0; });
+      seen.observe(document, { subtree: true, childList: true, characterData: true,
+        attributes: true, attributeFilter: ["role", "tabindex", "aria-label", "aria-selected", "aria-checked", "aria-hidden"] });
+      const frame = () => {
+        still += 1;
+        if (still > 10 || performance.now() > end) { seen.disconnect(); done(still > 10); }
+        else requestIdleCallback(() => requestAnimationFrame(frame), { timeout: 1000 });
+      };
+      requestAnimationFrame(frame);
+    }), Math.max(0, deadline - Date.now()));
+    if (quiet && !inFlight.size) return;
+  }
+}
+
 /**
  * Open one route and hand back a live page plus its error log.
  *
  * `settleMs` exists because these pages fetch on mount and the interesting
  * failures (a destructure of a null reply, an unguarded `.map`) happen in the
  * effect after the first paint, not during it. Waiting for network idle alone
- * returns too early.
+ * returns too early. It is a minimum: `waitForQuiet` then waits for as long as
+ * the page still has work to do. Pass 0 to look at once, mid-change.
  *
  * The caller must `close()`. Use this when a test needs to keep interacting;
  * `renderRoute` below is the open-probe-close shorthand.
@@ -151,12 +185,23 @@ export async function openRoute(browser, origin, path, { settleMs = 1200, waitUn
   page.on("pageerror", (e) => record(`pageerror: ${e.message}`));
   page.on("requestfailed", (r) => record(`requestfailed: ${r.url()}`));
 
+  const inFlight = new Set();
+  page.on("request", (r) => inFlight.add(r));
+  page.on("requestfinished", (r) => inFlight.delete(r));
+  page.on("requestfailed", (r) => inFlight.delete(r));
+  const settle = async (ms) => {
+    if (!ms) return;
+    await page.waitForTimeout(ms);
+    await waitForQuiet(page, inFlight);
+  };
+
   await page.goto(origin + path, { waitUntil });
-  await page.waitForTimeout(settleMs);
+  await settle(settleMs);
 
   return {
     page,
     errors,
+    settle,
     probe: () => page.evaluate(PROBE),
     /**
      * Activate the thing labelled `needle`, the way a user does.
@@ -193,7 +238,7 @@ export async function openRoute(browser, origin, path, { settleMs = 1200, waitUn
         throw new Error(`could not activate "${needle}": ${ok}`);
       }
       await page.keyboard.press(key);
-      await page.waitForTimeout(wait);
+      await settle(wait);
     },
     /**
      * Press a controller button through `window.__rommGamepad`, the same entry
@@ -212,7 +257,7 @@ export async function openRoute(browser, origin, path, { settleMs = 1200, waitUn
         return true;
       }, button);
       if (!ok) throw new Error("window.__rommGamepad is not installed");
-      await page.waitForTimeout(wait);
+      await settle(wait);
     },
     close: () => page.close(),
   };
