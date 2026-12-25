@@ -122,7 +122,7 @@ def classify_comm(comm):
         return 'cemu'
     if name.startswith('xenia'):
         return 'xenia'
-    if name in ('xemu', 'rpcs3', 'vita3k'):
+    if name in ('xemu', 'vita3k'):
         return name
     # pcsx2-qt, or its AppImage's runtime ("pcsx2-Qt.AppIm", the file name
     # cut to 15 characters). ARMSX2 is its ARM fork, and shares its saves.
@@ -136,6 +136,29 @@ def runs_a_core(cmdline):
     program is called (an AppImage's is its file name, or AppRun)."""
     return any(flag == '-L' and '_libretro.' in Path(core).name.lower()
                for flag, core in zip(cmdline, cmdline[1:]))
+
+
+def is_rpcs3(comm, cmdline, exe=''):
+    """Is this process an RPCS3 that plays, or shows its window?
+
+    Its AppImage runs it through AppRun.wrapped, a name many AppImages share,
+    so then the program itself (``exe``, /proc/<pid>/exe) says which. Installing
+    firmware or packages (--headless), or looking inside the AppImage, is no
+    game.
+    """
+    name = comm.strip().lower()
+    if not (name.startswith('rpcs3')
+            or name == 'apprun.wrapped' and os.path.basename(exe) == 'rpcs3'
+            or cmdline and os.path.basename(cmdline[0]).lower() == 'rpcs3'):
+        return False
+    return not any(a in ('--headless', '--appimage-extract') for a in cmdline[1:])
+
+
+def read_exe(pid):
+    try:
+        return os.readlink(f'{_PROC}/{pid}/exe')
+    except OSError:
+        return ''
 
 
 def cmdline_is_retroarch(cmdline, comm, own_app_id):
@@ -169,7 +192,7 @@ class ProcWatch:
         self._lock = threading.Lock()
         # kind -> {pid: starttime} of processes last seen as that emulator
         self._tracked = {k: {} for k in KINDS}
-        # (pid, starttime, comm) -> 'retroarch' or None, from a cmdline read
+        # (pid, starttime, comm) -> an emulator or None, from a cmdline read
         self._cmd_verdicts = {}
         self._last_full = None
         self.full_scans = 0   # for tests and profiling
@@ -177,6 +200,13 @@ class ProcWatch:
     # -- launches ---------------------------------------------------------
     def expecting(self):
         return time.monotonic() < _expect_until
+
+    def _judge(self, pid, comm):
+        """The emulator a process is when its name can't tell, or None."""
+        cmdline = _read_cmdline(pid)
+        if is_rpcs3(comm, cmdline, read_exe(pid)):
+            return 'rpcs3'
+        return 'retroarch' if cmdline_is_retroarch(cmdline, comm, self._app_id) else None
 
     def _adopt_hints(self):
         """Track the PIDs Ludo spawned itself, so they are checked every tick
@@ -190,8 +220,7 @@ class ProcWatch:
                 continue
             kind = classify_comm(st[0])
             if kind == '?':
-                kind = ('retroarch' if cmdline_is_retroarch(
-                    _read_cmdline(pid), st[0], self._app_id) else None)
+                kind = self._judge(pid, st[0])
             if kind in KINDS:
                 with self._lock:
                     self._tracked[kind][pid] = st[2]
@@ -223,8 +252,7 @@ class ProcWatch:
                 if key in self._cmd_verdicts:
                     kind = self._cmd_verdicts[key]
                 else:
-                    kind = ('retroarch' if cmdline_is_retroarch(
-                        _read_cmdline(pid), comm, self._app_id) else None)
+                    kind = self._judge(pid, comm)
                 verdicts[key] = kind
             if kind in KINDS:
                 found[kind][pid] = start

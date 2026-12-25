@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from romm_sync_engine import retrodeck_rpcs3 as rr  # noqa: E402
+from romm_sync_engine import proc_watch, retrodeck_rpcs3 as rr  # noqa: E402
 import test_retrodeck_xemu as base  # noqa: E402
 
 check, FAILED = base.check, base.FAILED
@@ -40,6 +40,8 @@ def main():
     binary.write_bytes(b'x')
     check('RetroDECK: its RPCS3',
           rd.standalone_emulator_status('PlayStation 3', 'ps3')['key'], 'rpcs3')
+    check('RetroDECK: no standalone to pick instead',
+          rd.standalone_options_for_platform('PlayStation 3', 'ps3'), [])
     check('stock RetroArch: a core',
           stock.standalone_emulator_status('PlayStation 3', 'ps3'), {})
     info = rd.describe_core_resolution('PlayStation 3', 'ps3')
@@ -57,7 +59,7 @@ def main():
     version = data / 'dev_flash/vsh/etc/version.txt'
 
     def run(cmd, **kw):
-        calls.append((cmd, rr.installing.is_set()))
+        calls.append((cmd, not proc_watch.is_rpcs3('rpcs3', cmd)))
         envs.append(kw['env'].get('LD_LIBRARY_PATH'))
         if outcome[0] != 'fails':
             version.parent.mkdir(parents=True, exist_ok=True)
@@ -95,7 +97,7 @@ def main():
                 check('and a handle, or SDL ignores it', len([h for h in handles if h]), 8)
         check('once only', len(calls), 1)
         check("without Decky's own libraries", set(envs), {None})
-        check('the watch sees games again', rr.installing.is_set(), False)
+        check('the watch sees the game itself', proc_watch.is_rpcs3('rpcs3', cmd), True)
     finally:
         rr.prepare.__defaults__ = real
 

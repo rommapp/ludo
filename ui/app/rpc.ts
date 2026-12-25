@@ -144,6 +144,7 @@ export const getPendingUploads = callable<[], any>("get_pending_uploads");
 export const getSaveScreenshot = callable<[number, number, string], any>("get_save_screenshot");
 export const restoreSaveVersion = callable<[number, number, string, boolean], any>("restore_save_version");
 export const getSaveConflicts = callable<[], any>("get_save_conflicts");
+export const answerPs3Link = callable<[boolean, Record<string, string>], any>("answer_ps3_link");
 export const resolveSaveConflict = callable<[string, string, boolean?], any>("resolve_save_conflict");
 // Game Browser
 export const getLibraryGroups = callable<[string], any>("get_library_groups");
@@ -165,6 +166,9 @@ export const recoverSwitchModPackages = callable<[], any>("recover_switch_mod_pa
 export const setSwitchAddOnEnabled = callable<[number, string, boolean, string?], any>("set_switch_add_on_enabled");
 export const setSwitchUpdate = callable<[number, number | string | null], any>("set_switch_update");
 export const setSwitchDlc = callable<[number, string[]], any>("set_switch_dlc");
+export const getPs3AddOns = callable<[number], any>("ps3_add_ons");
+export const setPs3AddOns = callable<[number, string, string[], boolean?], any>("set_ps3_add_ons");
+export const getPs3AddOnsProgress = callable<[number], any>("ps3_add_ons_progress");
 export const closeEden = callable<[], any>("close_eden");
 export const fetchSwitchAddOn = callable<[number, number, number | null, string], any>("fetch_switch_add_on");
 export const getSwitchFetchProgress = callable<[number], any>("switch_fetch_progress");

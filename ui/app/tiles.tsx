@@ -22,6 +22,7 @@ import { BiosDetailModal } from "./pages/bios";
 import { openGameMenu } from "./gameMenu";
 import { launchGameSmart, offerCoreInstall, cannotLaunch, runLaunch} from "./launch";
 import { askSaveConflict } from "./saveConflict";
+import { askPs3Link } from "./ps3Link";
 import { _emuStatus, standaloneFor } from "./emulator";
 import { _lsAvail } from "./storage";
 import { NAV_MAINTAIN_X, _tileFocusScrub } from "./scrub";
@@ -628,6 +629,10 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
           await resolveSaveConflict(r.save_conflict.id, a, false);
           setTimeout(() => void doLaunch(), 0);
         }
+        return;
+      }
+      if (r?.ps3_link) {
+        if (await askPs3Link(r.ps3_link)) setTimeout(() => void doLaunch(), 0);
         return;
       }
       // No success toast — the screen transitions to the launch immediately, so

@@ -390,10 +390,10 @@ def test_gamecfg_support(tmp):
         runs.append((argv[1:], 'LD_LIBRARY_PATH' in env))
         data = payload[Path(argv[0]).name]
         if data is None:
-            raise p2.subprocess.TimeoutExpired(argv, 30)
+            raise p2.emulator_build.subprocess.TimeoutExpired(argv, 30)
         touch(Path(cwd) / 'squashfs-root' / 'usr' / 'bin' / 'pcsx2-qt', data)
 
-    real_run, p2.subprocess.run = p2.subprocess.run, extract
+    real_run, p2.emulator_build.subprocess.run = p2.emulator_build.subprocess.run, extract
     os.environ['LD_LIBRARY_PATH'] = '/tmp/_MEI'
     try:
         head = b'\x7fELF\x02\x01\x01\x00AI\x02'
@@ -411,11 +411,11 @@ def test_gamecfg_support(tmp):
         payload[slow.name] = NEW_PCSX2
         check('...for that time only', p2.supports_gamecfg(str(slow)), True)
     finally:
-        p2.subprocess.run = real_run
+        p2.emulator_build.subprocess.run = real_run
         del os.environ['LD_LIBRARY_PATH']
 
     # A flatpak as flatpak deploys it; ostree gives every file the same mtime.
-    real_roots, p2._FLATPAK_ROOTS = p2._FLATPAK_ROOTS, (str(tmp / 'user'), str(tmp / 'sys'))
+    real_roots, p2.emulator_build._FLATPAK_ROOTS = p2.emulator_build._FLATPAK_ROOTS, (str(tmp / 'user'), str(tmp / 'sys'))
     try:
         app = tmp / 'sys' / 'app' / 'net.pcsx2.PCSX2'
         branch = app / 'x86_64' / 'stable'
@@ -430,7 +430,7 @@ def test_gamecfg_support(tmp):
               p2.supports_gamecfg('flatpak:net.pcsx2.PCSX2'), True)
         check('flatpak not installed', p2.supports_gamecfg('flatpak:org.example.No'), False)
     finally:
-        p2._FLATPAK_ROOTS = real_roots
+        p2.emulator_build._FLATPAK_ROOTS = real_roots
 
 
 def test_usable_build_preferred(tmp):
@@ -750,7 +750,7 @@ def test_armsx2(tmp):
     real_pids = sync_core.emulator_saves._pids_named
     had = dict(OPTIONAL_STANDALONE_EMULATORS)
     OPTIONAL_STANDALONE_EMULATORS.update(p2.specs('aarch64'))
-    real_run = p2.subprocess.run
+    real_run = p2.emulator_build.subprocess.run
     try:
         # Upstream's AppImage: the program inside is armsx2-qt.
         asked = []
@@ -758,7 +758,7 @@ def test_armsx2(tmp):
         def extract(argv, cwd, **kw):
             asked.append(argv[2])
             touch(Path(cwd) / 'squashfs-root' / argv[2], NEW_PCSX2)
-        p2.subprocess.run = extract
+        p2.emulator_build.subprocess.run = extract
         app = touch(home / 'Applications' / 'ARMSX2-3.0.5-Linux-arm64.AppImage',
                     b'\x7fELF\x02\x01\x01\x00AI\x02', exec_=True)
         ra = RetroArchInterface.__new__(RetroArchInterface)
@@ -809,7 +809,7 @@ def test_armsx2(tmp):
             sync_core.emulator_saves._pids_named = lambda p, want=prefix: [1] * (p == want)
             check(f'who holds the PS2 card: {name or "nobody"}', m._ps2_card_in_use(), name)
     finally:
-        p2.subprocess.run = real_run
+        p2.emulator_build.subprocess.run = real_run
         sync_core.emulator_saves._pids_named = real_pids
         sync_core.cache_dir = real_cache
         OPTIONAL_STANDALONE_EMULATORS.clear()
@@ -839,7 +839,7 @@ def test_without_retroarch(tmp):
         ra.settings = Settings()
         aside = app.rename(home / 'aside')
         check('no PCSX2: no save folder made up', ra.find_retroarch_dirs(), {})
-        check('...nor a BIOS folder', ra.standalone_ps2_bios_dir(), '')
+        check('...nor a BIOS folder', ra.standalone_bios_dir(), '')
         aside.rename(app)
         ra.save_dirs = {}       # as resolved before PCSX2 was installed
         ra.retroarch_executable = '/usr/bin/retroarch'

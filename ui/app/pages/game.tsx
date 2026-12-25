@@ -24,6 +24,7 @@ import { cannotLaunch, runLaunch, useResumable } from "../launch";
 import { standaloneFor, useEmulatorStatus } from "../emulator";
 import { LocalDisc, discDisplayLabel, openDiscPicker, openRegionPicker, versionParts } from "../tiles";
 import { useSaveActivityFor } from "../status";
+import { usePs3AddOns } from "../ps3AddOns";
 import { SwitchDlcModal, addOnLabel, fetchLabel, openUpdatePicker, runEdenChange, useFetchProgress } from "../switchAddOns";
 import { SwitchModPackagesSection } from "../switchModPackages";
 import { useGameSteamShortcut } from "../steamShortcut";
@@ -569,6 +570,9 @@ function CardGroup({ rows }: { rows: any[] }) {
   );
 }
 
+// RomM's slug and the names a folder can have (engine: ps3_games.SLUGS).
+const PS3_SLUGS = new Set(['ps3', 'playstation-3', 'playstation3', 'sony-playstation-3']);
+
 // A card whose first row is a header that folds the rest of it away.
 function CollapsibleRows({ icon, title, rows }: { icon: any; title: string; rows: any[] }) {
   const [open, setOpen] = useState(false);
@@ -581,6 +585,18 @@ function CollapsibleRows({ icon, title, rows }: { icon: any; title: string; rows
                                              transform: open ? 'rotate(180deg)' : 'none' }} />,
   };
   return <CardGroup rows={open ? [header, ...rows] : [header]} />;
+}
+
+function Ps3AddOnsSection({ romId, isPs3 }: { romId: number; isPs3: boolean }) {
+  const section = usePs3AddOns(romId, isPs3);
+  if (!section) return null;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <SectionHeading icon={<FaPuzzlePiece size={12} />}>{t('addons.updatesAndDlc')}</SectionHeading>
+      <CardGroup rows={section.rows} />
+      <CollapsibleRows icon={<FaExclamationTriangle size={14} />} title={t('ps3addons.problems')} rows={section.problems} />
+    </div>
+  );
 }
 
 function SwitchAddOnsSection({ romId }: { romId: number }) {
@@ -2620,6 +2636,7 @@ export function GameDetailPage() {
                     the actionable half: the list says what exists, this says
                     what Eden will actually apply. Renders nothing off Switch. */}
                 <SwitchAddOnsSection romId={game.rom_id} />
+                <Ps3AddOnsSection key={`ps3-${game.rom_id}`} romId={game.rom_id} isPs3={PS3_SLUGS.has(game.platform_slug || '')} />
                 {game.platform_slug === 'switch' ? <SwitchModPackagesSection key={game.rom_id} romId={game.rom_id} /> : null}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {isMultiDisc && <SectionHeading icon={<FaBoxOpen size={12} />}>{t('tabs.files')}</SectionHeading>}

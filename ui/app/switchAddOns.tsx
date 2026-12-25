@@ -65,13 +65,13 @@ export async function runEdenChange(apply: () => Promise<any>, failureTitle = t(
 // How far the add-on download for a game has got, polled while one runs.
 // The download can be a 2 GB update, so the row says so rather than sitting
 // still for minutes.
-export function useFetchProgress(romId: number, active: boolean): any | null {
+export function useFetchProgress(romId: number, active: boolean, ask = getSwitchFetchProgress): any | null {
   const [p, setP] = useState<any | null>(null);
   useEffect(() => {
     if (!active) { setP(null); return; }
     let alive = true;
     const tick = async () => {
-      try { const r = await getSwitchFetchProgress(romId); if (alive) setP(r?.file_name ? r : null); }
+      try { const r = await ask(romId); if (alive) setP(r?.file_name || r?.state ? r : null); }
       catch { /* the next tick asks again */ }
     };
     const stop = pollEvery(tick, 1000);
@@ -82,7 +82,8 @@ export function useFetchProgress(romId: number, active: boolean): any | null {
 
 export function fetchLabel(p: any | null): string {
   if (!p) return t('game.downloading');
-  return p.state === 'installing' ? t('port.installing') : `${t('game.downloading')} ${p.percent ?? 0}%`;
+  if (p.state === 'installing') return p.percent ? `${t('port.installing')} ${p.percent}%` : t('port.installing');
+  return `${t('game.downloading')} ${p.percent ?? 0}%`;
 }
 
 // The update picker: every update Eden can load, newest first, then the ones

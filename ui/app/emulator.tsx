@@ -6,6 +6,7 @@ import { _broadcastLibRefresh } from "./events";
 import { PlatformIcon, V2SettingsRow, V2Switch } from "./kit";
 import { FaLayerGroup } from "react-icons/fa";
 import { V2 } from "./theme";
+import { hasWord } from "./words";
 // Is there an emulator, is it installing, and does it still point at the right
 // folders.
 //
@@ -268,7 +269,7 @@ export function standaloneFor(status: EmuStatus | null,
   const hay = `${platform || ''} ${slug || ''}`.toLowerCase();
   if (!hay.trim()) return null;
   return status.standalone.find((s) => s.active !== false
-    && s.platforms.some((p) => hay.includes(p))) || null;
+    && s.platforms.some((p) => hasWord(hay, p))) || null;
 }
 
 // ─── Per-platform sync ───────────────────────────────────────────────────────

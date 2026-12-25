@@ -110,7 +110,8 @@ try:
         qr_matrix,
         romm_io_cancellation,
     )
-    from romm_sync_engine import ps3_games
+    from romm_sync_engine import ps3_games, ps3_link
+    from .ps3_add_ons import Ps3AddOns
     from romm_sync_engine import retrodeck_vita3k, vita_games
     from romm_sync_engine import xenia
     SYNC_CORE_AVAILABLE = True
@@ -1298,6 +1299,7 @@ class LudoBackend:
         # base rom_id -> {'file_name', 'percent', 'state'} for the add-on
         # fetch_switch_add_on is downloading for that game.
         self._switch_fetch_state = {}
+        self._ps3_add_ons = Ps3AddOns(self) if SYNC_CORE_AVAILABLE else None
         RomMClient.region_order_source = self._saved_region_order
         RomMClient.language_source = self._saved_language
         logging.info(f"Ludo backend {self._host.version} on host "
@@ -4701,6 +4703,7 @@ class LudoBackend:
                     if not game.get('is_downloaded') or not game.get('local_path'):
                         continue
                     rom_path = Path(game['local_path'])
+                    await asyncio.to_thread(self._ps3_add_ons.forget, game)
                     if rom_path.exists():
                         try:
                             if rom_path.is_file():
@@ -4752,6 +4755,8 @@ class LudoBackend:
                     skipped_count += 1
                     continue
                 rom_path, _dl = _resolve_download_path(download_dir, platform_slug, file_name)
+                await asyncio.to_thread(self._ps3_add_ons.forget, {
+                    'platform_slug': platform_slug, 'local_path': str(rom_path)})
                 if rom_path.exists():
                     try:
                         if rom_path.is_file():
@@ -5924,6 +5929,14 @@ class LudoBackend:
             return False
         return not self._archive_needs_extract(archive)
 
+    def _show_unpacking(self, rom_id, percent):
+        """Show a game's files being unpacked or installed, where its download was."""
+        if rom_id is not None:
+            self._download_progress[rom_id] = {
+                'percent': percent, 'downloaded': 0, 'total': 0, 'speed': 0,
+                'eta': 0, 'state': 'extracting', 'message': 'Extracting…',
+            }
+
     def _maybe_unzip_download(self, dest: Path, rom_id: int = None,
                               platform_slug: str = None) -> Path:
         """Extract a freshly-downloaded archive when its content needs it.
@@ -5956,11 +5969,7 @@ class LudoBackend:
             # 100% while a large disc archive unpacks (can take many seconds). The
             # extractor streams a real percentage via this callback.
             def _on_extract(pct):
-                if rom_id is not None:
-                    self._download_progress[rom_id] = {
-                        'percent': pct, 'downloaded': 0, 'total': 0, 'speed': 0,
-                        'eta': 0, 'state': 'extracting', 'message': 'Extracting…',
-                    }
+                self._show_unpacking(rom_id, pct)
             _on_extract(0)
             folder = dest.with_suffix('')
             # Avoid clobbering an existing same-named folder (e.g. a prior
@@ -6348,7 +6357,10 @@ class LudoBackend:
                 if (g.get('platform_slug') or (g.get('romm_data') or {}).get('platform_slug')) == slug:
                     label = self._platform_name_for(g)
                     break
-            return {'success': True, 'mapping': self._core_mapping(label, slug)}
+            # Picking RPCS3 is also how a "no" to the shared folder is revisited.
+            question = (await self._ps3_link_question({'platform_slug': slug}, again=True)
+                        if core == 'standalone:rpcs3' else {})
+            return {'success': True, 'mapping': self._core_mapping(label, slug), **question}
         except Exception as e:
             logging.error(f"set_core_override error: {e}", exc_info=True)
             return {'success': False, 'message': str(e)}
@@ -9526,6 +9538,16 @@ class LudoBackend:
                 None, mod_packages.recover_before_launch)
             if reason:
                 return None, reason
+        if ps3_games.is_ps3(self._platform_slug_for(g)):
+            rom_id = g.get('rom_id')
+            try:
+                path, why = await asyncio.to_thread(
+                    self._ps3_add_ons.path_to_boot, g, launch_path,
+                    lambda pct: self._show_unpacking(rom_id, pct))
+            finally:
+                self._download_progress.pop(rom_id, None)
+            if why or path != launch_path:
+                return path, why
         archive = Path(launch_path or '')
         if archive.suffix.lower() in ('.zip', '.7z') and archive.is_file():
             # Already unpacked by hand beside the archive: use that, not a copy.
@@ -11926,6 +11948,19 @@ class LudoBackend:
         names.discard(None)
         return names
 
+    def _server_rom(self, rom_id):
+        """What RomM says of a ROM now, its files among it; {} when it can't."""
+        client = self._romm_client
+        if not client or not client.authenticated:
+            return {}
+        try:
+            r = client.session.get(
+                urljoin(client.base_url, f'/api/roms/{rom_id}'), timeout=8)
+            return r.json() if r.status_code == 200 else {}
+        except Exception as e:
+            logging.debug(f"could not read rom {rom_id} on RomM: {e}")
+            return {}
+
     def _switch_server_add_ons(self, rom_id, g, available, local_names):
         """Updates and DLC on the server but not here: {'updates', 'dlc', 'rest'}.
 
@@ -11946,26 +11981,17 @@ class LudoBackend:
                 return
             (out['updates'] if kind == 'update' else out['dlc']).append(entry)
 
-        client = self._romm_client
-        if client and client.authenticated:
-            try:
-                r = client.session.get(
-                    urljoin(client.base_url, f'/api/roms/{rom_id}'), timeout=8)
-                files = (r.json().get('files') or []) if r.status_code == 200 else []
-            except Exception as e:
-                logging.debug(f"could not list files of rom {rom_id}: {e}")
-                files = []
-            for f in files:
-                name = f.get('file_name') or f.get('fs_name') or ''
-                if (f.get('missing_from_fs') or not f.get('id')
-                        or Path(name).suffix.lower() not in switch_content.CONTAINER_EXTS):
-                    continue
-                kind = str(f.get('category') or '').lower()
-                if kind not in ('update', 'dlc'):
-                    kind = (title_ids.switch_content_from_name(name) or {}).get('kind')
-                if kind in ('update', 'dlc'):
-                    add(kind, {'rom_id': rom_id, 'file_id': f['id'], 'file_name': name,
-                               'size': f.get('file_size_bytes') or f.get('size_bytes')})
+        for f in self._server_rom(rom_id).get('files') or []:
+            name = f.get('file_name') or f.get('fs_name') or ''
+            if (f.get('missing_from_fs') or not f.get('id')
+                    or Path(name).suffix.lower() not in switch_content.CONTAINER_EXTS):
+                continue
+            kind = str(f.get('category') or '').lower()
+            if kind not in ('update', 'dlc'):
+                kind = (title_ids.switch_content_from_name(name) or {}).get('kind')
+            if kind in ('update', 'dlc'):
+                add(kind, {'rom_id': rom_id, 'file_id': f['id'], 'file_name': name,
+                           'size': f.get('file_size_bytes') or f.get('size_bytes')})
         for a in available:
             name = a.get('file_name') or ''
             kind = (title_ids.switch_content_from_name(name) or {}).get('kind')
@@ -12226,6 +12252,30 @@ class LudoBackend:
         return {'status': 'ok', 'kind': read['kind'], 'title_id': read.get('title_id'),
                 'version': read.get('version')}
 
+    async def ps3_add_ons(self, rom_id: int):
+        """Updates and DLC of a PS3 game, for the detail page: what is here, on
+        RomM and installed. See Ps3AddOns.state."""
+        try:
+            return await asyncio.to_thread(self._ps3_add_ons.state, rom_id)
+        except Exception as e:
+            logging.error(f"ps3_add_ons error: {e}", exc_info=True)
+            return {'kind': None}
+
+    async def set_ps3_add_ons(self, rom_id: int, version: str = '', dlc: list = None,
+                              replace: bool = False):
+        """Install a PS3 game's update `version` ('' for none) and `dlc`, after
+        fetching what is only on RomM. {'status': 'ok'} or why not."""
+        try:
+            return await asyncio.to_thread(
+                self._ps3_add_ons.apply, rom_id, version or '', dlc or [], bool(replace))
+        except Exception as e:
+            logging.error(f"set_ps3_add_ons error: {e}", exc_info=True)
+            return {'status': 'failed', 'message': str(e)}
+
+    async def ps3_add_ons_progress(self, rom_id: int):
+        """How far set_ps3_add_ons has got for a game; {} when it isn't running."""
+        return self._ps3_add_ons.progress.get(rom_id) or {}
+
     async def close_eden(self):
         """Quit the active Switch emulator so its settings can be changed.
         Returns {'closed'}.
@@ -12422,6 +12472,10 @@ class LudoBackend:
                     # sits undownloaded beside it is not the game they meant.
                     sweep = (self._handle_switch_add_ons(rom_id, final, _on_progress)
                              if ok else None)
+                    # RPCS3 too only knows the updates and DLC it installed.
+                    ps3_fail = (self._ps3_add_ons.install_downloaded(
+                                    rom_id, final, lambda pct: _on_progress({'extracting': pct}))
+                                if ok and ps3_games.is_ps3(platform_slug) else '')
                     # `g` was resolved before the download started, which can be
                     # minutes ago — long enough for the 5-minute library refresh
                     # to have replaced _available_games. Re-resolve now, or a rom
@@ -12557,6 +12611,10 @@ class LudoBackend:
                         noun, why = sweep['decompress_failures'][0]
                         warning = {'title': f"Downloaded, but the {noun} isn't applied",
                                    'body': why}
+                    elif ok and ps3_fail:
+                        warning = {'title': Msg('engine.activity.ps3NotInstalled',
+                                                "Downloaded, but its updates aren't installed"),
+                                   'body': ps3_fail}
                     self._download_progress[rom_id] = {
                         'warning': warning,
                         'percent': 100 if ok else 0, 'downloaded': 0, 'total': 0,
@@ -12748,6 +12806,7 @@ class LudoBackend:
             # strays a re-download would inherit.
             removed_saves = self._delete_saves_for_rom(rom_id)
             self._delete_vita_install(g, target)
+            await asyncio.to_thread(self._ps3_add_ons.forget, g or {})
             # Its Steam shortcut would launch a game that isn't here (#105).
             self._forget_steam_shortcuts([rom_id])
             if not target or not target.exists():
@@ -13213,6 +13272,10 @@ class LudoBackend:
                 launch_path = self._resolve_launch_path(g['local_path'], None, g.get('platform_slug'))
             if not launch_path:
                 return {'success': False, 'message': 'No launchable file found'}
+            # Before updates are installed and saves synced, in the one drive.
+            question = await self._ps3_link_question(g)
+            if question:
+                return {'success': False, **question}
             launch_path, why = await self._ready_to_boot(g, launch_path)
             if why:
                 return {'success': False, 'title': "Can't start this game yet",
@@ -13297,6 +13360,30 @@ class LudoBackend:
             return out
         except Exception as e:
             logging.error(f"launch_game error: {e}", exc_info=True)
+            return {'success': False, 'message': str(e)}
+
+    async def _ps3_link_question(self, g, again=False):
+        """Link the PS3 folders of RetroArch and RPCS3 before a launch, or the
+        question to put to the user first: {'ps3_link': {'conflicts': …}}."""
+        if not ps3_games.is_ps3(self._platform_slug_for(g)):
+            return {}
+        try:
+            ask = await asyncio.to_thread(self._retroarch.ps3_link().check, again)
+        except ps3_link.LinkError as e:
+            # Each emulator then keeps to its own folder, as before.
+            logging.warning(f"[PS3] {e}")
+            return {}
+        return {'ps3_link': ask} if ask else {}
+
+    async def answer_ps3_link(self, accept: bool, choices: dict = None):
+        """Link the PS3 folders of RetroArch and RPCS3, or leave them apart.
+        `choices`: {conflict id: 'own' or 'core'} for the saves that differ."""
+        try:
+            await asyncio.to_thread(
+                lambda: self._retroarch.ps3_link().answer(bool(accept), choices or {}))
+            return {'success': True}
+        except Exception as e:
+            logging.error(f"answer_ps3_link error: {e}")
             return {'success': False, 'message': str(e)}
 
     @staticmethod
@@ -14205,6 +14292,9 @@ class LudoBackend:
             if not launch_path:
                 return {'success': False, 'steam_host': False,
                         'message': 'No launchable file found'}
+            question = await self._ps3_link_question(g)
+            if question:
+                return {'success': False, 'steam_host': False, **question}
             launch_path, why = await self._ready_to_boot(g, launch_path)
             if why:
                 return {'success': False, 'steam_host': False,

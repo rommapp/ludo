@@ -511,7 +511,7 @@ class XboxUnit(_FolderUnit):
 
 
 class Ps3Unit(_FolderUnit):
-    """A PS3 game's savedata folders, from the RPCS3 core or RetroDECK's RPCS3."""
+    """A PS3 game's savedata folders, from the RPCS3 core or an RPCS3 of its own."""
 
     kind = 'ps3'
 
@@ -526,7 +526,8 @@ class Ps3Unit(_FolderUnit):
         base, system = (self.m.__dict__.get('_ps3_held_by', {}).get(self.rom_id),
                         getattr(getattr(self.m.retroarch, 'bios_manager', None),
                                 'system_dir', None))
-        if base and system and Path(base) == Path(system) / ps3_games.CORE_DIR:
+        if base and system and Path(base) == ps3_games.base_of(
+                ps3_games.core_drive(system), self.m.ps3_links()):
             return 'retroarch', (self.m.retroarch.core_library_id(ps3_games.CORE)
                                  or ps3_games.CORE)
         return 'rpcs3', None
@@ -539,9 +540,10 @@ class Ps3Unit(_FolderUnit):
 
     def refuses(self, data, contents):
         found = self.m._disc_game(self.rom_id, 'ps3')
-        title = found[0].title_id.upper() if found else ''
-        tops = {n.split('/', 1)[0].upper() for n in contents}
-        return '' if any(t.startswith(title) for t in tops) else f'no save of {title} in it'
+        if not found:
+            return ''
+        return ('' if self.m._ps3_save_id(self.rom_id, ps3_games.saves_in(data))
+                else f'no save of {found[0].title_id} in it')
 
     def waits(self, names):
         if not self.m._disc_game(self.rom_id, 'ps3'):
