@@ -18,12 +18,15 @@ Asserted here:
   * title ids from meta.xml, from a .wua's root folder or its meta.xml
     (zstd blocks and stored blocks), and from a filename tag.
 """
+import ctypes
+import ctypes.util
 import io
 import struct
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -48,23 +51,20 @@ def write(path, data):
 
 
 def _zstd_compress():
-    """A zstd compressor, or None. Python 3.14 has one built in; CI's 3.11
-    only if backports.zstd or pyzstd happens to be installed."""
-    try:
-        from compression import zstd
-        return zstd.compress
-    except ImportError:
-        pass
-    try:
-        from backports import zstd
-        return zstd.compress
-    except ImportError:
-        pass
-    try:
-        import pyzstd
-        return pyzstd.compress
-    except ImportError:
+    """The system's zstd compressor, the library Ludo falls back to, or None."""
+    lib = ctypes.util.find_library('zstd')
+    if not lib:
         return None
+    lib = ctypes.CDLL(lib)
+    lib.ZSTD_compress.restype = ctypes.c_size_t
+    lib.ZSTD_compress.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+                                  ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int]
+
+    def compress(data):
+        out = ctypes.create_string_buffer(len(data) + 1024)
+        size = lib.ZSTD_compress(out, len(out), data, len(data), 3)
+        return out.raw[:size]
+    return compress
 
 
 def make_wua(path, root_name, meta_xml, compress=True):
@@ -289,8 +289,13 @@ def check_title_ids(tmp):
     if zst:
         zeroed = make_wua(tmp / 'z.wua', '0000000000000000_v0', meta)
         check('wua meta.xml (zstd)', C.title_id_from_rom(zeroed), TID)
+        # Decky 3's Python 3.11 has no zstd module at all.
+        modules = ('compression.zstd', 'backports.zstd', 'pyzstd', 'zstandard')
+        with mock.patch.dict(sys.modules, dict.fromkeys(modules)):
+            check('wua meta.xml (zstd, no Python module)',
+                  C.title_id_from_rom(zeroed), TID)
     else:
-        print('skip wua meta.xml (zstd): no zstd module on this Python')
+        print('skip wua meta.xml (zstd): no libzstd on this system')
     stored = make_wua(tmp / 's.wua', '0000000000000000_v0', meta, compress=False)
     check('wua meta.xml (stored)', C.title_id_from_rom(stored), TID)
     named = make_wua(tmp / 'n.wua', '000500001010ed00_v32', b'<menu/>', compress=zst)
