@@ -605,8 +605,23 @@ def _zstd_decompress(data):
         return pyzstd.decompress(data)
     except ImportError:
         pass
-    import zstandard
-    return zstandard.ZstdDecompressor().decompress(data, max_output_size=_ZAR_BLOCK)
+    try:
+        import zstandard
+        return zstandard.ZstdDecompressor().decompress(data, max_output_size=_ZAR_BLOCK)
+    except ImportError:
+        pass
+    # Decky 3's Python 3.11 has none of these; the system's library does it.
+    import ctypes
+    from . import switch_nsz
+    lib = switch_nsz._zstd()
+    lib.ZSTD_decompress.restype = ctypes.c_size_t
+    lib.ZSTD_decompress.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+                                    ctypes.c_char_p, ctypes.c_size_t]
+    out = ctypes.create_string_buffer(_ZAR_BLOCK)
+    size = lib.ZSTD_decompress(out, _ZAR_BLOCK, data, len(data))
+    if lib.ZSTD_isError(size):
+        raise switch_nsz.DecompressError('damaged zstd block')
+    return out.raw[:size]
 
 
 class _Wua:
