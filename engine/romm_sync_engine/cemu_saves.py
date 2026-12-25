@@ -487,6 +487,51 @@ def restore(zip_path, mlc, title_id, pid, backup_dir=None):
 
 # ── Which game a save belongs to ────────────────────────────────────────────
 
+_GAME_SUFFIXES = ('.wua', '.wux', '.wud', '.rpx')
+_ADD_ON_FOLDERS = ('update', 'updates', 'dlc')
+_ADD_ON_TITLES = ('0005000E', '0005000C')
+
+
+def _is_add_on(folder):
+    """True for an update's or DLC's folder. An update has its own code/*.rpx,
+    so only its place or its title id tells it from the game."""
+    if folder.name.lower() in _ADD_ON_FOLDERS:
+        return True
+    try:
+        title = _title_from_meta((folder / 'meta' / 'meta.xml').read_bytes())
+    except OSError:
+        return False
+    return bool(title) and title[:8] in _ADD_ON_TITLES
+
+
+def game_folder(path, depth=2):
+    """The folder that holds the game itself, inside a downloaded folder.
+
+    Usually ``path``. A game kept with its updates has its archive unpacked
+    into a folder of its own, one level down, and the archive may wrap it in
+    one more.
+    """
+    path = Path(path)
+
+    def find(folder, depth):
+        children = sorted(folder.iterdir())
+        if any(c.is_file() and c.suffix.lower() in _GAME_SUFFIXES
+               or c.is_dir() and c.name.lower() == 'code' for c in children):
+            return folder
+        if depth:
+            for child in children:
+                if child.is_dir() and not _is_add_on(child):
+                    found = find(child, depth - 1)
+                    if found:
+                        return found
+        return None
+
+    try:
+        return find(path, depth) or path
+    except OSError:
+        return path
+
+
 def title_id_from_rom(path):
     """The 16-hex title id of a Wii U game on disk (upper case), or None.
 
@@ -497,6 +542,9 @@ def title_id_from_rom(path):
     path = Path(path)
     try:
         if path.is_dir():
+            inner = game_folder(path)
+            if inner != path:
+                return title_id_from_rom(inner) or title_id_from_name(path.name)
             meta = path / 'meta' / 'meta.xml'
             if meta.is_file():
                 found = _title_from_meta(meta.read_bytes())
