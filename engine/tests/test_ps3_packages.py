@@ -137,6 +137,9 @@ def reading(tmp):
           {'empty.pkg': 'empty', 'text.pkg': 'invalid', 'cut.pkg': 'truncated',
            'psp.pkg': 'platform', 'other.pkg': 'other-game', 'broken.zip': 'archive'})
     check('...and the rest still read', len(found['updates']), 3)
+    check('the version in a name as Sony gives it', [pp.version_in_name(n) for n in (
+        'update/UP4433-BLUS31426_00-MINECRAFTPS30363-A0184-V0100-PE.pkg',
+        'EP0001-BLES00001_00-GAME-A01-V0100.pkg')], ['01.84', ''])
     check('a version in a file name', [pp.version_in_name(n) for n in (
         'GT5 (PAL)_[BCES00569]_02.17.pkg', 'G [v01.05].pkg', 'G 1.05.pkg', 'x.pkg')],
         ['02.17', '01.05', '', ''])

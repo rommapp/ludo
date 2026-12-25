@@ -243,6 +243,10 @@ def scan(game, title_id, tmp):
 
 def version_in_name(name):
     """The version a file name gives an update that isn't here yet, or ''."""
+    # As Sony names them: UP4433-BLUS31426_00-MINECRAFTPS30363-A0184-V0100-PE.pkg
+    sony = re.search(r'-A(\d\d)(\d\d)-V\d{4}(?!\d)', Path(str(name)).name, re.IGNORECASE)
+    if sony:
+        return '.'.join(sony.groups())
     found = _VERSION.findall(Path(str(name)).stem)
     return found[-1] if found else ''
 
