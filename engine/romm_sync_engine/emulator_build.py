@@ -15,8 +15,8 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 # Where flatpak deploys apps: user, system, and system seen from a container.
-_FLATPAK_ROOTS = ('~/.local/share/flatpak', '/var/lib/flatpak',
-                  '/run/host/var/lib/flatpak')
+FLATPAK_ROOTS = ('~/.local/share/flatpak', '/var/lib/flatpak',
+                 '/run/host/var/lib/flatpak')
 # (path, mtime, size, text) of a build -> whether it holds the text. The core
 # page and every status fetch ask, and an AppImage takes a fraction of a second.
 _answers = {}
@@ -70,7 +70,7 @@ def _appimage_holds(appimage, program, text):
 
 def flatpak_binary(app_id, program):
     """``program`` in an installed flatpak, as seen from outside it, or None."""
-    for root in _FLATPAK_ROOTS:
+    for root in FLATPAK_ROOTS:
         # current/active links to the deployed commit, so an update to the
         # flatpak changes the resolved path.
         binary = (Path(root).expanduser() / 'app' / app_id

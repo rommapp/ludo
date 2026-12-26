@@ -57,10 +57,16 @@ def main():
             check('it retries after the wait', boom.call_count, calls + 1)
 
         good = mock.Mock(return_value=mock.Mock(
-            text='2026-01-01 abcd1234 a_libretro.so.zip\n', raise_for_status=lambda: None))
+            text='2026-01-01 abcd1234 a_libretro.so.zip\n', raise_for_status=lambda: None,
+            url='https://x', history=()))
         with mock.patch.object(sync_core.requests, 'get', good):
             check('recovery lists cores', list(ra.list_downloadable_cores(force_refresh=True)), ['a'])
         check('recovery clears the notice', ra.core_index_unavailable(), False)
+        # A captive portal answers everything with its own page.
+        good.return_value.text = '<html>Log in</html>'
+        with mock.patch.object(sync_core.requests, 'get', good):
+            check('a page that is no list', list(ra.list_downloadable_cores(force_refresh=True)), ['a'])
+        check('counts as no answer', ra.core_index_unavailable(), True)
     return 1 if FAILURES else 0
 
 

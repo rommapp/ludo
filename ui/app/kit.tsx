@@ -7,7 +7,7 @@
 // focus.tsx are wired in here once, so a page composes controls rather than
 // re-deriving what a focusable thing has to do.
 
-import { useState, useEffect, useLayoutEffect, useRef, forwardRef, type Ref, ChangeEvent} from "react";
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useRef, forwardRef, type Ref, ChangeEvent} from "react";
 import { t } from "./i18n";
 import { Focusable, TextField, GamepadButton, ModalRoot, useKeyboardBumpers} from "@ludo/host";
 import { V2, fmtBytes, formatEta, formatSpeed } from "./theme";
@@ -938,6 +938,28 @@ function rowA11y(right: any, interactive: boolean): any {
   return interactive ? {} : { role: 'group' };
 }
 
+// Whether the row around it is highlighted, for what sits at the row's end.
+const RowActive = createContext(false);
+
+// What pressing a row does ("Update", "Fix"), at its end. The row is the
+// button: this only says so, and turns white along with the row's highlight.
+// `active` is for a surface that isn't one of the rows here.
+export function RowActionPill({ label, active, busy }: { label: string; active?: boolean; busy?: boolean }) {
+  const inRow = useContext(RowActive);
+  const on = active ?? inRow;
+  return (
+    <span style={{
+      display: 'inline-block', flexShrink: 0, padding: '5px 14px', borderRadius: V2.radiusPill,
+      fontSize: '12px', fontWeight: 700, whiteSpace: 'nowrap',
+      filter: busy ? 'opacity(0.6)' : undefined,
+      background: on ? '#fff' : V2.brand, color: on ? V2.brand : '#fff',
+      border: `1px solid ${on ? '#fff' : V2.brand}`,
+      transform: on ? 'scale(1.06)' : 'none',
+      transition: 'background 0.15s, color 0.15s, transform 0.15s',
+    }}>{label}</span>
+  );
+}
+
 export function V2SettingsRow({ icon, title, subtitle, onClick, right, danger, disabled, bareIcon }:
   { icon?: any; title: any; subtitle?: any; onClick?: () => void; right?: any; danger?: boolean; disabled?: boolean; bareIcon?: boolean }) {
   const { active, highlightHandlers } = useRowHighlight();
@@ -970,7 +992,8 @@ export function V2SettingsRow({ icon, title, subtitle, onClick, right, danger, d
         <div style={{ fontSize: '14px', fontWeight: 600, color: danger ? V2.danger : V2.fg }}>{title}</div>
         {subtitle && <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.35 }}>{subtitle}</div>}
       </div>
-      {right != null && <div style={{ flexShrink: 0 }}>{right}</div>}
+      {right != null && <div style={{ flexShrink: 0 }}>
+        <RowActive.Provider value={active && interactive}>{right}</RowActive.Provider></div>}
     </Focusable>
   );
 }
@@ -1310,7 +1333,8 @@ export function V2CardRow({ icon, title, subtitle, onClick, right, danger, divid
         <div style={{ fontSize: '14px', fontWeight: 600, color: danger ? V2.danger : V2.fg }}>{title}</div>
         {subtitle && <div style={{ fontSize: '12px', color: V2.fgMuted, lineHeight: 1.35 }}>{subtitle}</div>}
       </div>
-      {right != null && <div style={{ flexShrink: 0 }}>{right}</div>}
+      {right != null && <div style={{ flexShrink: 0 }}>
+        <RowActive.Provider value={active && interactive}>{right}</RowActive.Provider></div>}
     </Focusable>
   );
 }

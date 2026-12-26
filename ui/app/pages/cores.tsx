@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { _forceGamepadFocus } from "../shell";
 import { downloadCore, getCoreMappings, getDownloadableCores, setCoreOverride } from "../rpc";
-import { GameActionButton, PlatformIcon, UserMenuRow, V2SearchField, V2SettingsRow, V2SettingsSection, MODAL_SCRIM_INSET} from "../kit";
+import { GameActionButton, PlatformIcon, RowActionPill, UserMenuRow, V2SearchField, V2SettingsRow, V2SettingsSection, MODAL_SCRIM_INSET} from "../kit";
 import { FaCheck, FaChevronLeft, FaChevronRight, FaDownload, FaLayerGroup, FaPuzzlePiece, FaUndo, FaGamepad, FaSync} from "react-icons/fa";
 import { Focusable, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "../toast";
@@ -234,7 +234,7 @@ function NoEmulatorSection({ status }: { status: EmuStatus }) {
         right={install.active
           ? <FaSync size={15} style={{ animation: 'spin 1s linear infinite', color: V2.fgMuted }} />
           : canInstall
-            ? <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>{t('port.install')}</span>
+            ? <RowActionPill label={t('port.install')} />
             : null} />
       {/* Where Ludo can't install, whatever fixes that happens outside Ludo,
           which is exactly what needs a re-check. */}

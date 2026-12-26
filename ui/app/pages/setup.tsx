@@ -8,7 +8,7 @@ import { V2 } from "../theme";
 import { V2Focus } from "../focus";
 import { FaBoxOpen, FaCheck, FaCheckCircle, FaChevronLeft, FaChevronRight, FaDownload, FaExternalLinkAlt, FaGamepad, FaPlay, FaPuzzlePiece, FaSave, FaSync, FaTimes, FaUndo} from "react-icons/fa";
 import { libNavigate } from "../nav";
-import { Bumper, GameActionButton, PairCodeField, V2Segment, V2SettingsRow, V2SettingsSection, V2Switch, V2TextField, UserMenuRow, MODAL_SCRIM_INSET, ScrollFade, V2CardRow} from "../kit";
+import { Bumper, GameActionButton, PairCodeField, RowActionPill, V2Segment, V2SettingsRow, V2SettingsSection, V2Switch, V2TextField, UserMenuRow, MODAL_SCRIM_INSET, ScrollFade, V2CardRow} from "../kit";
 import { _forceGamepadFocus, playSteamSound, useAutoFocus } from "../shell";
 import { V2Bg } from "../media";
 import { V2_FOCUS_STYLE } from "../focus";
@@ -183,7 +183,7 @@ export function FoldersSection() {
         onClick={busy || (owned && !bad) ? undefined
           : () => (bad ? fixStale(bad) : openActions(kind, label, inUse))}
         right={bad
-          ? <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>{t('emu.fix')}</span>
+          ? <RowActionPill label={t('emu.fix')} />
           : owned ? undefined : <FaChevronRight size={12} style={{ color: V2.fgFaint }} />} />
     );
   };
@@ -229,8 +229,7 @@ export function FoldersSection() {
           ? `${exeStale.reason} · ${exeStale.value} · ${t('folders.aToClearAuto')}`
           : `${exeOverride}  ·  ${t('folders.overriding')}`}
         onClick={busy ? undefined : () => (exeStale ? fixStale(exeStale) : write('exe', ''))}
-        right={<span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>
-          {exeStale ? t('emu.fix') : t('folders.clear')}</span>} />
+        right={<RowActionPill label={exeStale ? t('emu.fix') : t('folders.clear')} />} />
     ) : null,
     stale.length > 1 ? (
       <V2CardRow key="all" icon={<FaCheck size={15} />}

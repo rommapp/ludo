@@ -27,7 +27,9 @@ from .owned_tasks import OwnedTasks
 from .save_channels import snapshots_supported
 from . import events as _events
 from . import proc_watch
+from .flatpak_updates import progress_in
 from .i18n_msg import Msg, msg_fields
+from .updates import GITHUB_ANSWER_LASTS, CheckFailed, UpdateFailed, failure, https_only
 from . import libretro_systems
 from . import (cemu_saves, eden_config, emulator_saves, folder_saves, gamecube_saves,
                pcsx2_standalone, play_sessions, ps2_memcard, save_channels,
@@ -1348,6 +1350,8 @@ def ps2_card_by_core(saves, name, core_key):
 
 # How long a failed core list fetch stands before anything asks again.
 BUILDBOT_RETRY_SECONDS = 300
+# Several times the biggest core there is.
+CORE_SIZE_LIMIT = 2 << 30
 
 STANDALONE_EMULATORS = {
     'eden': {
@@ -12690,6 +12694,7 @@ class RetroArchInterface:
         try:
             resp = requests.get(f'{base}/.index-extended', timeout=(5, 20))
             resp.raise_for_status()
+            https_only(resp)
             suffix = f'_libretro{ext}.zip'
             for line in resp.text.splitlines():
                 parts = line.split(None, 2)
@@ -12700,8 +12705,12 @@ class RetroArchInterface:
                 # core installed?" is a plain dict lookup on both sides.
                 cores[fname[:-len(suffix)]] = {'file': fname, 'crc': crc.lower(),
                                                'date': date}
+            if not cores:
+                # A captive portal's page, for one: not "no core exists".
+                raise ValueError('the answer is not a core list')
         except Exception as e:
             print(f"⚠️ Could not fetch libretro core index: {e}")
+            logging.warning(f"libretro core index: {e}")
             self._buildbot_index_failed_at = time.monotonic()
             return self._stale_core_index()
 
@@ -12733,6 +12742,7 @@ class RetroArchInterface:
                                 r'hakux-lr-[\w.]+-{arch}\.tar\.gz'),
     }
     _github_cores = {}      # {core: (monotonic time, entry or None)}
+    _github_unanswered = set()
 
     def _github_core(self, core_name):
         """{'url', 'sha256', 'size', 'date'} of the core in its project's latest
@@ -12754,6 +12764,7 @@ class RetroArchInterface:
             return known[1]
         repo, pattern = self._GITHUB_CORES[core_name]
         entry = None
+        self._github_unanswered.discard(core_name)
         try:
             api = f'https://api.github.com/repos/{repo}'
             answers = []
@@ -12772,7 +12783,20 @@ class RetroArchInterface:
                     break
         except Exception as e:
             print(f"⚠️ {core_name} is not offered for download: {e}")
+            self._github_unanswered.add(core_name)
         self._github_cores[core_name] = (time.monotonic(), entry)
+        return entry
+
+    def github_core_release(self, core_name):
+        """_github_core as of a few minutes ago at most. Raises CheckFailed when
+        GitHub doesn't answer, which isn't the same as no release."""
+        known = self._github_cores.get(core_name)
+        if known and (core_name in self._github_unanswered
+                      or time.monotonic() - known[0] >= GITHUB_ANSWER_LASTS):
+            del self._github_cores[core_name]
+        entry = self._github_core(core_name)
+        if not entry and core_name in self._github_unanswered:
+            raise CheckFailed(f'{core_name}: GitHub did not answer')
         return entry
 
     def core_index_unavailable(self):
@@ -12982,9 +13006,8 @@ class RetroArchInterface:
     # so there are three useful things in it: which step of how many, the
     # percentage of THAT step, and the transfer rate. The step counter matters —
     # RetroArch pulls its runtime first, so a bare percentage runs 0→100 more
-    # than once and looks like the install restarting.
-    _FLATPAK_PCT_RE = re.compile(r'(\d{1,3})%')
-    _FLATPAK_STEP_RE = re.compile(r'(\d+)\s*/\s*(\d+)')
+    # than once and looks like the install restarting. flatpak_updates.progress_in
+    # reads the first two.
     # Rate uses the locale's decimal separator, hence [.,].
     _FLATPAK_RATE_RE = re.compile(r'(\d+(?:[.,]\d+)?\s*[kKMGT]?i?B/s)')
     # A row of the pre-install table, e.g.
@@ -13164,26 +13187,17 @@ class RetroArchInterface:
                     tail.append(line)
                     del tail[:-8]
 
-                    m = self._FLATPAK_PCT_RE.search(line)
-                    step = self._FLATPAK_STEP_RE.search(line)
+                    i, total, pct = progress_in(line)
                     rate = self._FLATPAK_RATE_RE.search(line)
 
-                    if step:
-                        i, total = int(step.group(1)), max(1, int(step.group(2)))
-                        i = min(i, total)
-                        phase = f'Downloading {i} of {total}'
-                    else:
-                        phase = 'Downloading'
+                    phase = f'Downloading {i} of {total}' if total else 'Downloading'
 
-                    pct, done = None, None
-                    if m:
-                        pct = min(100, int(m.group(1)))
-                        if step:
+                    done = None
+                    if pct is not None:
+                        if total:
                             # Fold the step's own percentage into one number that
                             # only ever goes up: finished steps plus this one's
                             # share. Otherwise the bar resets per component.
-                            i, total = int(step.group(1)), max(1, int(step.group(2)))
-                            i = min(i, total)
                             frac = pct / 100
                             if total_bytes and len(step_sizes) == total:
                                 # Weight by real sizes when the probe's ref list
@@ -13266,13 +13280,14 @@ class RetroArchInterface:
                     'reason': 'No writable RetroArch cores directory found'}
         return {'available': True, 'kind': 'ok', 'reason': ''}
 
-    def download_core(self, core_name, progress_callback=None):
+    def download_core(self, core_name, progress_callback=None, before_swap=None):
         """Fetch one core from the libretro buildbot, or its own project's
         releases (_GITHUB_CORES), and install it.
 
         Returns {'success': bool, 'core', 'path'|'message'}. progress_callback
         receives (downloaded_bytes, total_bytes) — total is 0 when the server
-        sends no Content-Length.
+        sends no Content-Length. before_swap receives the path of the core about
+        to be replaced, if there is one.
         """
         support = self.core_download_support()
         if not support['available']:
@@ -13291,6 +13306,8 @@ class RetroArchInterface:
             where = ('from its project right now' if core_name in self._GITHUB_CORES
                      else 'on the libretro buildbot')
             return {'success': False, 'core': core_name,
+                    'why': 'offline' if (core_name in self._GITHUB_CORES
+                                         or self.core_index_unavailable()) else '',
                     'message': f'Core not available {where}: {core_name}'}
 
         dest_dir = self.find_writable_cores_directory()
@@ -13301,26 +13318,35 @@ class RetroArchInterface:
         core_file = f'{core_name}_libretro{ext}'
         final = dest_dir / core_file
         tmp_zip = dest_dir / f'.{core_file}.part'
+        tmp_core = dest_dir / f'.{core_file}.new'
         try:
+            for leftover in (tmp_zip, tmp_core):        # of a shutdown
+                leftover.unlink(missing_ok=True)
             url = github['url'] if github else f"{base}/{entry['file']}"
             with requests.get(url, stream=True, timeout=60) as r:
                 r.raise_for_status()
+                https_only(r)
                 total = int(r.headers.get('Content-Length') or 0)
                 done = 0
-                with open(tmp_zip, 'wb') as fh:
+                with open(tmp_zip, 'xb') as fh:
                     for chunk in r.iter_content(65536):
                         fh.write(chunk)
                         done += len(chunk)
+                        if done > CORE_SIZE_LIMIT:
+                            raise UpdateFailed('damaged', 'the download is too big for a core')
                         if progress_callback:
                             try:
                                 progress_callback(done, total)
                             except Exception:
                                 pass
 
+            # Write beside the target and rename, so a half-written core is
+            # never visible to a launch happening concurrently.
             info = None
             if github:
                 payload, info = self._read_github_core(tmp_zip, github['sha256'],
                                                        f'{core_name}_libretro')
+                tmp_core.write_bytes(payload)
             else:
                 import zipfile
                 with zipfile.ZipFile(tmp_zip) as z:
@@ -13332,15 +13358,19 @@ class RetroArchInterface:
                     if f'{member.CRC:08x}' != entry['crc']:
                         entry = self.list_downloadable_cores(force_refresh=True).get(core_name)
                         if not entry or f'{member.CRC:08x}' != entry['crc']:
-                            raise ValueError('checksum mismatch — download corrupted')
-                    payload = z.read(member)
-
-            # Write beside the target and rename, so a half-written core is
-            # never visible to a launch happening concurrently.
-            tmp_core = dest_dir / f'.{core_file}.new'
-            tmp_core.write_bytes(payload)
+                            raise UpdateFailed('damaged', 'checksum mismatch — download corrupted')
+                    if member.file_size > CORE_SIZE_LIMIT:
+                        raise UpdateFailed('damaged', 'the archive holds more than a core')
+                    # In blocks: MAME's core is over 400 MB. Checks the CRC too.
+                    with z.open(member) as src, open(tmp_core, 'xb') as fh:
+                        shutil.copyfileobj(src, fh, 1 << 20)
+            with open(tmp_core, 'rb+') as fh:
+                os.fsync(fh.fileno())
             if not IS_WINDOWS:
-                tmp_core.chmod(0o755)
+                # A core replaced keeps the rights the user gave it.
+                tmp_core.chmod(final.stat().st_mode & 0o7777 if final.exists() else 0o755)
+            if before_swap and final.exists():
+                before_swap(final)
             os.replace(tmp_core, final)
             if info:
                 # Kept beside the core: no libretro bundle has it.
@@ -13349,9 +13379,9 @@ class RetroArchInterface:
             if github:
                 self._github_cores.pop(core_name, None)     # ask again
             print(f"❌ Core download failed ({core_name}): {e}")
-            return {'success': False, 'core': core_name, 'message': str(e)}
+            return {**failure(e), 'core': core_name}
         finally:
-            for leftover in (tmp_zip, dest_dir / f'.{core_file}.new'):
+            for leftover in (tmp_zip, tmp_core):
                 try:
                     leftover.unlink()
                 except OSError:
@@ -13371,12 +13401,13 @@ class RetroArchInterface:
         """(core, .info or None) as bytes, out of a release's .tar.gz."""
         import tarfile
         if hashlib.sha256(Path(archive).read_bytes()).hexdigest() != sha256:
-            raise ValueError('checksum mismatch — download corrupted')
+            raise UpdateFailed('damaged', 'checksum mismatch — download corrupted')
         found = {}
         with tarfile.open(archive, 'r:gz') as t:
             for m in t:
                 name = m.name.rsplit('/', 1)[-1]
-                if m.isfile() and name in (f'{stem}.so', f'{stem}.info'):
+                if (m.isfile() and m.size <= CORE_SIZE_LIMIT
+                        and name in (f'{stem}.so', f'{stem}.info')):
                     found[name] = t.extractfile(m).read()
         if f'{stem}.so' not in found:
             raise ValueError('archive contains no libretro core')

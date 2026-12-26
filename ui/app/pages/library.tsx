@@ -5,7 +5,7 @@ import { dateLocale, t, tLanguage, useLocale } from "../i18n";
 import { deleteCollectionRoms, getConfig, getMostPlayed, getRecapDue, dismissRecap, playTimeSyncIfDue, getHomeData, getLibraryGames, getLibraryGroups, getResumeStateEnabled, getServiceStatus, repairEmulatorPaths, searchGames, toggleCollectionSync, checkLibraryStale, refreshFromRomm} from "../rpc";
 import { CardRow, CollectionTile, GameTile, PlatformTile, _resumeStatesPref, _setResumeStatesPref, _stateThumbListeners, _stateThumbs, loadStateThumbs, tileElFor} from "../tiles";
 import { _autoFocusFirstRef, _forceGamepadFocus, _gpFocusEl, playSteamSound, returnFocusRomId, setReturnFocusTarget, useAutoFocus } from "../shell";
-import { Bumper, GameActionButton, PickerModal, V2SearchField, useEtaFromPct, Shimmer} from "../kit";
+import { Bumper, GameActionButton, PickerModal, RowActionPill, V2SearchField, useEtaFromPct, Shimmer} from "../kit";
 import { QrCode, useQrPairing } from "../pairing";
 import { V2, fmtPlayTime, formatEta, formatSpeed } from "../theme";
 import { Focusable, GamepadButton, Navigation, host, showModal } from "@ludo/host";
@@ -1248,17 +1248,7 @@ export function StaleLibraryBanner({ status }: { status: any }) {
           {busy ? t('stale.fetching') : t('stale.lastSync')}
         </div>
       </div>
-      <div style={{
-        flexShrink: 0, padding: '5px 14px', borderRadius: V2.radiusPill,
-        fontSize: '12px', fontWeight: 700, whiteSpace: 'nowrap',
-        filter: busy ? 'opacity(0.6)' : undefined,
-        background: focused ? '#fff' : V2.brand, color: focused ? V2.brand : '#fff',
-        border: `1px solid ${focused ? '#fff' : V2.brand}`,
-        transform: focused ? 'scale(1.06)' : 'none',
-        transition: 'background 0.15s, color 0.15s, transform 0.15s',
-      }}>
-        {busy ? t('stale.updating') : t('common.update')}
-      </div>
+      <RowActionPill label={busy ? t('stale.updating') : t('common.update')} active={focused} busy={busy} />
     </Focusable>
   );
 }

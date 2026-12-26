@@ -95,6 +95,35 @@ def _write_json(path, data):
         raise
 
 
+# ── Its settings, across versions ───────────────────────────────────────────
+
+def _settings_files(base):
+    file = Path(base) / 'Config.json'
+    return file, file.with_name('Config.json.ludo-previous')
+
+
+def _settings_version(file):
+    version = _read_json(file, {}).get('version')
+    return version if isinstance(version, int) else 0
+
+
+def keep_settings(base):
+    """Copy the settings of the version just replaced, before the new one
+    first opens and rewrites them its own way."""
+    file, old = _settings_files(base)
+    if file.is_file():
+        shutil.copy2(file, old)
+
+
+def settings_back(base):
+    """The older version is back: give it its settings if it can't read the
+    newer ones, which stay beside them."""
+    file, old = _settings_files(base)
+    if old.is_file() and _settings_version(file) > _settings_version(old):
+        shutil.copy2(file, file.with_name('Config.json.ludo-newer'))
+        os.replace(old, file)
+
+
 # ── Keys and firmware ───────────────────────────────────────────────────────
 
 def key_file(base, name):

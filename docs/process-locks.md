@@ -21,6 +21,11 @@ must not turn them into `blocked_by_other_instance`. Finalizers are a best-effor
 fallback; normal owners explicitly release. Windows kernel cleanup after a
 crash may lag process exit, so crash tests retry acquisition within a deadline.
 
+`emulator_updates.lock`, in the machine's cache, is held for a whole run of
+emulator updates, also while a game puts it on hold, and while a core is
+downloaded from its page. The desktop app and the Decky plugin replace the same
+files; the second to ask is told so.
+
 `OwnedTasks` closes admission on stop and retains the lock until already
 admitted work exits, including exceptions. Reservations happen before thread
 start. Autosync tracks its monitors, startup/upload/session/conflict workers,

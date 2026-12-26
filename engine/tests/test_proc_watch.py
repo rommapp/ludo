@@ -272,6 +272,23 @@ def test_poll_cheap_while_running():
     check('cemu turned zombie = closed', w.poll()['cemu'], False)
 
 
+def test_steam_game():
+    fp = FakeProc()
+    game = ['/home/u/.local/share/Steam/ubuntu12_32/reaper', 'SteamLaunch', 'AppId=620', '--', 'x']
+    fp.add(400, 'reaper', ['reaper', 'something', 'else'])
+    fp.add(401, 'python3', game)
+    check('no Steam game', proc_watch.steam_game_running(), False)
+    fp.add(402, 'reaper', game, state='Z')
+    check('one that has ended', proc_watch.steam_game_running(), False)
+    fp.add(403, 'reaper', game)
+    check('a Steam game', proc_watch.steam_game_running(), True)
+    fp.kill(403)
+    # Ludo as a Steam shortcut: the reaper is above this very process.
+    fp.add(1, 'reaper', game)
+    fp.add(os.getpid(), 'python3')
+    check('Ludo itself started from Steam', proc_watch.steam_game_running(), False)
+
+
 def test_expect_launch():
     fp = FakeProc()
     clock = Clock()
@@ -383,6 +400,7 @@ def main():
         test_same_rules_as_old_check()
         test_cmdline_read_once()
         test_poll_cheap_while_running()
+        test_steam_game()
         test_expect_launch()
         test_monitor_loop()
     finally:

@@ -161,14 +161,14 @@ def test_choice_and_launch(tmp):
 def test_flatpak_command(tmp):
     home = home_in(tmp)
     exe = 'flatpak:net.rpcs3.RPCS3'
-    real_roots = emulator_build._FLATPAK_ROOTS
-    emulator_build._FLATPAK_ROOTS = (str(tmp / 'fp'),)
+    real_roots = emulator_build.FLATPAK_ROOTS
+    emulator_build.FLATPAK_ROOTS = (str(tmp / 'fp'),)
     try:
         check('not installed', r3.usable(exe), False)
         touch(tmp / 'fp/app/net.rpcs3.RPCS3/current/active/files/bin/rpcs3', NEW)
         check('installed and recent', r3.usable(exe), True)
     finally:
-        emulator_build._FLATPAK_ROOTS = real_roots
+        emulator_build.FLATPAK_ROOTS = real_roots
     disk = home / 'disk'
     disk.mkdir()
     link = home / '.var/app/net.rpcs3.RPCS3/config/rpcs3/dev_hdd0'
