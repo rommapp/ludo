@@ -41,6 +41,14 @@ test("there is a locale besides English to check", () => {
   assert.ok(CODES.includes("en") && OTHERS.length > 0, `locales found: ${CODES.join(", ")}`);
 });
 
+// JSON.parse keeps the last of two and drops the other without a word.
+for (const code of CODES) {
+  test(`${code}: no key is there twice`, () => {
+    const keys = [...readFileSync(join(DIR, `${code}.json`), "utf8").matchAll(/^\s*"([^"]+)"\s*:/gm)].map((m) => m[1]);
+    assert.deepEqual(keys.filter((k, i) => keys.indexOf(k) !== i), []);
+  });
+}
+
 for (const code of OTHERS) {
   const dict = read(code);
 
