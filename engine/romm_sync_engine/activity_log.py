@@ -11,6 +11,7 @@ Deck restarts. Bounded to the newest MAX_ENTRIES; oldest drop first.
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -27,31 +28,36 @@ def _file():
 
 _lock = threading.Lock()
 _entries = deque(maxlen=MAX_ENTRIES)
-_loaded = False
+_file_seen = None
 
 
 def _load_locked():
-    global _loaded
-    if _loaded:
-        return
-    _loaded = True
+    """Take what is saved, when it isn't what this one saved: the desktop app
+    and the Decky plugin share the file, and both can be open."""
+    global _file_seen
     try:
         f = _file()
         if f.exists():
+            seen = f.stat().st_mtime_ns
+            if seen == _file_seen:
+                return
+            _file_seen = seen
             data = json.loads(f.read_text())
-            for e in data if isinstance(data, list) else []:
-                if isinstance(e, dict) and e.get('title'):
-                    _entries.append(e)
+            if isinstance(data, list):
+                _entries.clear()
+                _entries.extend(e for e in data if isinstance(e, dict) and e.get('title'))
     except Exception as e:
         logging.debug(f"activity_log load failed: {e}")
 
 
 def _save_locked():
+    global _file_seen
     try:
         f = _file()
-        tmp = f.with_suffix('.json.tmp')
+        tmp = f.with_suffix(f'.json.tmp{os.getpid()}')
         tmp.write_text(json.dumps(list(_entries)))
         tmp.replace(f)
+        _file_seen = f.stat().st_mtime_ns
     except Exception as e:
         logging.debug(f"activity_log save failed: {e}")
 
