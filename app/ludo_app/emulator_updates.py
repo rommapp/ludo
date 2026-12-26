@@ -17,6 +17,7 @@ from romm_sync_engine.flatpak_updates import FlatpakUpdates, system_allowed
 from romm_sync_engine.i18n_msg import Msg, msg_fields
 from romm_sync_engine.paths import app_id, machine_cache_dir
 from romm_sync_engine.process_lock import ProcessLock
+from romm_sync_engine.standalone_updates import StandaloneUpdates
 from romm_sync_engine.sync_core import _record_activity, push_notification
 from romm_sync_engine.updates import CheckFailed, Interrupted, failure
 
@@ -154,7 +155,8 @@ class EmulatorUpdates:
         ra = self._backend._retroarch
         if not ra:
             return []
-        return [FlatpakUpdates(ra._host_subprocess_env()),
+        env = ra._host_subprocess_env()
+        return [FlatpakUpdates(env), StandaloneUpdates(ra.settings, env),
                 CoreUpdates(ra, self._downloaded_games())]
 
     def _downloaded_games(self):

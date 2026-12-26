@@ -564,7 +564,7 @@ def test_the_page_asks_for_a_check(env):
 def test_the_real_sources_can_be_built(env, monkeypatch):
     env.b._retroarch = SimpleNamespace(settings=env.b._settings, _host_subprocess_env=lambda: {})
     u = emulator_updates.EmulatorUpdates(env.b)
-    assert {s.group for s in u._sources()} == {'apps', 'cores'}
+    assert {s.group for s in u._sources()} == {'apps', 'standalone', 'cores'}
 
 
 def test_a_core_is_not_downloaded_during_a_run(env):

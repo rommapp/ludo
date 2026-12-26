@@ -14,14 +14,24 @@ nothing.
 
 Ludo holds credentials for **your own** RomM server, and moves ROMs, saves and
 firmware between that server and your machine. It has no cloud service, no
-telemetry, and no backend of its own: every request goes to the server you
-pointed it at.
+telemetry, and no backend of its own. Beyond the server you pointed it at, it
+only asks for software where that software is published: its own releases, and
+the emulators and cores below, which it looks for once a day unless you turn
+that off.
 
 The parts worth a careful look, if you're auditing:
 
 - **RomM credentials** — `SettingsManager` in `engine/romm_sync_engine/sync_core.py`.
 - **The update mechanism** — Ludo updates itself in place from GitHub releases
   (`select_release`, and `apply_appimage_update` in `decky_plugin/main.py`).
+- **Emulator updates** — `core_updates.py`, `flatpak_updates.py` and
+  `standalone_updates.py` replace RetroArch cores and emulators with what their
+  own projects publish: the libretro buildbot (CRC32 only), flatpak remotes,
+  GitHub releases (SHA-256), the zsync address an AppImage names in its header
+  (SHA-1), and Ryujinx's site, which gives only a size. A checksum comes from
+  the same place as its file, so it proves the download is whole, not who made
+  it: that rests on HTTPS, which no redirect may leave. flatpak vouches for its
+  own, and an update can bring new permissions. The replaced version isn't kept.
 - **Switch keys and firmware** — `prod.keys` / `title.keys` handling in
   `emulator_saves.py` and `bios_manager.py`.
 - **The local HTTP backend** — `desktop/backend/server.py` binds a random high
