@@ -80,7 +80,7 @@ describe("PS3 updates & DLC", { skip: SKIP }, () => {
       await until(() => asked, (a) => a.length > 0);
       assert.deepEqual(asked, [[asked[0]?.[0], "02.16", ["CAR", "dlc/Track"], false]],
         "one without its licence is not in 'all'");
-      await until(text, has("Version 02.16 was installed without Ludo"));
+      await until(text, has("Version 02.16 was installed outside Ludo"));
       await press("Replace it");
       await until(() => asked, (a) => a.length > 1);
       assert.deepEqual(asked[1].slice(1), ["02.16", ["CAR", "dlc/Track"], true]);
