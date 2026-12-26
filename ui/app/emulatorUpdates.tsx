@@ -1,7 +1,10 @@
 import { cloneElement, useEffect, useRef, useState } from "react";
 import { FaBell, FaChevronDown, FaChevronUp, FaDownload, FaPuzzlePiece, FaSync } from "react-icons/fa";
 import { dateLocale, t, tMsg } from "./i18n";
-import { EmulatorUpdate, EmulatorUpdatesState, emulatorUpdates, setEmulatorUpdateCheck, updateEmulators } from "./rpc";
+import {
+  EmulatorUpdate, EmulatorUpdatesState, emulatorUpdates, forgetPreviousVersion, rollbackEmulator,
+  setEmulatorUpdateCheck, updateEmulators,
+} from "./rpc";
 import { V2CardRow, V2SettingsSection, V2Switch } from "./kit";
 import { loadEmulatorStatus } from "./emulator";
 import { pollEvery } from "./poll";
@@ -16,7 +19,8 @@ import { V2, fmtAgo, fmtBytes } from "./theme";
 export type EmulatorUpdates = {
   /** null until the backend has answered once. */
   state: EmulatorUpdatesState | null;
-  /** The updates that can be installed from here. */
+  /** The updates to install with the rest: not those of the desktop only, nor
+   *  a version the user went back from. */
   ready: EmulatorUpdate[];
   looking: boolean;
   /** Why the last run was not started, or ''. Said on the page: a toast would
@@ -24,6 +28,8 @@ export type EmulatorUpdates = {
   refused: string;
   look: () => void;
   install: (ids: string[]) => void;
+  goBack: (id: string) => void;
+  forget: (id: string) => void;
   setAuto: (on: boolean) => void;
 };
 
@@ -73,13 +79,21 @@ export function useEmulatorUpdates(): EmulatorUpdates {
     return pollEvery(() => read(false), 1000);
   }, [running]);
 
-  const install = async (ids: string[]) => {
+  const begin = async (call: Promise<{ success: boolean; reason?: string }>, notStarted: string) => {
     setRefused('');
-    const r = await updateEmulators(ids).catch(() => null);
+    const r = await call.catch(() => null);
     if (alive.current && !r?.success && r?.reason !== 'busy') {
       setRefused(r?.reason === 'playing' ? t('emuUpdates.closeGame')
-        : r?.reason === 'elsewhere' ? t('emuUpdates.elsewhere') : t('emuUpdates.notStarted'));
+        : r?.reason === 'elsewhere' ? t('emuUpdates.elsewhere') : notStarted);
     }
+    read(false);
+  };
+  const install = (ids: string[]) => begin(updateEmulators(ids), t('emuUpdates.notStarted'));
+  const goBack = (id: string) => begin(rollbackEmulator(id), t('emuUpdates.goBackNotStarted'));
+  const forget = async (id: string) => {
+    setRefused('');
+    const r = await forgetPreviousVersion(id).catch(() => null);
+    if (alive.current && !r?.success) setRefused(t('emuUpdates.elsewhere'));
     read(false);
   };
 
@@ -89,8 +103,8 @@ export function useEmulatorUpdates(): EmulatorUpdates {
     if (!r?.success) read(false);
   };
 
-  const ready = (state?.items || []).filter((u) => !u.desktop_only);
-  return { state, ready, looking, refused, look, install, setAuto };
+  const ready = (state?.items || []).filter(isReady);
+  return { state, ready, looking, refused, look, install, goBack, forget, setAuto };
 }
 
 /** Keeps the pad where it is in a list whose rows go once updated: on the row
@@ -116,10 +130,23 @@ function useFocusKept(keys: string) {
   return list;
 }
 
+const isReady = (u: EmulatorUpdate) => !u.desktop_only && !u.held;
 const isCore = (u: EmulatorUpdate) => u.group === 'cores';
 // Builds without a version are told by their day, which comes as 2026-12-25.
-const withDates = (versions: string) => versions.replace(/\b\d{4}-\d\d-\d\d\b/g, (day) =>
+export const withDates = (versions: string) => versions.replace(/\b\d{4}-\d\d-\d\d\b/g, (day) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString(dateLocale(), { timeZone: 'UTC' }));
+
+/** Where a run is, in a few words. */
+export const runProgress = (run: EmulatorUpdatesState['run']) => (run.waiting ? t('emuUpdates.waiting') : [
+  // Flatpak's percent covers the installation too, and comes without a size.
+  run.percent != null ? (run.bytes_total ? t('emuUpdates.downloading', { percent: run.percent }) : `${run.percent}%`)
+    : run.bytes_total ? t('emuUpdates.installing') : t('emuUpdates.preparing'),
+  run.bytes_total ? `${fmtBytes(run.bytes_done)} / ${fmtBytes(run.bytes_total)}` : '',
+].filter(Boolean).join(' · '));
+
+/** What failed in the last run, by id. */
+export const failures = (run?: EmulatorUpdatesState['run']) =>
+  new Map((run?.failed || []).map((f) => [f.id, tMsg(f.message_key, undefined, f.message)]));
 
 export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }) {
   const { state, looking, refused, look, install, setAuto } = updates;
@@ -127,17 +154,14 @@ export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }
   const items = state?.items || [];
   const run = state?.run;
   const cores = items.filter(isCore);
-  const failed = new Map((run?.failed || []).map((f) => [f.id, tMsg(f.message_key, undefined, f.message)]));
+  // Going back is told by its own section.
+  const updating = !!run?.active && !run.back;
+  const failed = failures(run?.back ? undefined : run);
 
-  const progress = !run ? '' : run.waiting ? t('emuUpdates.waiting') : [
-    // Flatpak's percent covers the installation too, and comes without a size.
-    run.percent != null ? (run.bytes_total ? t('emuUpdates.downloading', { percent: run.percent }) : `${run.percent}%`)
-      : run.bytes_total ? t('emuUpdates.installing') : t('emuUpdates.preparing'),
-    run.bytes_total ? `${fmtBytes(run.bytes_done)} / ${fmtBytes(run.bytes_total)}` : '',
-  ].filter(Boolean).join(' · ');
+  const progress = run ? runProgress(run) : '';
 
   const updateRow = (u: EmulatorUpdate) => {
-    const now = !!run?.active && run.id === u.id;
+    const now = updating && run?.id === u.id;
     const idle = !run?.active && !u.desktop_only;
     const error = failed.get(u.id);
     const versions = withDates(u.current ? `${u.current} → ${u.latest}` : u.latest);
@@ -150,6 +174,7 @@ export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }
           : <>
               <div style={{ overflowWrap: 'anywhere' }}>{[versions, u.size ? fmtBytes(u.size) : ''].filter(Boolean).join(' · ')}</div>
               {error && <div>{`${t('folders.couldNotUpdate')} · ${error}`}</div>}
+              {u.held && <div>{t('emuUpdates.held')}</div>}
               {u.desktop_only && <div>{t('emuUpdates.system')}</div>}
               {u.open_after && <div>{t('emuUpdates.openAfter', { name: u.name })}</div>}
             </>}
@@ -163,7 +188,7 @@ export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }
   const rows: any[] = items.filter((u) => !isCore(u)).map(updateRow);
   if (cores.length) {
     // Often dozens at once: one row for the lot, opened to pick among them.
-    const inCores = !!run?.active && cores.some((c) => c.id === run.id);
+    const inCores = updating && cores.some((c) => c.id === run.id);
     const lost = inCores ? 0 : cores.filter((c) => failed.has(c.id)).length;
     rows.push(
       <V2CardRow key="cores" danger={lost > 0} icon={<FaPuzzlePiece size={14} />}
@@ -175,11 +200,12 @@ export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }
           : <FaChevronDown size={12} style={{ color: V2.fgFaint }} />} />
     );
     if (coresOpen) {
-      if (cores.length > 1 && cores.length < items.length) {
+      const picked = cores.filter(isReady);
+      if (picked.length > 1 && cores.length < items.length) {
         rows.push(
           <V2CardRow key="all-cores" icon={<FaDownload size={14} />} focusable
             title={t('emuUpdates.allCores')}
-            onClick={run?.active ? undefined : () => install(cores.map((c) => c.id))} />
+            onClick={run?.active ? undefined : () => install(picked.map((c) => c.id))} />
         );
       }
       rows.push(...cores.map(updateRow));

@@ -3,7 +3,8 @@
 One place that knows what can be updated, looks once a day, tells the user, and
 installs what they pick, one at a time in the background. What is newer and how
 it is installed is each source's business (romm_sync_engine.core_updates and
-its siblings): an object with ``group``, ``check()`` and ``update()``.
+its siblings), and so is going back to the version before: see
+romm_sync_engine.updates.
 """
 import json
 import logging
@@ -11,9 +12,9 @@ import os
 import threading
 import time
 
-from romm_sync_engine import proc_watch
+from romm_sync_engine import crashes, previous, proc_watch
 from romm_sync_engine.core_updates import CoreUpdates
-from romm_sync_engine.flatpak_updates import FlatpakUpdates, system_allowed
+from romm_sync_engine.flatpak_updates import RETROARCH, FlatpakUpdates, system_allowed
 from romm_sync_engine.i18n_msg import Msg, msg_fields
 from romm_sync_engine.paths import app_id, machine_cache_dir
 from romm_sync_engine.process_lock import ProcessLock
@@ -28,6 +29,8 @@ FIRST_CHECK_AFTER = 120
 RETRY_AFTER = 3600
 # Many of these are nightly builds: without this, every day brings a toast.
 ANNOUNCE_AGAIN = 7 * 24 * 3600
+# How often to look whether the game that was open has closed.
+CLOSED_POLL = 15
 # How often a run on hold looks whether the game is still open.
 GAME_POLL = 5
 # Seconds before trying again without a network, for a whole run.
@@ -48,9 +51,16 @@ WHY = {
                                 'the details are in ~/.config/ludo/debug.log'),
 }
 
+NO_OLDER = Msg('emuUpdates.noOlder', 'The older version is no longer there')
+
 IDLE = {'active': False, 'id': '', 'name': '', 'percent': None,
         'bytes_done': 0, 'bytes_total': 0, 'position': 0, 'count': 0,
-        'failed': [], 'waiting': False}
+        'failed': [], 'waiting': False,
+        'back': False}      # to the version before
+
+
+def _why(code, back):
+    return NO_OLDER if back and code == 'gone' else WHY.get(code, WHY[''])
 
 
 def _is_core(item):
@@ -101,6 +111,8 @@ class EmulatorUpdates:
         self._game_checked_at = 0
         self._failed_groups = []
         self._stopping = threading.Event()
+        self._previous = []
+        self._crashes_since = time.time()
         self._complete = False      # did the last check reach everything?
         self._misses, self._tried_at = 0, 0     # checks in a row that didn't
         self._system_allowed = None
@@ -220,8 +232,11 @@ class EmulatorUpdates:
             gone = listed - {i['id'] for i in self.items}
             kept += [i for i in self.items
                      if i['group'] in failed and i['group'] not in found]
+            # Gone back from while this looked: still on offer.
+            left = [i for i in self.items if i.get('held') and i['id'] not in listed]
+            gone |= {i['id'] for i in left}
             self.items = [i for i in [i for g in found.values() for i in g] + kept
-                          if i['id'] not in gone]
+                          if i['id'] not in gone] + left
             self._failed_groups = failed
             if not self.run['active']:
                 self.run['failed'] = []     # as old as the list they were on
@@ -249,13 +264,93 @@ class EmulatorUpdates:
         with self._lock:
             self._load()
         desktop_only = self._desktop_only()
+        if not self.run['active']:
+            self.previous()
         with self._lock:
-            return {'success': True,
+            return {'success': True, 'previous': list(self._previous),
                     'items': [{**i, 'desktop_only': i['id'] in desktop_only}
                               for i in self.items],
                     'checked_at': self.checked_at, 'stale': self._due(),
                     'failed_groups': list(self._failed_groups),
                     'auto_check': self.auto_check(), 'run': dict(self.run)}
+
+    # ── The version before ───────────────────────────────────────────────────
+
+    def previous(self):
+        """What can go back to the version its last update replaced."""
+        found = []
+        try:
+            sources = self._sources()
+        except Exception as e:
+            logging.error(f"[EMU-UPDATE] older versions: {e}", exc_info=True)
+            sources = []
+        for source in sources:
+            try:
+                found += source.rollbacks()
+            except Exception as e:
+                logging.error(f"[EMU-UPDATE] {source.group}, older versions: {e}", exc_info=True)
+        for item in found:
+            if _is_core(item):
+                item['name'] = self._backend.core_label(item['name'])
+            item['crashed'] = bool(previous.notes(item['id']).get('told'))
+        self._previous = found
+        return found
+
+    def forget(self, id_):
+        """Delete that older version; False when an update is running."""
+        lock = None if self.run['active'] else self.exclusive()
+        if not lock:
+            return False
+        try:
+            item = next((i for i in self.previous() if i['id'] == id_), None)
+            for source in self._sources():
+                if item and source.group == item['group']:
+                    source.forget(item)
+                    logging.info(f"[EMU-UPDATE] {id_}: older version deleted")
+        finally:
+            lock.release()
+        return True
+
+    def tell_crashes(self):
+        """A toast when something that can go back crashed since the last look,
+        once per version: some emulators crash each time they close."""
+        began, older = time.time(), {i['id']: i for i in self.previous()}
+        if older and not self.run['active']:
+            for kind, core, at in crashes.since(self._crashes_since,
+                                            self._backend._retroarch._host_subprocess_env()):
+                ids = ([f'core:{core}', f'flatpak:{RETROARCH}'] if kind == 'retroarch'
+                       else [f'standalone:{kind}', *(['standalone:armsx2'] if kind == 'pcsx2' else [])])
+                item = next((older[i] for i in ids if i in older), None)
+                # One from before the update was the older version's.
+                if not item or item['crashed'] or at < item['since']:
+                    continue
+                item['crashed'] = True
+                logging.info(f"[EMU-UPDATE] {item['id']} crashed: told it can go back")
+                previous.note(item['id'], **{**previous.notes(item['id']), 'told': True})
+                title = Msg('engine.toast.emulatorCrashed', f"{item['name']} crashed",
+                            name=item['name'])
+                body = Msg('engine.toast.canGoBack', 'If it happens again, go back to the older '
+                           'version in Settings ▸ Emulators')
+                _record_activity('error', title, body)
+                push_notification('emulator_updates', title, body,
+                                  action={'kind': 'emulator_updates'})
+        # A big program's record takes a while to be written.
+        self._crashes_since = began - 60
+
+    def watch_crashes(self, stop):
+        """Look after each game until ``stop``, and now and then for those
+        auto-sync, which can be off, didn't see."""
+        was_playing, looked = False, time.monotonic()
+        while not stop.wait(CLOSED_POLL):
+            playing = bool(getattr(self._backend._auto_sync, 'game_running', False))
+            closed, was_playing = was_playing and not playing, playing
+            if playing or not closed and time.monotonic() - looked < 600:
+                continue
+            looked = time.monotonic()
+            try:
+                self.tell_crashes()
+            except Exception as e:
+                logging.error(f"[EMU-UPDATE] looking for crashes: {e}", exc_info=True)
 
     # ── Once a day ───────────────────────────────────────────────────────────
 
@@ -324,7 +419,8 @@ class EmulatorUpdates:
             self._load()
             # Nor marked as told: the desktop's own reads the same list.
             ours = [i for i in self.items if i['id'] not in desktop_only]
-            due = [i for i in ours if not self._announced_lately(i['id'], now)]
+            due = [i for i in ours if not i.get('held')
+                   and not self._announced_lately(i['id'], now)]
             if not due:
                 return
             self._mark_announced(ours, now)
@@ -349,9 +445,10 @@ class EmulatorUpdates:
 
     # ── Installing ───────────────────────────────────────────────────────────
 
-    def start(self, ids):
-        """Install these updates in the background; state() tells how far."""
-        reason = self._start(ids)
+    def start(self, ids, back=False):
+        """Install these updates in the background; state() tells how far. With
+        ``back``, the versions from before their last update instead."""
+        reason = self._start(ids, back)
         if reason:
             logging.info(f"[EMU-UPDATE] {', '.join(ids or [])} not started: {reason}")
             return {'success': False, 'reason': reason}
@@ -366,8 +463,9 @@ class EmulatorUpdates:
         lock = ProcessLock(machine_cache_dir() / 'emulator_updates.lock')
         return lock if lock.acquire() else None
 
-    def _start(self, ids):
+    def _start(self, ids, back):
         """Why not, or ''."""
+        older = self.previous() if back and not self.run['active'] else []
         with self._lock:
             self._load()
             if self.run['active']:
@@ -375,13 +473,14 @@ class EmulatorUpdates:
             if self._playing():
                 return 'playing'
             wanted = set(ids or [])
-            todo = [i for i in self.items if i['id'] in wanted]
+            todo = [i for i in (older if back else self.items) if i['id'] in wanted]
             if not todo:
                 return 'nothing'
             lock = self.exclusive()
             if not lock:
                 return 'elsewhere'
-            self.run = {**IDLE, 'failed': [], 'active': True, 'count': len(todo)}
+            self.run = {**IDLE, 'failed': [], 'active': True, 'count': len(todo),
+                        'back': back}
         try:
             threading.Thread(target=self._install, args=(todo, lock), daemon=True,
                              name='emulator-updates').start()
@@ -392,11 +491,11 @@ class EmulatorUpdates:
         return ''
 
     def _install(self, todo, lock):
-        done, failed = [], self.run['failed']
+        done, failed, back = [], self.run['failed'], self.run['back']
         new_done, new_failed = [], []       # not in Recent Activity yet
 
         def write_down():
-            for title, body, bad in self._outcome(new_done, new_failed):
+            for title, body, bad in self._outcome(new_done, new_failed, back):
                 _record_activity('error' if bad else 'emulator_update', title, body)
             new_done.clear()
             new_failed.clear()
@@ -425,17 +524,20 @@ class EmulatorUpdates:
                                  f"{time.monotonic() - began:.1f} s")
                     done.append(item)
                     new_done.append(item)
-                    self._drop(item)
+                    if back:
+                        self._went_back(item)
+                    else:
+                        self._drop(item)
                 else:
                     logging.warning(f"[EMU-UPDATE] {_for_log(item)}: failed, "
                                     f"{r['why'] or 'unknown'}: {r['message']}")
-                    why = WHY.get(r['why'], WHY[''])
+                    why = _why(r['why'], back)
                     entry = {'id': item['id'], 'group': item['group'], 'name': item['name'],
                              'why': r['why'], 'message': str(why), **msg_fields('message', why)}
                     new_failed.append(entry)
                     with self._lock:
                         failed.append(entry)
-                    if r['why'] == 'gone':
+                    if r['why'] == 'gone' and not back:
                         self._drop(item)
                 # At once, for a shutdown to lose nothing. The cores share a
                 # row: there can be dozens, and the feed keeps only ten.
@@ -454,7 +556,7 @@ class EmulatorUpdates:
         self._wait_for_game()
         if self._stopping.is_set():
             return
-        for title, body, bad in self._outcome(done, failed):
+        for title, body, bad in self._outcome(done, failed, back):
             push_notification('emulator_updates', title, body, critical=bad,
                               action={'kind': 'emulator_updates'})
 
@@ -469,7 +571,8 @@ class EmulatorUpdates:
             if self._stopping.is_set():
                 return failure('Ludo is closing')
             try:
-                r = sources[item['group']].update(item, self._progress)
+                source = sources[item['group']]
+                r = (source.rollback if self.run['back'] else source.update)(item, self._progress)
             except Interrupted:
                 logging.info(f"[EMU-UPDATE] {item['id']} interrupted")
                 continue
@@ -490,6 +593,19 @@ class EmulatorUpdates:
         with self._lock:
             self._load()
             self.items = [i for i in self.items if i['id'] != item['id']]
+            self._save()
+
+    def _went_back(self, item):
+        """Its newer version is on offer again, only not pressed on the user:
+        that is for the next one."""
+        with self._lock:
+            self._load()
+            listed = next((i for i in self.items if i['id'] == item['id']), None)
+            if listed:
+                listed['current'] = item['latest']
+            else:
+                self.items.append({**item, 'current': item['latest'], 'latest': item['current'],
+                                   'held': True})
             self._save()
 
     def _step(self, **values):
@@ -519,8 +635,14 @@ class EmulatorUpdates:
                 raise Interrupted
         self._step(percent=percent, bytes_done=done, bytes_total=total)
 
-    def _outcome(self, done, failed):
+    def _outcome(self, done, failed, back=False):
         """What a run did, as (title, text, whether it is bad news)."""
+        if back:        # one at a time
+            return ([(Msg('engine.toast.wentBack', f"{i['name']}: older version back",
+                          name=i['name']), _versions(i), False) for i in done]
+                    + [(Msg('engine.toast.goBackFailed', f"{f['name']} could not go back to its "
+                            'older version', name=f['name']), _why(f['why'], back), True)
+                       for f in failed])
         messages = []
         if len(done) == 1:
             i = done[0]

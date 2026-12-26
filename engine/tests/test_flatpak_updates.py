@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from romm_sync_engine import flatpak_updates  # noqa: E402
+from romm_sync_engine import flatpak_updates, previous  # noqa: E402
 from romm_sync_engine.updates import CheckFailed, Interrupted  # noqa: E402
 
 FAILURES = []
@@ -69,7 +69,8 @@ elif args[0] == 'update':
         time.sleep(30)
     if s['fails']:
         print('\nError: Not enough disk space to complete this operation\nerror: There were one or more errors'); json.dump(s, open(file, 'w')); sys.exit(1)
-    s['here'][app]['Commit'] = s['there'][app]['Commit']
+    to = next((a[9:] for a in args if a.startswith('--commit=')), '')
+    s['here'][app].update(s['there'][app], **(s['old'] if to else {}))
     if s['child']:
         import subprocess
         subprocess.Popen(['sleep', '8'])       # keeps the output open
@@ -102,9 +103,11 @@ def main():
             s = {'here': {DECK: app('aaa', '0.10.9b')},
                  'there': {DECK: app('bbb', '0.10.10b', **{'Download Size': '2.6 GB'})},
                  'masked': [], 'down': False, 'fails': False, 'holds': False, 'mute': False, 'calls': [],
-                 'lost': False, 'updated': False, 'child': False, 'slow': False}
+                 'lost': False, 'updated': False, 'child': False, 'slow': False,
+                 'old': app('aaa', '0.10.9b')}
             s.update(changes)
             state.write_text(json.dumps(s))
+        previous.machine_cache_dir = lambda: root / 'cache'
         put()
         updates = flatpak_updates.FlatpakUpdates({**os.environ, 'STATE': str(state)})
 
@@ -224,6 +227,39 @@ def main():
             check('neither', real_scope('x.y.A'), None)
         with mock.patch.object(flatpak_updates.shutil, 'which', lambda *a, **k: None):
             check('no flatpak command: nothing, not a failure', updates.check(), [])
+
+        # ── back to the version before ──
+        put()
+        updates.update(item, steps.append)
+        check('RetroDECK moves its files: no way back', updates.rollbacks(), [])
+        flatpak, id_ = updates._flatpak, 'standalone:x'
+        put()
+        flatpak.update(DECK, steps.append, id_)
+        old = flatpak.rollback_of(DECK, id_)
+        check('since when', 0 <= time.time() - old.pop('since') < 60, True)
+        check('what to go back to', old, {'current': '0.10.10b', 'latest': '0.10.9b', 'size': 0})
+        put(here={DECK: app('bbb', '0.10.9b', '2026-12-01 00:00:00 +0000')})
+        check('the same one packaged again: the days', [
+            flatpak.rollback_of(DECK, id_)[k] for k in ('current', 'latest')],
+              ['0.10.9b (2026-12-01)', '0.10.9b (2026-10-03)'])
+        put(here={DECK: app('bbb', '0.10.10b')}, down=True)
+        check('offline', flatpak.rollback(DECK, id_, steps.append)['success'], False)
+        check('it is still there to go back to', bool(flatpak.rollback_of(DECK, id_)), True)
+        put(here={DECK: app('bbb', '0.10.10b')})
+        check('back', flatpak.rollback(DECK, id_, steps.append), {'success': True})
+        check('by its commit', json.loads(state.read_text())['calls'][-2],
+              ['update', '--user', '-y', '--app', '--commit=aaa', DECK])
+        check('only once', (flatpak.rollback_of(DECK, id_),
+                            flatpak.rollback(DECK, id_, steps.append)['why']), (None, 'gone'))
+        check('the one left is marked', flatpak.newer(DECK, id_).get('held'), True)
+        s = json.loads(state.read_text())
+        put(here=s['here'], there={DECK: app('ccc', '0.10.11b')})
+        check('the next one is not', flatpak.newer(DECK, id_).get('held'), None)
+        put()
+        with mock.patch.object(flatpak_updates, 'scope', lambda a: '--system'), \
+                mock.patch.object(flatpak_updates, 'system_allowed', lambda e: True):
+            flatpak.update(DECK, steps.append, id_)
+            check('not for the whole system, which takes root', flatpak.rollback_of(DECK, id_), None)
 
         put(holds=True)
 

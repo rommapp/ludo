@@ -119,6 +119,75 @@ describe("Emulator updates", { skip: SKIP }, () => {
     });
   });
 
+  test("back to the older version, or delete it", () => onPage(base, async (r, picks) => {
+    const calls = [];
+    for (const rpc of ["rollback_emulator", "forget_previous_version"]) {
+      await r.page.route(`**/api/${rpc}`, (route) => {
+        calls.push([rpc, route.request().postDataJSON().args[0]]);
+        return route.fulfill({ contentType: "application/json", body: JSON.stringify({ result: { success: true } }) });
+      });
+    }
+    await row(r, "Older version: v2.9.251").filter({ hasText: "Crashed since its update" }).click();
+    await r.page.getByText("Your saves and settings stay").waitFor();
+    await r.page.getByText("Go back to v2.9.251").click();
+    await row(r, "fceumm").click();
+    await r.page.getByText("Delete the older version (").click();
+    assert.equal(calls.length, 1, "deleted at the first press");
+    await r.page.getByText("Confirm delete").click();
+    await sent(calls, [["rollback_emulator", "standalone:pcsx2"], ["forget_previous_version", "core:fceumm"]]);
+    assert.deepEqual(picks, []);
+  }));
+
+  test("Ryujinx's settings are warned about; a delete refused is told", () => onPage({ ...base, previous: [
+    { ...base.previous[0], id: "standalone:ryujinx", name: "Ryujinx" }] }, async (r) => {
+    await r.page.route("**/api/forget_previous_version", (route) => route.fulfill({
+      contentType: "application/json", body: JSON.stringify({ result: { success: false } }) }));
+    await row(r, "Older version: v2.9.251").click();
+    await r.page.getByText("Ryujinx may return to the settings").waitFor();
+    await r.page.getByText("Delete the older version (").click();
+    await r.page.getByText("Confirm delete").click();
+    await r.page.getByText("already running in the other Ludo").waitFor();
+  }));
+
+  test("the pad reaches it and picks", () => onPage(base, async (r) => {
+    const calls = [];
+    await r.page.route("**/api/rollback_emulator", (route) => {
+      calls.push(route.request().postDataJSON().args[0]);
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ result: { success: true } }) });
+    });
+    for (let i = 0; i < 12 && !(await focused(r)).includes("v2.9.251"); i++) {
+      await r.page.keyboard.press("ArrowDown");
+      await r.page.waitForTimeout(350);
+    }
+    await r.pressPad(PAD.OK, { settleMs: 600 });
+    assert.ok((await r.probe()).text.includes("Go back to v2.9.251"));
+    await r.pressPad(PAD.OK, { settleMs: 300 });
+    await sent(calls, ["standalone:pcsx2"]);
+  }));
+
+  test("going back shows how far it is, and why it failed", async () => {
+    const run = { ...base.run, back: true, id: "standalone:pcsx2", name: "PCSX2", position: 1, count: 1 };
+    await onPage({ ...base, run: { ...run, active: true, percent: 42 } }, async (r) => {
+      await r.page.getByText("Going back…").waitFor();
+      await row(r, "PCSX2").filter({ hasText: "42%" }).waitFor();
+    });
+    await onPage({ ...base, run: { ...run, failed: [failure("standalone:pcsx2", "standalone", "PCSX2")] } }, async (r) => {
+      await row(r, "PCSX2").filter({ hasText: "Not enough free space on the disk" }).waitFor();
+    });
+  });
+
+  test("a version the user left is not in Update all", () => onPage({
+    ...base, items: base.items.map((i) => ({ ...i, held: i.id !== "core:mgba" })),
+  }, async (r, picks) => {
+    await r.page.getByText("Update all (1)").click();
+    await row(r, "You went back from this version").click();
+    await sent(picks, [["core:mgba"], ["flatpak:x"]]);
+  }));
+
+  test("nothing to go back to: no section", () => onPage({ ...base, previous: [] }, async (r) => {
+    assert.ok(!(await r.probe()).text.includes("Go back to an older version"));
+  }));
+
   test("a narrow window keeps the Back button whole", () => onPage(base, async (r) => {
     await r.page.setViewportSize({ width: 420, height: 800 });
     const box = await r.page.getByRole("button", { name: "Back" }).first().boundingBox();

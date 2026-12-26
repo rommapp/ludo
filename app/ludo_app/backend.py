@@ -1536,6 +1536,8 @@ class LudoBackend:
 
         threading.Thread(target=self._emulator_update_loop, args=(self._stop_event,),
                          daemon=True, name="emulator-update-check").start()
+        threading.Thread(target=self._emulator_crash_loop, args=(self._stop_event,),
+                         daemon=True, name="emulator-crashes").start()
 
         logging.info("Sync started (retry + reachability threads; managers start on connect)")
 
@@ -6267,6 +6269,22 @@ class LudoBackend:
             logging.error(f"update_emulators error: {e}", exc_info=True)
             return {'success': False, 'reason': 'error', 'message': str(e)}
 
+    async def rollback_emulator(self, id: str):
+        """Put back the version its last update replaced, in the background."""
+        try:
+            return await asyncio.to_thread(self._emulator_updates.start, [id], True)
+        except Exception as e:
+            logging.error(f"rollback_emulator error: {e}", exc_info=True)
+            return {'success': False, 'reason': 'error', 'message': str(e)}
+
+    async def forget_previous_version(self, id: str):
+        """Delete that older version, for the room it takes."""
+        try:
+            return {'success': await asyncio.to_thread(self._emulator_updates.forget, id)}
+        except Exception as e:
+            logging.error(f"forget_previous_version error: {e}", exc_info=True)
+            return {'success': False, 'message': str(e)}
+
     async def set_emulator_update_check(self, enabled: bool):
         """Whether Ludo looks for these updates once a day and says so."""
         try:
@@ -10971,6 +10989,10 @@ class LudoBackend:
     def _emulator_update_loop(self, stop):
         """Look for updates of emulators and cores once a day."""
         self._emulator_updates.loop(stop)
+
+    def _emulator_crash_loop(self, stop):
+        """Look for an emulator that crashed and has an older version."""
+        self._emulator_updates.watch_crashes(stop)
 
     def _steam_shortcut_loop(self, stop):
         """Steam saves its in-memory shortcut list over shortcuts.vdf, undoing

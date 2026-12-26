@@ -32,7 +32,7 @@ from urllib.parse import urljoin
 
 import requests
 
-from . import emulator_build, retrodeck_xemu, sync_core
+from . import emulator_build, previous, retrodeck_xemu, ryujinx, sync_core
 from .flatpak_updates import Flatpak
 from .paths import machine_cache_dir
 from .updates import (GITHUB_ANSWER_LASTS, ROOM, CheckFailed, UpdateFailed, failure, gather,
@@ -314,6 +314,8 @@ class StandaloneUpdates:
         return sync_core.standalone_usable(self._specs()[key], str(path))
 
     def check(self):
+        for folder in sync_core._standalone_appimage_dirs():
+            previous.clean(folder)
         return gather({f'{GROUP}:{key}': lambda key=key: self._item(key)
                        for key in self._specs()})
 
@@ -322,13 +324,19 @@ class StandaloneUpdates:
         if not exe or exe == retrodeck_xemu.EXECUTABLE:
             return None         # RetroDECK's own come with RetroDECK
         if exe.startswith('flatpak:'):
-            newer = self._flatpak.newer(exe.split(':', 1)[1])
+            newer = self._flatpak.newer(exe.split(':', 1)[1], f'{GROUP}:{key}')
         else:
             found = self._newer(key, exe)
             newer = found and {'current': found[1], 'latest': found[0].version,
-                               'size': found[0].size}
+                               'size': found[0].size,
+                               **({'held': True} if self._held(key, found[0]) else {})}
         return newer and {'id': f'{GROUP}:{key}', 'group': GROUP,
                           'name': self._specs()[key]['name'], **newer}
+
+    @staticmethod
+    def _held(key, build):
+        held = previous.notes(f'{GROUP}:{key}').get('held')
+        return isinstance(held, dict) and build.matches(held)
 
     @staticmethod
     def _untouchable(path):
@@ -384,12 +392,27 @@ class StandaloneUpdates:
     # ── Installing ──────────────────────────────────────────────────────────
 
     def update(self, item, progress):
+        r = self._update(item, progress)
+        if r['success'] and not r.get('unchanged'):
+            self._ryujinx_settings(item, ryujinx.keep_settings)
+        return r
+
+    def _ryujinx_settings(self, item, do):
+        """Ryujinx alone drops settings a newer version wrote, to start with none."""
+        key = item['id'].split(':', 1)[1]
+        if key == 'ryujinx':
+            try:
+                do(ryujinx.data_dir_for(self._executable(key), self._settings))
+            except OSError as e:
+                log.warning("[EMU-UPDATE] Ryujinx's settings: %s", e)
+
+    def _update(self, item, progress):
         key = item['id'].split(':', 1)[1]
         exe = self._executable(key)
         if not exe or exe == retrodeck_xemu.EXECUTABLE:
             return failure(UpdateFailed('gone', 'It is no longer installed.'))
         if exe.startswith('flatpak:'):
-            return self._flatpak.update(exe.split(':', 1)[1], progress)
+            return self._flatpak.update(exe.split(':', 1)[1], progress, item['id'])
         try:
             # Looked up again: the list may be a day old, and its links gone.
             path = Path(os.path.realpath(exe))
@@ -403,7 +426,75 @@ class StandaloneUpdates:
         except (CheckFailed, UpdateFailed, OSError, requests.RequestException) as e:
             _asked.clear()      # its link may be what failed
             return failure(e)
+        previous.note(item['id'])
         return {'success': True, 'latest': found[0].version}
+
+    # ── Going back ──────────────────────────────────────────────────────────
+
+    def rollbacks(self):
+        items = []
+        for key in self._specs():
+            try:
+                old = self._rollback_of(key)
+            except (CheckFailed, OSError) as e:
+                log.warning("[EMU-UPDATE] %s: what it was before is unknown: %s", key, e)
+                continue
+            if old:
+                items.append({'id': f'{GROUP}:{key}', 'group': GROUP,
+                              'name': self._specs()[key]['name'], **old})
+        return items
+
+    def _rollback_of(self, key):
+        exe = self._executable(key)
+        if not exe or exe == retrodeck_xemu.EXECUTABLE:
+            return None
+        if exe.startswith('flatpak:'):
+            return self._flatpak.rollback_of(exe.split(':', 1)[1], f'{GROUP}:{key}')
+        path = Path(os.path.realpath(exe))
+        old = previous.kept(path)
+        if not old or self._untouchable(path) \
+                or self._files.read(old)['sha256'] == self._files.read(path)['sha256']:
+            return None         # the same: the user put it back themselves
+        return {'current': self._version(path), 'latest': self._version(old),
+                'size': old.stat().st_size, 'since': previous.replaced_at(old)}
+
+    def _version(self, path):
+        """Its version when recognised, else the day of its file."""
+        known = self._files.recognised(self._files.read(path))
+        return known.version if known else datetime.fromtimestamp(
+            path.stat().st_mtime).strftime('%Y-%m-%d')
+
+    def rollback(self, item, progress):
+        r = self._rollback(item, progress)
+        if r['success']:
+            self._ryujinx_settings(item, ryujinx.settings_back)
+        return r
+
+    def _rollback(self, item, progress):
+        key = item['id'].split(':', 1)[1]
+        exe = self._executable(key)
+        if exe.startswith('flatpak:'):
+            return self._flatpak.rollback(exe.split(':', 1)[1], item['id'], progress)
+        path = Path(os.path.realpath(exe)) if exe else None
+        if not path or not previous.kept(path):
+            return failure(UpdateFailed('gone', 'There is no older version of it.'))
+        why = self._untouchable(path)
+        if why:
+            return failure(f'{path} {why}')
+        try:
+            held = self._files.read(path)
+            previous.put_back(path)
+        except OSError as e:
+            return failure(e)
+        previous.note(item['id'], held=held)
+        return {'success': True}
+
+    def forget(self, item):
+        exe = self._executable(item['id'].split(':', 1)[1])
+        if exe.startswith('flatpak:'):
+            previous.note(item['id'])
+        elif exe:
+            previous.drop(os.path.realpath(exe))
 
     def _replace(self, key, path, build, nightly, progress):
         if shutil.disk_usage(path.parent).free < build.size + ROOM:
@@ -438,6 +529,7 @@ class StandaloneUpdates:
             part.chmod(path.stat().st_mode | 0o100)
             if self._usable(key, path) and not self._usable(key, part):
                 raise UpdateFailed('unusable', 'Ludo cannot use this new version yet.')
+            previous.keep(path)
             os.replace(part, path)
         finally:
             part.unlink(missing_ok=True)

@@ -5,13 +5,15 @@ Run with `python3 engine/tests/test_core_updates.py`; nothing goes online.
 import os
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from romm_sync_engine import core_updates  # noqa: E402
+from romm_sync_engine import core_updates, previous  # noqa: E402
 from romm_sync_engine.core_updates import CoreUpdates  # noqa: E402
 from romm_sync_engine.updates import CheckFailed  # noqa: E402
 
@@ -64,8 +66,9 @@ class RetroArch:
             raise CheckFailed('GitHub')
         return self.release if name == 'hakux-lr' else None
 
-    def download_core(self, name, progress):
+    def download_core(self, name, progress, before_swap):
         self.downloads.append(name)
+        self.before_swap = before_swap
         progress(5, 10)
         progress(5, 0)
         progress(10, 10)
@@ -75,7 +78,7 @@ class RetroArch:
 def main():
     with tempfile.TemporaryDirectory() as t:
         root = Path(t)
-        core_updates.machine_cache_dir = lambda: root / 'cache'
+        core_updates.machine_cache_dir = previous.machine_cache_dir = lambda: root / 'cache'
         cores, elsewhere = root / 'cores', root / 'mine'
         cores.mkdir(), elsewhere.mkdir()
         for name in ('old', 'same', 'locked', 'locked120', 'homemade', 'hakux-lr', 'unused', 'ps2'):
@@ -163,6 +166,61 @@ def main():
         check('disk full: said, nothing downloaded', (updates.update(item, None), ra.downloads),
               ({'success': False, 'message': 'Not enough free space', 'why': 'space'}, ['old']))
         core_updates.shutil.disk_usage = usage
+
+        # ── back to the version before ──
+        ra.available = True
+        core = cores / 'old_libretro.so'
+        core.write_bytes(b'v1')
+        os.utime(core, (86400, 86400))
+        core.chmod(0o700)
+
+        def updated(content):
+            # As download_core does it.
+            new = cores / 'new'
+            new.write_bytes(content)
+            ra.before_swap(core)
+            os.replace(new, core)
+        check('nothing to go back to', updates.rollbacks(), [])
+        updated(b'v2')
+        core.chmod(0o750)
+        check('what to go back to', [(i['id'], i['latest'], i['size']) for i in updates.rollbacks()],
+              [('core:old', '1970-01-02', 2)])
+        check('it is no core of its own', '.old' in ra.get_available_cores(), False)
+        ra.index['old'] = {'crc': f'{zlib.crc32(b"v2"):08x}', 'date': '2026-12-25'}
+        (cores / 'old_libretro.lck').touch()
+        check('locked: not touched', (updates.rollbacks(), updates.rollback(item, None)['success']), ([], False))
+        (cores / 'old_libretro.lck').unlink()
+        check('back', (updates.rollback(item, None), core.read_bytes(), core.stat().st_mode & 0o777),
+              ({'success': True}, b'v1', 0o750))
+        check('only once', (updates.rollbacks(), updates.rollback(item, None)['why']), ([], 'gone'))
+        check('the one left is marked', [i.get('held') for i in updates.check()], [True])
+        ra.index['old'] = entry
+        check('the next one is not', [i.get('held') for i in updates.check()], [None])
+        updates.update(item, lambda *a: None)
+        check('nor once it is installed again', previous.notes('core:old'), {})
+        for n in (b'v3', b'v4'):
+            updated(n)
+        check('one is kept, the last', previous.kept(core).read_bytes(), b'v3')
+        check('and nothing else', sorted(p.name for p in cores.glob('.*')), ['.old_libretro.so.ludo-previous'])
+        updates.forget(item)
+        check('deleted when asked', (updates.rollbacks(), core.read_bytes()), ([], b'v4'))
+
+        # A GitHub one has only its day.
+        core = cores / 'hakux-lr_libretro.so'
+        updated(b'v2')
+        updates.rollback({'id': 'core:hakux-lr'}, None)
+        os.utime(core, (0, 0))
+        for date, held in ((time.strftime('%Y-%m-%d', time.gmtime()), True), ('2999-01-01', None)):
+            ra.release = {'date': date, 'size': 7}
+            check(f'GitHub, released {date}', [i.get('held') for i in updates.check()
+                                               if i['name'] == 'hakux-lr'], [held])
+
+        # Without links (an SD card), a copy; and never the file itself.
+        with mock.patch.object(previous.os, 'link', side_effect=OSError):
+            previous.keep(core)
+        check('a copy', previous.kept(core).read_bytes(), core.read_bytes())
+        previous.keep(core)
+        check('stopped before the swap: nothing to go back to', previous.kept(core), None)
     return 1 if FAILURES else 0
 
 

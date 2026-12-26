@@ -125,7 +125,9 @@ def main():
         exe['emu'] = str(file)
         V1, V2, N3, N4 = (appimage(b'%d' % n) for n in range(1, 5))
         with mock.patch.object(su, 'machine_cache_dir', lambda: root / 'cache'), \
+                mock.patch.object(su.previous, 'machine_cache_dir', lambda: root / 'cache'), \
                 mock.patch.object(su.requests, 'get', web.get), \
+                mock.patch.object(su.sync_core, '_standalone_appimage_dirs', lambda: []), \
                 mock.patch.object(su, 'projects', lambda: {'emu': project}):
 
             puts = itertools.count(int(time.time()))
@@ -282,6 +284,7 @@ def main():
                 u.update(item, lambda *a: None)
                 check('asked again after a failure', len(asked), 3 * once + 2)
             check('and installed', file.read_bytes(), V2)
+            u.forget(item)
 
             # ── the swap ──
             put(V1)
@@ -353,6 +356,63 @@ def main():
             check('updated in place, through a link', (r['success'], file.read_bytes(),
                   link.is_symlink(), os.access(file, os.X_OK)), (True, V2, True, True))
             check('progress', steps[-1], (None, len(V2), len(V2)))
+            # ── back to the version before ──
+            check('since when', 0 <= time.time() - u.rollbacks()[0]['since'] < 60, True)
+            check('what to go back to', [{k: v for k, v in i.items() if k != 'since'}
+                                         for i in u.rollbacks()], [{
+                'id': 'standalone:emu', 'group': 'standalone', 'name': 'EMU',
+                'current': 'v2', 'latest': 'v1', 'size': len(V1)}])
+            now = file.read_bytes()
+            file.write_bytes(V1)
+            check('put back by the user already', u.rollbacks(), [])
+            file.write_bytes(now)
+            check('back, through the link', (u.rollback(item, None), file.read_bytes(),
+                  link.is_symlink(), file.stat().st_mode & 0o777), ({'success': True}, V1, True, 0o700))
+            check('only once', (u.rollbacks(), u.rollback(item, None)['why']), ([], 'gone'))
+            check('the one left is marked', [i.get('held') for i in u.check()], [True])
+            web.releases(('v3', 8, N3, False), ('v2', 7, V2, False), ('v1', 1, V1, False))
+            check('the next one is not', [(i['latest'], i.get('held')) for i in u.check()], [('v3', None)])
+            web.releases(('v2', 7, V2, False), ('v1', 1, V1, False))
+            check('it can be installed again', (u.update(item, lambda *a: None)['success'],
+                  file.read_bytes(), su.previous.notes('standalone:emu')), (True, V2, {}))
+            u.forget(item)
+            check('deleted when asked', (u.rollbacks(), [p.name for p in apps.iterdir()]),
+                  ([], ['emu.AppImage']))
+
+            # What is kept of an emulator that was deleted goes at the next look.
+            gone = apps / '.gone.AppImage.ludo-previous'
+            for p in (gone, apps / '.emu.AppImage.ludo-previous', apps / '.other'):
+                p.touch()
+            with mock.patch.object(su.sync_core, '_standalone_appimage_dirs', lambda: [apps, root / 'no']):
+                u.check()
+            check('nothing kept for nothing', sorted(p.name for p in apps.glob('.*')),
+                  ['.emu.AppImage.ludo-previous', '.other'])
+            (apps / '.other').unlink()
+            u.forget(item)
+
+            # Ryujinx starts with no settings when a newer version wrote them.
+            exe['ryujinx'] = exe.pop('emu')
+            data = root / 'Ryujinx'
+            data.mkdir()
+            config = data / 'Config.json'
+            config.write_text('{"version": 70, "pad": 1}')
+            put(V1)
+            ryu = {**item, 'id': 'standalone:ryujinx'}
+            with mock.patch.object(su, 'projects', lambda: {'ryujinx': project}), \
+                    mock.patch.object(su.ryujinx, 'data_dir_for', lambda *a: data):
+                u.update(ryu, lambda *a: None)
+                config.write_text('{"version": 71, "pad": 2}')
+                u.rollback(ryu, None)
+                check('Ryujinx gets its settings back', config.read_text(), '{"version": 70, "pad": 1}')
+                check('and loses none', (data / 'Config.json.ludo-newer').read_text(),
+                      '{"version": 71, "pad": 2}')
+                u.update(ryu, lambda *a: None)
+                config.write_text('{"version": 70, "pad": 3}')
+                u.rollback(ryu, None)
+                check('left alone when it can read them', config.read_text(), '{"version": 70, "pad": 3}')
+            exe['emu'] = exe.pop('ryujinx')
+            put(V2)
+
             check('nothing more to do', (offered(), u.update(item, None)),
                   ([], {'success': True, 'unchanged': True}))
 
@@ -374,13 +434,13 @@ def main():
             exe['sandboxed'] = 'flatpak:org.emu'
             exe['bundled'] = su.retrodeck_xemu.EXECUTABLE
             newer = {'current': '1', 'latest': '2', 'size': 3}
-            with mock.patch.object(su.Flatpak, 'newer', lambda self, app: newer), \
-                    mock.patch.object(su.Flatpak, 'update', lambda self, app, p: app):
+            with mock.patch.object(su.Flatpak, 'newer', lambda self, app, id_: newer), \
+                    mock.patch.object(su.Flatpak, 'update', lambda self, app, p, id_: {'success': True, 'latest': app}):
                 put(V1)
                 items = Updates(None, {}).check()
                 check('a flatpak too, RetroDECK\'s own not', [i['id'] for i in items],
                       ['standalone:emu', 'standalone:sandboxed'])
-                check('updated by flatpak', u.update(items[1], None), 'org.emu')
+                check('updated by flatpak', u.update(items[1], None)['latest'], 'org.emu')
                 web.pages.clear()
                 su._asked.clear()
                 try:

@@ -111,9 +111,13 @@ export type EmulatorUpdate = {
   open_after?: boolean;
   // Installed for the whole system, which this Ludo may not touch.
   desktop_only?: boolean;
+  // The version the user went back from: theirs to pick, no longer suggested.
+  held?: boolean;
 };
+/** What can go back: `latest` is the older version, `size` the room it takes. */
+export type PreviousVersion = EmulatorUpdate & { crashed?: boolean };
 export type EmulatorUpdatesState = {
-  success: boolean; items: EmulatorUpdate[]; checked_at: number; stale: boolean;
+  success: boolean; items: EmulatorUpdate[]; previous?: PreviousVersion[]; checked_at: number; stale: boolean;
   failed_groups: string[]; auto_check: boolean;
   run: {
     active: boolean; id: string; name: string; percent: number | null;
@@ -121,10 +125,14 @@ export type EmulatorUpdatesState = {
     failed: { id: string; group: string; name: string; why: string; message: string; message_key?: string }[];
     // On hold until the game that is open closes.
     waiting: boolean;
+    // Going back to an older version rather than updating.
+    back?: boolean;
   };
 };
 export const emulatorUpdates = callable<[boolean], EmulatorUpdatesState>("emulator_updates");
 export const updateEmulators = callable<[string[]], { success: boolean; reason?: string }>("update_emulators");
+export const rollbackEmulator = callable<[string], { success: boolean; reason?: string }>("rollback_emulator");
+export const forgetPreviousVersion = callable<[string], { success: boolean }>("forget_previous_version");
 export const setEmulatorUpdateCheck = callable<[boolean], any>("set_emulator_update_check");
 // Folder-only setter — save_config is the wizard's, and rewrites credentials.
 export const setLibraryPaths = callable<[string?, string?, string?, string?], any>("set_library_paths");

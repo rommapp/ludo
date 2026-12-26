@@ -13280,13 +13280,14 @@ class RetroArchInterface:
                     'reason': 'No writable RetroArch cores directory found'}
         return {'available': True, 'kind': 'ok', 'reason': ''}
 
-    def download_core(self, core_name, progress_callback=None):
+    def download_core(self, core_name, progress_callback=None, before_swap=None):
         """Fetch one core from the libretro buildbot, or its own project's
         releases (_GITHUB_CORES), and install it.
 
         Returns {'success': bool, 'core', 'path'|'message'}. progress_callback
         receives (downloaded_bytes, total_bytes) — total is 0 when the server
-        sends no Content-Length.
+        sends no Content-Length. before_swap receives the path of the core about
+        to be replaced, if there is one.
         """
         support = self.core_download_support()
         if not support['available']:
@@ -13368,6 +13369,8 @@ class RetroArchInterface:
             if not IS_WINDOWS:
                 # A core replaced keeps the rights the user gave it.
                 tmp_core.chmod(final.stat().st_mode & 0o7777 if final.exists() else 0o755)
+            if before_swap and final.exists():
+                before_swap(final)
             os.replace(tmp_core, final)
             if info:
                 # Kept beside the core: no libretro bundle has it.

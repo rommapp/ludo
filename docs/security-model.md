@@ -31,7 +31,10 @@ The parts worth a careful look, if you're auditing:
   (SHA-1), and Ryujinx's site, which gives only a size. A checksum comes from
   the same place as its file, so it proves the download is whole, not who made
   it: that rests on HTTPS, which no redirect may leave. flatpak vouches for its
-  own, and an update can bring new permissions. The replaced version isn't kept.
+  own, and an update can bring new permissions. The replaced version is
+  kept beside the new one, one per emulator or core (`previous.py`), to go back
+  to; a flatpak is asked for its earlier commit instead. `crashes.py` reads
+  systemd's crash records, on the device only, to suggest it.
 - **Switch keys and firmware** — `prod.keys` / `title.keys` handling in
   `emulator_saves.py` and `bios_manager.py`.
 - **The local HTTP backend** — `desktop/backend/server.py` binds a random high

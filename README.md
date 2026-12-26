@@ -28,7 +28,8 @@ and launches the game — without leaving the couch or touching a keyboard.
 - **BIOS, cores and firmware** — fetch what a platform needs and report what is
   missing before it becomes a failed launch.
 - **Emulator updates** — a daily check for newer cores, RetroDECK and standalone
-  emulators, installed one by one or all at once.
+  emulators, installed one by one or all at once, and a
+  way back to the version before.
 - **Gamepad-first** — the entire interface is built to be driven by a controller.
 
 ## Install

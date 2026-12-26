@@ -137,6 +137,10 @@ export const POPULATED_FIXTURES = {
       { id: "core:snes9x", group: "cores", name: "snes9x", current: "2026-01-01", latest: "2026-12-25", size: 0 },
       { id: "core:mgba", group: "cores", name: "mgba", current: "2026-01-01", latest: "2026-12-25", size: 0 },
     ],
+    previous: [
+      { id: "standalone:pcsx2", group: "standalone", name: "PCSX2", current: "v2.9.263", latest: "v2.9.251", size: 60e6, crashed: true },
+      { id: "core:fceumm", group: "cores", name: "fceumm", current: "2026-12-20", latest: "2026-01-01", size: 5e6 },
+    ],
     run: { active: false, id: "", name: "", percent: null, bytes_done: 0, bytes_total: 0,
       position: 0, count: 0, failed: [], waiting: false },
   },

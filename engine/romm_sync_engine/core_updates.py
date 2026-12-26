@@ -15,6 +15,7 @@ import time
 import zlib
 from pathlib import Path
 
+from . import previous
 from .paths import machine_cache_dir
 from .updates import ROOM, CheckFailed, UpdateFailed, failure
 
@@ -109,6 +110,9 @@ class CoreUpdates:
         ra = self._ra
         if not ra.core_download_support()['available']:
             return []       # RetroDECK's cores come with RetroDECK
+        folder = ra.find_writable_cores_directory()
+        if folder:
+            previous.clean(folder)
         used = cores_used(ra, self._games)
         log.info("[EMU-UPDATE] cores the downloaded games run on: %s",
                  ', '.join(sorted(used)) or 'none')
@@ -132,8 +136,10 @@ class CoreUpdates:
         items, unknown = [], set()
         for name, path in installed.items():
             if name in index:
-                if path in crcs and crcs[path] != index[name]['crc']:
-                    items.append(self._item(name, path, index[name]['date'], 0))
+                crc = index[name]['crc']
+                if path in crcs and crcs[path] != crc:
+                    items.append(self._item(name, path, index[name]['date'], 0,
+                                            lambda held: held.get('crc') == crc))
                 continue
             try:
                 release = ra.github_core_release(name)
@@ -142,7 +148,8 @@ class CoreUpdates:
                 unknown.add(_PREFIX + name)
                 continue
             if release and self._day(path) < release['date']:
-                items.append(self._item(name, path, release['date'], release['size']))
+                items.append(self._item(name, path, release['date'], release['size'],
+                                        lambda held: release['date'] <= held.get('day', '')))
         items.sort(key=lambda i: i['name'])
         if unknown:
             raise CheckFailed('GitHub did not answer', items, unknown)
@@ -163,10 +170,12 @@ class CoreUpdates:
     def _day(path):
         return time.strftime('%Y-%m-%d', time.gmtime(Path(path).stat().st_mtime))
 
-    def _item(self, name, path, date, size):
+    def _item(self, name, path, date, size, is_held=lambda held: False):
         # Cores carry no version: the day each was installed or built says it.
+        held = previous.notes(_PREFIX + name).get('held')
         return {'id': _PREFIX + name, 'group': GROUP, 'name': name,
-                'current': self._day(path), 'latest': date, 'size': size}
+                'current': self._day(path), 'latest': date, 'size': size,
+                **({'held': True} if held and is_held(held) else {})}
 
     def update(self, item, progress):
         """Install the newer build. progress(percent or None, done, total)."""
@@ -186,7 +195,36 @@ class CoreUpdates:
         def step(done, total):
             # All of it here: what is left is to unpack and check it.
             progress(int(done * 100 / total) if total and done < total else None, done, total)
-        r = self._ra.download_core(name, step)
+        r = self._ra.download_core(name, step, before_swap=previous.keep)
         if not r.get('success'):
             return failure(r.get('message') or '', r.get('why') or '')
+        previous.note(item['id'])
         return {'success': True}
+
+    # ── Going back ──────────────────────────────────────────────────────────
+
+    def rollbacks(self):
+        items = []
+        for name, path in self._ra.get_available_cores().items():
+            old = previous.kept(path)
+            if old and not self._untouchable(path):
+                items.append({**self._item(name, path, self._day(old), old.stat().st_size),
+                              'since': previous.replaced_at(old)})
+        return sorted(items, key=lambda i: i['name'])
+
+    def rollback(self, item, progress):
+        path = self._ra.get_available_cores().get(item['id'][len(_PREFIX):])
+        if not path or not previous.kept(path):
+            return failure(UpdateFailed('gone', 'There is no older version of it.'))
+        why = self._untouchable(path)
+        if why:
+            return failure(f'{path}: {why}')
+        held = {'crc': _crc(path), 'day': self._day(path)}
+        previous.put_back(path)
+        previous.note(item['id'], held=held)
+        return {'success': True}
+
+    def forget(self, item):
+        path = self._ra.get_available_cores().get(item['id'][len(_PREFIX):])
+        if path:
+            previous.drop(path)

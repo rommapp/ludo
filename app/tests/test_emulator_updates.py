@@ -23,6 +23,7 @@ class Source:
     def __init__(self, group, *names):
         self.group, self.names = group, list(names)
         self.offline, self.broken, self.updated, self.on_update = False, set(), [], None
+        self.older = []
 
     def check(self):
         if self.offline:
@@ -36,13 +37,27 @@ class Source:
         if it['name'] in self.broken:
             return failure('No space left on device')
         self.updated.append(it['name'])
+        self.older.append(it['name'])
         return {'success': True}
+
+    def rollbacks(self):
+        return [{**item(n, self.group), 'current': '2', 'latest': '1', 'size': 9, 'since': 0} for n in self.older]
+
+    def rollback(self, it, progress):
+        if it['name'] in self.broken:
+            return failure('No space left on device')
+        self.older.remove(it['name'])
+        return {'success': True}
+
+    def forget(self, it):
+        self.older.remove(it['name'])
 
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
     toasts = []
     monkeypatch.setattr(emulator_updates, 'machine_cache_dir', lambda: tmp_path)
+    monkeypatch.setattr(emulator_updates.previous, 'machine_cache_dir', lambda: tmp_path)
     monkeypatch.setattr(emulator_updates, 'GAME_POLL', 0.01)
     monkeypatch.setattr(emulator_updates, 'OFFLINE_PAUSES', (0.01, 0.01))
     rows = []
@@ -57,7 +72,8 @@ def env(monkeypatch, tmp_path):
         set=lambda s, k, v: saved.__setitem__((s, k), v))
     b._auto_sync = SimpleNamespace(game_running=False)
     detected = []
-    b._retroarch = SimpleNamespace(refresh_installation=lambda: detected.append(1))
+    b._retroarch = SimpleNamespace(refresh_installation=lambda: detected.append(1),
+                                    _host_subprocess_env=lambda: {})
     cores, apps = Source('cores', 'snes9x', 'mgba'), Source('apps', 'RPCS3')
 
     def fresh():
@@ -578,3 +594,106 @@ def test_a_core_is_not_downloaded_during_a_run(env):
     env.u.check()
     assert env.u.start(['cores:mgba'])['success']
     finish(env.u)
+
+
+def test_back_to_the_older_version(env):
+    env.u.check()
+    assert env.u.state()['previous'] == []
+    env.u.start(['apps:RPCS3', 'cores:mgba'])
+    finish(env.u)
+    older = env.u.state()['previous']
+    assert [(i['id'], i['latest'], i['crashed']) for i in older] == [
+        ('apps:RPCS3', '1', False), ('cores:mgba', '1', False)]
+    env.toasts.clear()
+    env.rows.clear()
+    assert asyncio.run(env.b.rollback_emulator('apps:RPCS3'))['success']
+    finish(env.u)
+    assert env.toasts == [('RPCS3: older version back', '2 → 1')]
+    assert env.rows == [('emulator_update', 'RPCS3: older version back', '2 → 1')]
+    # The version left can be picked again, but isn't pressed on the user.
+    left = [i for i in env.u.state()['items'] if i['id'] == 'apps:RPCS3']
+    assert [(i['current'], i['latest'], i['held']) for i in left] == [('1', '2', True)]
+    env.cores.names = []
+    env.apps.check = lambda: left
+    env.u.check()
+    env.u._announced = {}
+    env.u.announce()
+    assert len(env.toasts) == 1
+    assert env.u.start(['apps:RPCS3'], back=True)['reason'] == 'nothing'
+
+    env.cores.broken = {'mgba'}
+    env.u.start(['cores:mgba'], back=True)
+    finish(env.u)
+    assert env.toasts[1:] == [('mgba could not go back to its older version',
+                               'Not enough free space on the disk')]
+    assert env.u.run['back'] and env.u.run['failed']
+    lock = env.u.exclusive()
+    assert not asyncio.run(env.b.forget_previous_version('cores:mgba'))['success']
+    lock.release()
+    assert asyncio.run(env.b.forget_previous_version('cores:mgba'))['success']
+    assert env.u.state()['previous'] == []
+
+
+def test_going_back_keeps_a_newer_one_on_offer(env):
+    env.cores.older = ['mgba']
+    env.u.check()
+    env.u.start(['cores:mgba'], back=True)
+    finish(env.u)
+    now = next(i for i in env.u.items if i['id'] == 'cores:mgba')
+    assert (now['current'], now['latest'], now.get('held')) == ('1', '2', None)
+
+
+def test_a_crash_is_told_once(env, monkeypatch):
+    seen, asked = [], []
+    monkeypatch.setattr(emulator_updates.crashes, 'since',
+                        lambda when, e: asked.append(when) or list(seen))
+    seen[:] = [('retroarch', 'mgba', 99), ('rpcs3', '', 101)]
+    env.u.tell_crashes()
+    assert asked == [] and env.toasts == []         # nothing to go back to
+    older = [{**item('x'), 'id': i, 'group': g, 'name': n, 'since': 100}
+             for i, g, n in (
+        ('core:mgba', 'cores', 'mgba'), ('standalone:armsx2', 'standalone', 'ARMSX2'))]
+    env.apps.rollbacks = lambda: [dict(i) for i in older]
+    env.u.tell_crashes()
+    assert env.toasts == [], 'the older version crashed, not this one'
+    asked.clear()
+    seen[0] = ('retroarch', 'mgba', 101)
+    turns = iter([True, False, False])
+
+    def wait(seconds):
+        env.b._auto_sync.game_running = next(turns, None)
+        return env.b._auto_sync.game_running is None
+    env.u.watch_crashes(SimpleNamespace(wait=wait))
+    assert len(asked) == 1, 'once, when the game closes'
+    assert env.toasts == [('mgba crashed', 'If it happens again, go back to the older version in '
+                                           'Settings ▸ Emulators')]
+    assert [r[:2] for r in env.rows] == [('error', 'mgba crashed')]
+    assert [i['crashed'] for i in env.u.state()['previous']] == [True, False]
+    seen.append(('pcsx2', '', 101))
+    env.fresh().tell_crashes()
+    assert [t[0] for t in env.toasts] == ['mgba crashed', 'ARMSX2 crashed']
+
+
+def test_going_back_during_a_check_keeps_the_version_on_offer(env):
+    env.cores.older, env.cores.names = ['mgba'], []
+    found = env.cores.check
+
+    def slow():
+        items = found()
+        env.u.start(['cores:mgba'], back=True)
+        finish(env.u)
+        return items
+    env.cores.check = slow
+    env.u.check()
+    assert [i['held'] for i in env.u.items if i['id'] == 'cores:mgba'] == [True]
+
+
+def test_one_source_that_breaks_hides_no_other_older_version(env):
+    env.cores.older = ['mgba']
+    env.apps.rollbacks = lambda: 1 / 0
+    assert [i['id'] for i in env.u.state()['previous']] == ['cores:mgba']
+    env.cores.rollback = lambda i, p: failure('nothing kept', 'gone')
+    env.u.start(['cores:mgba'], back=True)
+    finish(env.u)
+    assert env.toasts == [('mgba could not go back to its older version',
+                           'The older version is no longer there')]

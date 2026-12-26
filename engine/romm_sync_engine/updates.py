@@ -6,9 +6,16 @@ A source has a ``group``, ``check()``, which returns its items, and
 True}, with 'latest' when the version installed is known, and 'unchanged' when
 there was nothing left to do.
 
+It can also go back to the version an update replaced (see previous.py):
+``rollbacks()`` returns an item for each, whose ``latest`` is that version and
+``since`` when it was replaced, in seconds since 1970, and
+``rollback(item, progress)`` answers as update() does. ``forget(item)`` frees
+the room it takes.
+
 An item is {'id', 'group', 'name', 'current', 'latest', 'size'}. ``current`` is
 '' and ``size`` 0 when unknown. Some also have ``system`` (installed for the
-whole system) or ``open_after`` (has to be opened once to finish).
+whole system), ``open_after`` (has to be opened once to finish) or ``held`` (the
+user went back from this very version).
 
 progress(percent or None, done=0, total=0) is told how far the download is, in
 bytes. It may raise Interrupted.
