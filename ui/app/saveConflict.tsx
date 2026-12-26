@@ -68,8 +68,16 @@ function Side({ icon, label, side, newer, by }: { icon: any; label: string; side
   );
 }
 
-export function SaveConflictPrompt({ conflict, onAnswer, closeModal }: {
-  conflict: SaveConflict; onAnswer: (a: ConflictAnswer) => void; closeModal?: () => void;
+/** What to call the two sides when they aren't this device and another one. */
+export type ConflictSides = {
+  explains: string;
+  local: { icon: any; label: string; pick: string };
+  server: { icon: any; label: string; pick: string };
+};
+
+export function SaveConflictPrompt({ conflict, sides, onAnswer, closeModal }: {
+  conflict: SaveConflict; sides?: ConflictSides;
+  onAnswer: (a: ConflictAnswer) => void; closeModal?: () => void;
 }) {
   const answered = useRef(false);
   const primaryRef = useRef<any>(null);
@@ -96,7 +104,13 @@ export function SaveConflictPrompt({ conflict, onAnswer, closeModal }: {
   }, []);
 
   const other = conflict.server.device || 'RomM';
+  const { explains, local, server } = sides || {
+    explains: t('conflict.changedBoth', { other }),
+    local: { icon: <FaDesktop size={13} />, label: t('settings.thisDevice'), pick: t('conflict.keepMine') },
+    server: { icon: <FaCloud size={13} />, label: other, pick: t('conflict.useOthers', { other }) },
+  };
   const serverNewer = new Date(conflict.server.updated_at) > new Date(conflict.local.updated_at);
+  const localNewer = new Date(conflict.local.updated_at) > new Date(conflict.server.updated_at);
   const by = gap(conflict.local.updated_at, conflict.server.updated_at);
 
   return (
@@ -132,21 +146,21 @@ export function SaveConflictPrompt({ conflict, onAnswer, closeModal }: {
             </div>
             <div style={{ fontSize: '20px', fontWeight: 800, marginTop: '4px' }}>{conflict.game}</div>
             <div style={{ fontSize: '13px', color: V2.fg2, marginTop: '4px' }}>
-              {t('conflict.changedBoth', { other })}
+              {explains}
             </div>
           </div>
 
           <div style={{ display: 'flex', gap: '10px' }}>
-            <Side icon={<FaDesktop size={13} />} label={t('settings.thisDevice')} side={conflict.local} newer={!serverNewer} by={by} />
-            <Side icon={<FaCloud size={13} />} label={other} side={conflict.server} newer={serverNewer} by={by} />
+            <Side icon={local.icon} label={local.label} side={conflict.local} newer={localNewer} by={by} />
+            <Side icon={server.icon} label={server.label} side={conflict.server} newer={serverNewer} by={by} />
           </div>
 
 
           <Focusable flow-children="horizontal" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-            <GameActionButton icon={<FaDesktop size={13} />} label={t('conflict.keepMine')}
+            <GameActionButton icon={local.icon} label={local.pick}
               variant="surface" focusRef={serverNewer ? undefined : primaryRef}
               onClick={() => answer('local')} />
-            <GameActionButton icon={<FaCloud size={13} />} label={t('conflict.useOthers', { other })}
+            <GameActionButton icon={server.icon} label={server.pick}
               variant="surface" focusRef={serverNewer ? primaryRef : undefined}
               onClick={() => answer('server')} />
           </Focusable>
@@ -165,10 +179,11 @@ const _shared: { deferred: Set<string>; open: boolean } =
   ((globalThis as any).__ludoSaveConflict ??= { deferred: new Set<string>(), open: false });
 const _deferred = _shared.deferred;
 
-export function askSaveConflict(conflict: SaveConflict): Promise<ConflictAnswer> {
+/** Ask about a save. With ``sides``: about two saves on this device. */
+export function askSaveConflict(conflict: SaveConflict, sides?: ConflictSides): Promise<ConflictAnswer> {
   _shared.open = true;
   return new Promise((resolve) => {
-    showModal(<SaveConflictPrompt conflict={conflict} onAnswer={(a) => {
+    showModal(<SaveConflictPrompt conflict={conflict} sides={sides} onAnswer={(a) => {
       _shared.open = false;
       if (a === 'later') _deferred.add(conflict.id);
       resolve(a);

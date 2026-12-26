@@ -218,13 +218,13 @@ def installing(tmp):
             raise KeyboardInterrupt
         moves.append(b)
         rename(a, b)
-    recover, pi._recover = pi._recover, lambda d: None
+    recover, pi.ps3_link.put_back = pi.ps3_link.put_back, lambda d: None
     pi.os.rename = cut
     try:
         put('01.05')
     except KeyboardInterrupt:
         pass
-    pi.os.rename, pi._recover = rename, recover
+    pi.os.rename, pi.ps3_link.put_back = rename, recover
     check('cut short: the game folder is away', folder.exists(), False)
     pi.recover(linked, rec)
     check('...and put back', files().get('eboot'), '200')
@@ -267,7 +267,7 @@ def by_hand(tmp):
     pi.remove_own(drive, T, rec, running=lambda: False)
     check('nor taken out with the game', tree(drive), before)
     put('02.00', replace_foreign=True)
-    kept = drive.parent / pi.KEPT / T
+    kept = drive.parent / pi.ps3_link.KEPT / T
     check('replaced when asked, and kept', {f'game/{T}/{n}': d for n, d in tree(kept).items()}, before)
     check('what the game wrote is there too', (folder / 'saved').read_bytes(), b'by the game')
     write(folder / 'saved', b'played on')
@@ -290,10 +290,10 @@ def by_hand(tmp):
     pi.os.rename = rename
     check('...and theirs is back', (tree(folder), all_kept()), (before, []))
 
-    recover, pi._recover = pi._recover, lambda d: None
+    recover, pi.ps3_link.put_back = pi.ps3_link.put_back, lambda d: None
     pi.os.rename = fails
     why(lambda: put('02.00', replace_foreign=True))
-    pi.os.rename, pi._recover = rename, recover
+    pi.os.rename, pi.ps3_link.put_back = rename, recover
     check('cut between the two renames: it is away', folder.exists(), False)
     pi.os.rename = lambda a, b: (_ for _ in ()).throw(OSError('disk'))
     pi.recover(drive, rec)
@@ -417,6 +417,33 @@ def licences(tmp):
     drive.rename(new)
     pi.moved(rec, T, drive, new)
     check('the drives were joined: still Ludo\'s', pi.manifest(rec, new, T)['files'], ['car'])
+
+
+def one_of_two(tmp):
+    """What is known of a title two drives had, once its folders are one."""
+    ours = {'core': pi._manifest(['a', 'core'], ['C.rap'], ['CORE'], '02.17'),
+            'own': pi._manifest(['a', 'own'], ['O.rap'], ['OWN'], '01.05')}
+
+    def after(won, *known):
+        rec = Path(tempfile.mkdtemp(dir=tmp))
+        for side in known:
+            pi._write_manifest(rec, tmp / side, T, ours[side])
+        for _again in range(2):     # cut short, it is told twice
+            pi.moved(rec, T, tmp / 'core', tmp / 'own', won)
+        return pi.manifest(rec, tmp / 'own', T)
+    both = {'files': ['a', 'core', 'own']}
+    got = after(True, 'core', 'own')
+    check('the newer version, with the DLC of both',
+          (got['files'], got['update'], sorted(got['dlc']), sorted(got['licences'])),
+          (both['files'], '02.17', ['CORE', 'OWN'], ['C.rap', 'O.rap']))
+    got = after(False, 'core', 'own')
+    check('...also when it was here', (got['files'], got['update'], sorted(got['dlc'])),
+          (both['files'], '01.05', ['CORE', 'OWN']))
+    check("one not Ludo's took the place of one deleted here", after(None, 'own'), {})
+    check("one not Ludo's won: nothing is claimed of it", after(True, 'own'), {})
+    check('...nor when it was here', after(False, 'core'), {})
+    check("Ludo's won over one that isn't", (after(True, 'core'), after(False, 'own')),
+          (ours['core'], ours['own']))
 
 
 def kept_and_not(tmp):
@@ -545,7 +572,7 @@ def unwritable(tmp):
 
 def main():
     with tempfile.TemporaryDirectory() as td:
-        for test in (reading, installing, by_hand, commands, while_it_runs, damaged, licences,
+        for test in (reading, installing, by_hand, commands, while_it_runs, damaged, licences, one_of_two,
                      kept_and_not, other_disks, archives, unwritable):
             test(Path(td))
     print(f"\nFAILED: {', '.join(FAILURES)}" if FAILURES else '\nall passed')

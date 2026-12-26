@@ -259,7 +259,7 @@ def test_a_version_put_there_by_hand_is_asked_about_first(ps3):
     assert in_drive(ps3) == {'eboot': 'by hand'}
     assert choose(ps3, '02.00', [], True) == {'status': 'ok'}
     assert in_drive(ps3) == {'eboot': '200'}
-    assert (ps3.drive.parent / ps3_install.KEPT / T / 'eboot').read_bytes() == b'by hand'
+    assert (ps3.drive.parent / ps3_link.KEPT / T / 'eboot').read_bytes() == b'by hand'
 
 
 def test_a_download_is_installed_whole_and_goes_with_the_game(ps3):
