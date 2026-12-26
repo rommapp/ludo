@@ -58,7 +58,7 @@ export type ActionDescs = {
   ok?: string;         // A / cross
   secondary?: string;  // X / square
   options?: string;    // Y / triangle
-  activatable?: boolean; // has onActivate/onClick → A defaults to "Select"
+  activatable?: boolean; // has onActivate/onClick → A defaults to t("footer.select")
   canCancel?: boolean;   // has onCancelButton → B shows "Back"
   cancel?: string;     // B / circle, when the page names it (e.g. "Cancel")
   select?: string;     // View / Select cluster
@@ -97,7 +97,7 @@ export function computeLegend(target: HTMLElement | null): Legend {
     }
     node = node.parentElement;
   }
-  if (out.ok == null && anyActivatable) out.ok = "Select";
+  if (out.ok == null && anyActivatable) out.ok = t("footer.select");
   return out;
 }
 

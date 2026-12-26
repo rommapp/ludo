@@ -18785,10 +18785,8 @@ class AutoSyncManager:
     def _no_keys_message():
         name = switch_emulators.name()
         folder = 'system/' if emulator_saves.ryujinx_active() else 'keys/'
-        return (f'Firmware is installed, but prod.keys is missing, so {name} cannot '
-                'decrypt any of it. Upload prod.keys to the Switch platform on RomM '
-                '(it is recognised on its own, beside the firmware), or place it in '
-                f"{name}'s {folder} directory.")
+        return ('Switch games need prod.keys. Upload it to the Switch platform on '
+                f"RomM, or put it in {name}'s {folder} folder.")
 
     @staticmethod
     def _switch_firmware_ready():
