@@ -55,32 +55,44 @@ describe("PS3 updates & DLC", { skip: SKIP }, () => {
       assert.deepEqual(r.errors, []);
     } finally { await r?.close(); await browser.close(); await srv.close(); }
   }
+  // What a press leads to can take a slow machine a while.
+  const until = async (get, ok) => {
+    let now = await get();
+    for (const end = Date.now() + 15000; !ok(now) && Date.now() < end; now = await get()) {
+      await new Promise((go) => { setTimeout(go, 100); });
+    }
+    assert.ok(ok(now), `not there in time: ${JSON.stringify(now).slice(-900)}`);
+    return now;
+  };
+  const has = (...wanted) => (now) => wanted.every((w) => now.includes(w));
   const shot = (r, name) => process.env.LUDO_SCREENSHOT
     && r.page.screenshot({ path: process.env.LUDO_SCREENSHOT.replace(/(\.png)?$/, `-${name}.png`) });
 
   test("DLC are ticked together, and a version put there by hand is asked about", () => onFiles(STATE,
     async ({ r, asked, press, text }) => {
-      const page = await text();
-      assert.ok(page.includes("Version 02.16 · installed outside Ludo · 1 more on RomM"), page.slice(0, 500));
-      assert.ok(page.includes("0 of 2 installed · 1 more on RomM"), page.slice(0, 500));
+      await until(text, has("Version 02.16 · installed outside Ludo · 1 more on RomM",
+        "0 of 2 installed · 1 more on RomM"));
       await shot(r, "section");
       await press("0 of 2 installed");
       await press("All DLC");
       await shot(r, "dlc");
       await press("Install this selection");
+      await until(() => asked, (a) => a.length > 0);
       assert.deepEqual(asked, [[asked[0]?.[0], "02.16", ["CAR", "dlc/Track"], false]],
         "one without its licence is not in 'all'");
-      assert.ok((await text()).includes("Version 02.16 was installed without Ludo"));
+      await until(text, has("Version 02.16 was installed without Ludo"));
       await press("Replace it");
+      await until(() => asked, (a) => a.length > 1);
       assert.deepEqual(asked[1].slice(1), ["02.16", ["CAR", "dlc/Track"], true]);
     }));
 
   test("the update list says what RomM would send", () => onFiles(STATE,
     async ({ r, asked, press, text }) => {
       await press("Version 02.16 · installed");
-      assert.match(await text(), /Version 02\.17 · 1 file to download, [\d.]+ MB/);
+      await until(text, (now) => /Version 02\.17 · 1 file to download, [\d.]+ MB/.test(now));
       await shot(r, "update");
       await press("Original version");
+      await until(() => asked, (a) => a.length > 0);
       assert.deepEqual(asked[0].slice(1), ["", [], false]);
     }));
 
@@ -110,18 +122,10 @@ describe("PS3 updates & DLC", { skip: SKIP }, () => {
       });
       await press(open);
       for (const p of pick) await press(p);
-      const shows = async (get, ...wanted) => {
-        let now = "";
-        for (const end = Date.now() + 15000; Date.now() < end; await r.page.waitForTimeout(100)) {
-          now = await get();
-          if (wanted.every((w) => now.includes(w))) return;
-        }
-        assert.fail(`${wanted.join(" + ")} not in: ${now.slice(-900)}`);
-      };
-      await shows(text, row, other);
+      await until(text, has(row, other));
       finish();
-      await shows(() => r.page.evaluate(() => document.body.innerText),
-        what === "dlc" ? "DLC changed in RPCS3" : "Installed in RPCS3", says);
+      await until(() => r.page.evaluate(() => document.body.innerText),
+        has(what === "dlc" ? "DLC changed in RPCS3" : "Installed in RPCS3", says));
     }));
   }
 
@@ -133,16 +137,15 @@ describe("PS3 updates & DLC", { skip: SKIP }, () => {
       body: JSON.stringify({ result: { status: "gone", file_name: "EP-GONE" } }) }));
     await press("Version 02.16");
     await press("Version 02.15");
-    const said = await r.page.evaluate(() => document.body.innerText);
-    assert.ok(said.includes("no longer on this device"), said.slice(-400));
+    await until(() => r.page.evaluate(() => document.body.innerText), has("no longer on this device"));
     await press("1 of 1 installed");
-    assert.ok((await text()).includes("EP-GONE · package deleted"));
+    await until(text, has("EP-GONE · package deleted"));
   }));
 
   test("without RPCS3 it says so and offers nothing", () => onFiles({ ...STATE, why_not: "none", installed: null },
     async ({ asked, press, text }) => {
       await press("Original version");
-      assert.ok((await text()).includes("Install RPCS3 on this device first"));
+      await until(text, has("Install RPCS3 on this device first"));
       assert.deepEqual(asked, []);
     }));
 });
