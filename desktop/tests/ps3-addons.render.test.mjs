@@ -47,8 +47,17 @@ describe("PS3 updates & DLC", { skip: SKIP }, () => {
       await r.activateText("Test Platform");
       await r.activateText("Harness Test Game", { key: "Shift+Enter" });
       await r.pressPad(PAD.BUMPER_RIGHT);
+      // A picker that opens takes the focus for its first row, late on a slow
+      // machine: Enter only once the focus has stayed on the row asked for.
       const press = async (text) => {
-        await r.page.locator(".desk-focusable[tabindex='0']", { hasText: text }).last().press("Enter");
+        const row = r.page.locator(".desk-focusable[tabindex='0']", { hasText: text }).last();
+        const stays = async () => {
+          await row.focus();
+          await r.page.waitForTimeout(300);
+          return row.evaluate((el) => el === document.activeElement);
+        };
+        for (let i = 0; !(await stays()); i += 1) assert.ok(i < 20, `the focus never stayed on "${text}"`);
+        await r.page.keyboard.press("Enter");
         await r.page.waitForTimeout(350);
       };
       await run({ r, asked, press, text: async () => (await r.probe()).text });
