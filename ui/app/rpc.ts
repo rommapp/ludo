@@ -104,6 +104,25 @@ export const getEmulatorStatus = callable<[boolean?], any>("get_emulator_status"
 export const repairEmulatorPaths = callable<[string[]?], any>("repair_emulator_paths");
 export const installEmulator = callable<[], any>("install_emulator");
 export const emulatorInstallState = callable<[], any>("emulator_install_state");
+// Newer builds of the emulators and cores installed here, and the run that
+// installs them. `group` says which kind an update is.
+export type EmulatorUpdate = {
+  id: string; group: string; name: string; current: string; latest: string; size: number;
+};
+export type EmulatorUpdatesState = {
+  success: boolean; items: EmulatorUpdate[]; checked_at: number; stale: boolean;
+  failed_groups: string[]; auto_check: boolean;
+  run: {
+    active: boolean; id: string; name: string; percent: number | null;
+    bytes_done: number; bytes_total: number; position: number; count: number;
+    failed: { id: string; group: string; name: string; why: string; message: string; message_key?: string }[];
+    // On hold until the game that is open closes.
+    waiting: boolean;
+  };
+};
+export const emulatorUpdates = callable<[boolean], EmulatorUpdatesState>("emulator_updates");
+export const updateEmulators = callable<[string[]], { success: boolean; reason?: string }>("update_emulators");
+export const setEmulatorUpdateCheck = callable<[boolean], any>("set_emulator_update_check");
 // Folder-only setter — save_config is the wizard's, and rewrites credentials.
 export const setLibraryPaths = callable<[string?, string?, string?, string?], any>("set_library_paths");
 export const getDownloadableCores = callable<[boolean], any>("get_downloadable_cores");

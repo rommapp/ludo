@@ -5,7 +5,7 @@ import { LOCALES, detectedLocale, getLocaleSetting, t, tLanguage, tMsg } from ".
 import { EMOJI_FONT } from "../tiles";
 import { GameActionButton, UpdateActionBtn, V2Button, V2Segment, V2SettingsRow, V2SettingsSection, V2Switch, _gameLabel, V2CardRow, RSwitchTrack} from "../kit";
 import { V2, fmtAgo, fmtBytes, fmtPlayTime } from "../theme";
-import { FaGlobe, FaBell, FaLanguage, FaBookmark, FaBug, FaCameraRetro, FaCheck, FaCheckCircle, FaChevronDown, FaChevronLeft, FaChevronRight, FaClock, FaCloudUploadAlt, FaDownload, FaExternalLinkAlt, FaGithub, FaHistory, FaLayerGroup, FaPlay, FaRedo, FaRegWindowMaximize, FaStopwatch, FaSync, FaTimes, FaTimesCircle, FaTrash, FaUndo, FaWifi, FaExclamationTriangle, FaSave, FaUser} from "react-icons/fa";
+import { FaGlobe, FaBell, FaLanguage, FaBookmark, FaBug, FaCameraRetro, FaCheck, FaCheckCircle, FaChevronDown, FaChevronLeft, FaChevronRight, FaClock, FaCloudUploadAlt, FaDownload, FaExternalLinkAlt, FaGithub, FaHistory, FaLayerGroup, FaMicrochip, FaPlay, FaRedo, FaRegWindowMaximize, FaStopwatch, FaSync, FaTimes, FaTimesCircle, FaTrash, FaUndo, FaWifi, FaExclamationTriangle, FaSave, FaUser} from "react-icons/fa";
 import { Focusable, Navigation, host } from "@ludo/host";
 import { toaster, notificationPrefs, saveNotificationPrefs, loadNotificationPrefs } from "../toast";
 import { useAutoFocus } from "../shell";
@@ -123,7 +123,7 @@ function _startBenchPoll(before: string | null) {
 // work that happened while no UI was open.
 const ACTIVITY_ICONS: Record<string, any> = {
   download: FaDownload, install: FaDownload, sync: FaSync, save: FaSave, delete: FaTrash,
-  account: FaUser, error: FaExclamationTriangle,
+  account: FaUser, error: FaExclamationTriangle, emulator_update: FaMicrochip,
 };
 
 // Settings' shape — whether the RetroDECK and Steam sections exist, and the

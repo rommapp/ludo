@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from romm_sync_engine import sync_core  # noqa: E402
 from romm_sync_engine.sync_core import RetroArchInterface  # noqa: E402
+from romm_sync_engine.updates import CheckFailed  # noqa: E402
 
 FAILURES = []
 API = 'https://api.github.com/repos/portare-ch/hakuX-lr'
@@ -63,7 +64,7 @@ class Site:
         self.calls.append(url)
         if self.down:
             raise OSError('404')
-        r = mock.MagicMock()
+        r = mock.MagicMock(url=url, history=())
         r.__enter__.return_value = r
         r.headers = {}
         r.iter_content.return_value = [self.data]
@@ -139,6 +140,29 @@ def main():
                 got = interface(cores).download_core('hakux-lr')
             check(f'{what} is refused', got['success'], False)
             check('and leaves nothing', list(cores.iterdir()), [])
+        # Asked by the update check: no answer isn't "no release".
+        ra = interface(cores)
+        site = Site()
+        with mock.patch.object(sync_core.requests, 'get', side_effect=site.get):
+            ra.github_core_release('hakux-lr')
+            check('looked at twice, asked once',
+                  (ra.github_core_release('hakux-lr')['date'], len(site.calls)), ('2026-12-02', 2))
+
+            def later():
+                when, entry = ra._github_cores['hakux-lr']
+                ra._github_cores['hakux-lr'] = when - sync_core.GITHUB_ANSWER_LASTS, entry
+            later()
+            ra.github_core_release('hakux-lr')
+            check('asked again later', len(site.calls), 4)
+            later()
+            site.down = True
+            try:
+                ra.github_core_release('hakux-lr')
+                check('no answer', 'none', 'CheckFailed')
+            except CheckFailed:
+                check('no answer', True, True)
+            site.down = False
+            check('which is not remembered', bool(ra.github_core_release('hakux-lr')), True)
         with mock.patch.object(sync_core.requests, 'get', side_effect=Site(down=True).get):
             check('gone by then: a plain message',
                   interface(cores).download_core('hakux-lr')['message'],

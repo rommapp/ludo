@@ -129,6 +129,17 @@ const GAME = {
 };
 
 export const POPULATED_FIXTURES = {
+  emulator_updates: {
+    success: true, checked_at: 1792449790, stale: false,
+    failed_groups: [], auto_check: true,
+    items: [
+      { id: "flatpak:x", group: "apps", name: "Emulator X", current: "1.0", latest: "1.1", size: 60e6 },
+      { id: "core:snes9x", group: "cores", name: "snes9x", current: "2026-01-01", latest: "2026-12-25", size: 0 },
+      { id: "core:mgba", group: "cores", name: "mgba", current: "2026-01-01", latest: "2026-12-25", size: 0 },
+    ],
+    run: { active: false, id: "", name: "", percent: null, bytes_done: 0, bytes_total: 0,
+      position: 0, count: 0, failed: [], waiting: false },
+  },
   // Two standalone emulators beside RetroDECK, so the Emulators page has rows.
   get_emulator_status: {
     success: true, installed: true, kind: "retrodeck",

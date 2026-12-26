@@ -60,7 +60,8 @@ def record(kind, title, detail='', rom_id=None, action=None):
     """Append one activity entry.
 
     kind: free-form tag the UI maps to an icon —
-          'download' | 'sync' | 'save' | 'delete' | 'account' | 'error'
+          'download' | 'sync' | 'save' | 'delete' | 'account' | 'error' |
+          'emulator_update'
     rom_id: optional, for entries that name one rom. Lets the UI turn the row
           into a link to that game. Omitted from the entry entirely when not
           given, so older logs and callers that don't pass it read back

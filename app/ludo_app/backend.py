@@ -112,6 +112,7 @@ try:
     )
     from romm_sync_engine import ps3_games, ps3_link
     from .ps3_add_ons import Ps3AddOns
+    from .emulator_updates import EmulatorUpdates
     from romm_sync_engine import retrodeck_vita3k, vita_games
     from romm_sync_engine import xenia
     SYNC_CORE_AVAILABLE = True
@@ -1300,6 +1301,7 @@ class LudoBackend:
         # fetch_switch_add_on is downloading for that game.
         self._switch_fetch_state = {}
         self._ps3_add_ons = Ps3AddOns(self) if SYNC_CORE_AVAILABLE else None
+        self._emulator_updates = EmulatorUpdates(self) if SYNC_CORE_AVAILABLE else None
         RomMClient.region_order_source = self._saved_region_order
         RomMClient.language_source = self._saved_language
         logging.info(f"Ludo backend {self._host.version} on host "
@@ -1334,6 +1336,8 @@ class LudoBackend:
             for future, work in list(self._rpc_jobs.items()):
                 work.cancel()
                 future.cancel()
+        if self._emulator_updates:
+            self._emulator_updates.stop()
         stop = self._detach_sync()
         thread = threading.Thread(target=stop, name='ludo-stop-sync', daemon=True)
         thread.start()
@@ -1529,6 +1533,9 @@ class LudoBackend:
         # Desktop: re-apply Steam shortcut changes a running Steam overwrote.
         threading.Thread(target=self._steam_shortcut_loop, args=(self._stop_event,),
                          daemon=True, name="steam-shortcuts").start()
+
+        threading.Thread(target=self._emulator_update_loop, args=(self._stop_event,),
+                         daemon=True, name="emulator-update-check").start()
 
         logging.info("Sync started (retry + reachability threads; managers start on connect)")
 
@@ -6240,6 +6247,35 @@ class LudoBackend:
         while flatpak reports nothing parseable — show it as indeterminate."""
         return {'success': True, **self._emu_install}
 
+    async def emulator_updates(self, refresh: bool = False):
+        """The updates there are for emulators and cores, and how far a run of
+        them has got. See EmulatorUpdates.state. `refresh` looks online first."""
+        try:
+            if refresh:
+                await asyncio.to_thread(self._emulator_updates.check)
+                self._emulator_updates.seen()
+            return self._emulator_updates.state()
+        except Exception as e:
+            logging.error(f"emulator_updates error: {e}", exc_info=True)
+            return {'success': False, 'items': [], 'message': str(e)}
+
+    async def update_emulators(self, ids: list):
+        """Install these updates in the background, by the ids above."""
+        try:
+            return await asyncio.to_thread(self._emulator_updates.start, ids)
+        except Exception as e:
+            logging.error(f"update_emulators error: {e}", exc_info=True)
+            return {'success': False, 'reason': 'error', 'message': str(e)}
+
+    async def set_emulator_update_check(self, enabled: bool):
+        """Whether Ludo looks for these updates once a day and says so."""
+        try:
+            self._emulator_updates.set_auto_check(enabled)
+            return {'success': True, 'enabled': bool(enabled)}
+        except Exception as e:
+            logging.error(f"set_emulator_update_check error: {e}", exc_info=True)
+            return {'success': False, 'message': str(e)}
+
     async def get_core_mappings(self):
         """For the core-mapping settings page: one row per platform in the
         user's library, showing how the launch core resolves and the options
@@ -6305,8 +6341,15 @@ class LudoBackend:
             ra = self._retroarch
             if not ra:
                 return {'success': False, 'message': 'RetroArch interface unavailable'}
-            result = await asyncio.get_event_loop().run_in_executor(
-                None, ra.download_core, core)
+            lock = self._emulator_updates.exclusive()
+            if not lock:
+                return {'success': False, 'core': core,
+                        'message': 'Emulator updates are running. Try again once they are done.'}
+            try:
+                result = await asyncio.get_event_loop().run_in_executor(
+                    None, ra.download_core, core)
+            finally:
+                lock.release()
             if result.get('success'):
                 logging.info(f"Installed emulator core: {core}")
             return result
@@ -10924,6 +10967,10 @@ class LudoBackend:
                 _events.publish('game')
         except Exception as e:
             logging.warning(f"forgetting steam shortcuts failed: {e}")
+
+    def _emulator_update_loop(self, stop):
+        """Look for updates of emulators and cores once a day."""
+        self._emulator_updates.loop(stop)
 
     def _steam_shortcut_loop(self, stop):
         """Steam saves its in-memory shortcut list over shortcuts.vdf, undoing

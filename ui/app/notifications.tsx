@@ -503,6 +503,13 @@ const drainToasts = async () => {
         });
         continue;
       }
+      if (ev.action?.kind === 'emulator_updates') {
+        toaster.toast({
+          title, body, duration: 8000, critical: !!ev.critical,
+          onClick: () => { try { Navigation.Navigate('/romm-sync-emulators'); } catch { /* ignore */ } },
+        });
+        continue;
+      }
       toaster.toast({
         title,
         body,

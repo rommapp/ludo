@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from romm_sync_engine import sync_core  # noqa: E402
 from romm_sync_engine.sync_core import RetroArchInterface  # noqa: E402
+from romm_sync_engine.updates import Interrupted  # noqa: E402
 
 FAILURES = []
 BASE = 'https://bot/x'
@@ -31,7 +32,7 @@ def check(label, got, want):
     print(('ok  ' if got == want else 'FAIL'), label, '' if got == want else f'{got!r} != {want!r}')
 
 
-def run_case(label, initial_crc, refreshed_crc, success, corrupt=False):
+def run_case(label, initial_crc, refreshed_crc, success, corrupt=False, game=False):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_STORED) as archive:
         archive.writestr(CORE, PAYLOAD)
@@ -47,6 +48,7 @@ def run_case(label, initial_crc, refreshed_crc, success, corrupt=False):
         dest.mkdir()
         final = dest / CORE
         final.write_bytes(b'existing core')
+        final.chmod(0o700)
         cache_file = root / 'libretro_core_index.json'
         cache_file.write_text(json.dumps({
             'base': BASE, 'fetched': time.time(),
@@ -67,9 +69,9 @@ def run_case(label, initial_crc, refreshed_crc, success, corrupt=False):
                     raise refreshed_crc
                 text = (f'2026-01-01 {refreshed_crc} {CORE}.zip\n'
                         if refreshed_crc else '')
-                return mock.Mock(text=text, raise_for_status=lambda: None)
+                return mock.Mock(text=text, raise_for_status=lambda: None, url=url, history=())
             assert url == BASE + '/' + CORE + '.zip', url
-            response = mock.MagicMock()
+            response = mock.MagicMock(url=url, history=())
             response.__enter__.return_value = response
             response.headers = {'Content-Length': str(len(data))}
             response.iter_content.return_value = [data]
@@ -79,6 +81,14 @@ def run_case(label, initial_crc, refreshed_crc, success, corrupt=False):
                 mock.patch.object(sync_core.requests, 'get', side_effect=get) as http, \
                 mock.patch.object(ra, 'list_downloadable_cores',
                                   wraps=ra.list_downloadable_cores) as index:
+            if game:
+                try:
+                    ra.download_core('pcsx2', mock.Mock(side_effect=Interrupted))
+                    check(label, 'went on', 'Interrupted')
+                except Interrupted:
+                    check(label, [(p, p.read_bytes()) for p in dest.iterdir()],
+                          [(final, b'existing core')])
+                return
             result = ra.download_core('pcsx2')
 
         refresh = initial_crc != CRC
@@ -98,7 +108,9 @@ def run_case(label, initial_crc, refreshed_crc, success, corrupt=False):
             check(label + ': memory cache refreshed', ra._buildbot_index_cache['pcsx2']['crc'], CRC)
             check(label + ': disk cache refreshed',
                   json.loads(cache_file.read_text())['cores']['pcsx2']['crc'], CRC)
+        check(label + ': its rights kept', final.stat().st_mode & 0o777, 0o700)
         if not success:
+            check(label + ': why', result['why'], 'damaged')
             check(label + ': rejection reason',
                   'Bad CRC-32' in result['message'] if corrupt else 'checksum mismatch' in result['message'],
                   True)
@@ -111,6 +123,7 @@ def main():
     run_case('refresh unavailable returns stale', OLD_CRC, OSError('unreachable'), False)
     run_case('refreshed entry absent', OLD_CRC, None, False)
     run_case('corrupt ZIP payload, matching header', CRC, CRC, False, corrupt=True)
+    run_case('a game stops it', CRC, CRC, False, game=True)
     return 1 if FAILURES else 0
 
 

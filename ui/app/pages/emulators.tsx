@@ -2,7 +2,7 @@ import { cloneElement, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { EmulatorBuild, listEmulatorBuilds, setEmulatorBuild, setSwitchEmulator } from "../rpc";
 import { Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
-import { FaCheck, FaChevronLeft, FaChevronRight, FaGamepad, FaSync } from "react-icons/fa";
+import { FaCheck, FaChevronLeft, FaChevronRight, FaDownload, FaGamepad, FaSync } from "react-icons/fa";
 import { toaster } from "../toast";
 import { V2 } from "../theme";
 import { V2_FOCUS_STYLE, v2Page } from "../focus";
@@ -10,6 +10,7 @@ import { libBack, libNavigate } from "../nav";
 import { GameActionButton, MODAL_SCRIM_INSET, UserMenuRow, V2CardRow, V2SettingsSection } from "../kit";
 import { _forceGamepadFocus } from "../shell";
 import { EmuStandalone, activeSwitchEmulator, emulatorAdvice, loadEmulatorStatus, switchEmulators, useEmulatorStatus } from "../emulator";
+import { EmulatorUpdatesSection, useEmulatorUpdates } from "../emulatorUpdates";
 // Settings ▸ Emulators — every emulator Ludo drives, one row each in the same
 // shape: the name, where it lives, and a line about how it was found. A opens
 // that emulator's own page (RetroArch/RetroDECK: its cores) or its build choice
@@ -25,6 +26,9 @@ const showPath = (p: string) => (p.startsWith('flatpak:') ? `flatpak run ${p.sli
 
 export function EmulatorsPage() {
   const status = useEmulatorStatus();
+  const updates = useEmulatorUpdates();
+  const ready = updates.state?.items || [];
+  const run = updates.state?.run;
   const [builds, setBuilds] = useState<Record<string, BuildSet>>({});
   const keys = (status?.standalone || []).map((e) => e.key).join(',');
   const loadBuilds = () => {
@@ -130,10 +134,23 @@ export function EmulatorsPage() {
     <Focusable noFocusRing
       onCancelButton={() => libBack("/romm-sync-settings")}
       style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 20px 0' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-        <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
+        <div style={{ flexShrink: 0 }}>
+          <GameActionButton name={t('common.back')} icon={<FaChevronLeft size={16} />} onClick={() => libBack("/romm-sync-settings")} />
+        </div>
         <div style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.01em' }}>{t('folders.emulators')}</div>
+        {(ready.length > 0 || run?.active) && (
+          <div style={{ marginLeft: 'auto' }}>
+            <GameActionButton icon={<FaDownload size={14} />} variant="emphasized" disabled={!!run?.active}
+              label={run?.active ? t('emuUpdates.runningOf', { n: run.position, total: run.count })
+                : t('emuUpdates.updateAll', { count: ready.length })}
+              onClick={() => updates.install(ready.map((u) => u.id))} />
+          </div>
+        )}
       </div>
+      {/* With no emulator at all, "up to date" would be a strange thing to read. */}
+      {(!status || status.installed || status.standalone?.some((e) => e.installed))
+        && <EmulatorUpdatesSection updates={updates} />}
       <V2SettingsSection title={t('addons.installedHeading')}>
         {/* Hairlines inside one card, first/last told they sit in its rounded
             ends — the shape Settings ▸ Emulator & folders uses. */}

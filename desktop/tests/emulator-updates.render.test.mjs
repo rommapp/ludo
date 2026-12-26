@@ -1,0 +1,198 @@
+// Settings ▸ Emulators ▸ Updates: one row per emulator, the cores folded into
+// one, and a button for everything.
+//
+// Needs `npm run build` first, like routes.render.test.mjs.
+import test, { after, before, describe } from "node:test";
+import assert from "node:assert/strict";
+
+import { PAD, distIsBuilt, launchBrowser, openRoute, startServer } from "./support/render-harness.mjs";
+import { POPULATED_FIXTURES } from "./support/fixtures.mjs";
+
+let playwright = null;
+try { playwright = await import("playwright"); } catch { console.warn("[emulator-updates.render] playwright not installed — skipping"); }
+const SKIP = !playwright ? "playwright is not installed"
+  : !distIsBuilt() ? "no build — run `npm run build`" : false;
+
+const base = POPULATED_FIXTURES.emulator_updates;
+
+describe("Emulator updates", { skip: SKIP }, () => {
+  let browser;
+  before(async () => { browser = await launchBrowser(playwright); });
+  after(async () => { await browser?.close(); });
+
+  async function onPage(state, run, { answer = { success: true }, more = {} } = {}) {
+    const srv = await startServer({ fixtures: { ...POPULATED_FIXTURES, emulator_updates: state, ...more } });
+    const r = await openRoute(browser, srv.origin, "/romm-sync-emulators");
+    r.page.setDefaultTimeout(5000);
+    const picks = [];
+    await r.page.route("**/api/update_emulators", (route) => {
+      picks.push(route.request().postDataJSON().args[0]);
+      return route.fulfill({ contentType: "application/json",
+        body: JSON.stringify({ result: answer }) });
+    });
+    try {
+      await run(r, picks);
+      assert.deepEqual(r.errors, []);
+    } finally { await r.close(); await srv.close(); }
+  }
+  const sent = async (calls, wanted) => {
+    for (const end = Date.now() + 5000; calls.length < wanted.length && Date.now() < end;) {
+      await new Promise((go) => { setTimeout(go, 50); });
+    }
+    assert.deepEqual(calls, wanted);
+  };
+  const row = (r, text) => r.page.locator(".desk-focusable").filter({ hasText: text }).last();
+
+  test("update all, one emulator, or one core", () => onPage(base, async (r, picks) => {
+    let { text } = await r.probe();
+    assert.ok(text.includes("1.0 → 1.1"), text.slice(0, 400));
+    assert.ok(!text.includes("snes9x"), "the cores are not folded");
+    await r.page.getByText("Update all (3)").click();
+    await row(r, "1.0 → 1.1").click();
+    await row(r, "2 RetroArch cores").click();
+    await row(r, "snes9x").click();
+    await row(r, "Update all the cores").click();
+    await sent(picks, [["flatpak:x", "core:snes9x", "core:mgba"], ["flatpak:x"],
+      ["core:snes9x"], ["core:snes9x", "core:mgba"]]);
+  }));
+
+  test("a run shows how far it is and takes no other", () => onPage({
+    ...base, run: { ...base.run, active: true, id: "flatpak:x", name: "Emulator X", percent: 42,
+      bytes_done: 42e6, bytes_total: 100e6, position: 1, count: 3 },
+  }, async (r, picks) => {
+    const { text } = await r.probe();
+    assert.ok(text.includes("Updating 1 of 3") && text.includes("Downloading 42%"), text.slice(0, 400));
+    await row(r, "42%").click();
+    await r.settle(300);
+    assert.deepEqual(picks, []);
+  }));
+
+  test("a run says when it installs, and when a game holds it", async () => {
+    const run = { ...base.run, active: true, id: "flatpak:x", name: "Emulator X", position: 1, count: 1,
+      bytes_done: 100e6, bytes_total: 100e6 };
+    for (const [more, said] of [[{}, "Installing"], [{ waiting: true }, "On hold until you close the game"]]) {
+      await onPage({ ...base, run: { ...run, ...more } }, async (r) => {
+        const { text } = await r.probe();
+        assert.ok(text.includes(said), text.slice(0, 400));
+      });
+    }
+  });
+
+  const failure = (id, group, name) => ({ id, group, name, why: "space",
+    message: "in English", message_key: "emuUpdates.noSpace" });
+  test("a failure says why and can be tried again", () => onPage({
+    ...base, run: { ...base.run, failed: [failure("flatpak:x", "apps", "Emulator X")] },
+  }, async (r, picks) => {
+    await row(r, "1.0 → 1.1").filter({ hasText: "Not enough free space on the disk" }).click();
+    await sent(picks, [["flatpak:x"]]);
+  }));
+
+  test("cores that failed are told while folded", () => onPage({
+    ...base, run: { ...base.run, failed: [failure("core:mgba", "cores", "mgba"), failure("core:snes9x", "cores", "snes9x")] },
+  }, async (r) => {
+    await row(r, "2 updates failed").click();
+    await row(r, "Could not update · Not enough free space on the disk").waitFor();
+  }));
+
+  for (const [reason, said] of [["playing", "Close the game or emulator first."],
+    ["elsewhere", "already running in the other Ludo"]]) {
+    test(`refused: ${reason}`, () => onPage(base, async (r) => {
+      await row(r, "1.0 → 1.1").click();
+      await r.page.getByText(said).first().waitFor();
+    }, { answer: { success: false, reason } }));
+  }
+
+  test("save states are warned about when there is something to update", async () => {
+    await onPage(base, async (r) => { await r.page.getByText("Before updating, save inside your games").waitFor(); });
+    await onPage({ ...base, items: [] }, async (r) => {
+      await r.page.getByText("Everything is up to date").waitFor();
+      assert.ok(!(await r.probe()).text.includes("Before updating"));
+    });
+  });
+
+  test("a narrow window keeps the Back button whole", () => onPage(base, async (r) => {
+    await r.page.setViewportSize({ width: 420, height: 800 });
+    const box = await r.page.getByRole("button", { name: "Back" }).first().boundingBox();
+    assert.ok(box.width >= 40, JSON.stringify(box));
+  }));
+
+  test("a source that did not answer is told", () => onPage({ ...base, failed_groups: ["apps"] }, async (r) => {
+    await r.page.getByText("Could not check everything").waitFor();
+  }));
+
+  test("no emulator: nothing said to be up to date", () => onPage({ ...base, items: [] }, async (r) => {
+    await r.page.getByText("Installed", { exact: false }).first().waitFor();
+    await r.settle(500);
+    assert.ok(!(await r.probe()).text.includes("Everything is up to date"));
+  }, { more: { get_emulator_status: { success: true, installed: false, kind: "none", standalone: [] } } }));
+
+  // A backend that installs: `now` is what it answers, changed as it goes.
+  const live = async (r) => {
+    const live = { now: base };
+    await r.page.route("**/api/emulator_updates", (route) => route.fulfill({
+      contentType: "application/json", body: JSON.stringify({ result: live.now }) }));
+    return live;
+  };
+  const focused = (r) => r.page.evaluate(() => {
+    const e = document.activeElement;
+    return e?.closest(".desk-app") ? (e.innerText || e.getAttribute("aria-label") || "").trim() : "";
+  });
+
+  for (const [what, arrive] of [["Update all", null], ["Emulator X", "Emulator X"]]) {
+    test(`the pad starts "${what}" and is not lost when the rows go`, () => onPage(base, async (r, picks) => {
+      const backend = await live(r);
+      const dir = async (key) => { await r.page.keyboard.press(key); await r.page.waitForTimeout(350); };
+      if (arrive) for (let i = 0; i < 4 && !(await focused(r)).includes(arrive); i++) await dir("ArrowDown");
+      else for (let i = 0; i < 4 && !(await focused(r)).includes(what); i++) await dir(i % 2 ? "ArrowRight" : "ArrowUp");
+      assert.ok((await focused(r)).includes(what), `on "${await focused(r)}"`);
+      backend.now = { ...base, run: { ...base.run, active: true, id: "flatpak:x", name: "Emulator X",
+        percent: 5, bytes_done: 3e6, bytes_total: 60e6, position: 1, count: 1 } };
+      await r.pressPad(PAD.OK, { settleMs: 900 });
+      assert.equal(picks.length, 1);
+      // Its row is gone: the pad stays at that place, not up on Back.
+      backend.now = { ...base, items: base.items.slice(1) };
+      await r.page.getByText("Update all (2)").waitFor();
+      await r.settle(400);
+      if (arrive) assert.ok((await focused(r)).includes("RetroArch cores"), `on "${await focused(r)}"`);
+      backend.now = { ...base, items: [] };
+      for (let i = 0; i < 6 && !(await focused(r)).includes("Check for Updates"); i++) await dir("ArrowDown");
+      await r.pressPad(PAD.OK, { settleMs: 300 });
+      await r.page.getByText("Everything is up to date").waitFor();
+      await r.settle(400);
+      await dir("ArrowDown");
+      assert.notEqual(await focused(r), "", "nothing holds the focus");
+      const before = await focused(r);
+      await dir("ArrowDown");
+      assert.notEqual(await focused(r), before, "the pad no longer moves");
+    }));
+  }
+
+  test("touch: a tap updates, opens the cores and flips the daily check", async () => {
+    const srv = await startServer({ fixtures: POPULATED_FIXTURES });
+    const context = await browser.newContext({ hasTouch: true, viewport: { width: 1280, height: 800 } });
+    const r = await openRoute(context, srv.origin, "/romm-sync-emulators");
+    r.page.setDefaultTimeout(5000);
+    const calls = [];
+    for (const rpc of ["update_emulators", "set_emulator_update_check"]) {
+      await r.page.route(`**/api/${rpc}`, (route) => {
+        calls.push(route.request().postDataJSON().args[0]);
+        return route.fulfill({ contentType: "application/json", body: JSON.stringify({ result: { success: true } }) });
+      });
+    }
+    try {
+      await r.page.getByText("Update all (3)").tap();
+      await row(r, "1.0 → 1.1").tap();
+      await row(r, "2 RetroArch cores").tap();
+      await row(r, "mgba").tap();
+      await row(r, "Check every day").tap();
+      await sent(calls, [["flatpak:x", "core:snes9x", "core:mgba"], ["flatpak:x"], ["core:mgba"], false]);
+      assert.deepEqual(r.errors, []);
+    } finally { await context.close(); await srv.close(); }
+  });
+
+  test("nothing to update", () => onPage({ ...base, items: [] }, async (r) => {
+    const { text } = await r.probe();
+    assert.ok(text.includes("Everything is up to date"), text.slice(0, 400));
+    assert.ok(!text.includes("Update all"));
+  }));
+});
