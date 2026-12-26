@@ -4,6 +4,7 @@ Run with `python3 engine/tests/test_ps3_link.py`.
 """
 import json
 import os
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from romm_sync_engine import ps3_link as pl  # noqa: E402
+from romm_sync_engine import ps3_install as pi, ps3_link as pl  # noqa: E402
 import test_ps3_saves as ps3  # noqa: E402
 
 FAILURES = []
@@ -171,10 +172,429 @@ def again(tmp):
     check('...and both sides have what they had', (seen, (core / 'game/BCES00511/v').exists(),
           (own / save / 'D').read_bytes()), ([], True, b'own'))
     pl.link(core, own, {save: 'core'}, moved=lambda *a: seen.append(a))
-    check('each game that moved is told', seen, [('BCES00511', core, own)])
+    check('each game that moved is told', seen, [('BCES00511', core, own, None)])
     old = tree(aside(core)[0])
     check('both replaced saves are kept', (old[f'{pl.REPLACED}/{save}/D'], old[f'{pl.REPLACED}/{save}-2/D']),
           (b'first time', b'own'))
+
+
+def game(drive, version, files, title='BCES00569'):
+    for name, data in {**files, 'PARAM.SFO': ps3.param_sfo(APP_VER=version)}.items():
+        write(drive / 'game' / title / name, data)
+
+
+def trophies(unlocked, of=3):
+    """A TROPUSR.DAT as RPCS3 writes it, with a table of each kind."""
+    four = b''.join(struct.pack('>4I', 4, 0x50, i, 0) + bytes(0x50) for i in range(of))
+    six = b''.join(struct.pack('>4I2I', 6, 0x60, i, 0, i, int(i < unlocked)) + bytes(0x58)
+                   for i in range(of))
+    at = 0x30 + 2 * 0x20
+    return (struct.pack('>4I', 0x818F54AD, 0x10000, 2, 0) + bytes(32)
+            + struct.pack('>4I2Q', 4, 0x50, 1, of, at, 0)
+            + struct.pack('>4I2Q', 6, 0x60, 1, of, at + len(four), 0) + four + six)
+
+
+def across(call):
+    """``call``, as if the core's drive and RPCS3's were on two disks."""
+    def crossing(a, b, **k):
+        if ('/core/' in str(a)) != ('/core/' in str(b)):
+            raise OSError(18, 'Invalid cross-device link')
+        return call(a, b, **k)
+    return crossing
+
+
+def one_game(tmp):
+    """A game in both: the newer version, with the DLC of either."""
+    real = pl.os.rename, pl.os.link
+    for disks in ('one disk', 'two disks'):
+        if disks == 'two disks':
+            pl.os.rename, pl.os.link = map(across, real)
+        try:
+            for newer in ('core', 'own'):
+                where = f'{newer} newer, {disks}'
+                core, own = pair(tmp, where)
+                ver = {'core': '01.05', 'own': '01.05', newer: '02.17'}
+                for name, drive in (('core', core), ('own', own)):
+                    game(drive, ver[name], {'USRDIR/EBOOT.BIN': name.encode(),
+                                            f'USRDIR/dlc/{name}.edat': name.encode()})
+                    (drive / 'game/BCES00569/USRDIR' / f'empty-{name}').mkdir()
+                before, seen = {'core': tree(core), 'own': tree(own)}, []
+                pl.link(core, own, moved=lambda *a: seen.append(a))
+                got = own / 'game/BCES00569'
+                check(f'{where}: the newer game, with the DLC of both', tree(got), {
+                    'PARAM.SFO': ps3.param_sfo(APP_VER='02.17'),
+                    'USRDIR/EBOOT.BIN': newer.encode(),
+                    'USRDIR/dlc/core.edat': b'core', 'USRDIR/dlc/own.edat': b'own'})
+                check('...its empty folders too', (got / f'USRDIR/empty-{newer}').is_dir(), True)
+                check('...told so', seen, [('BCES00569', core, own, newer == 'core')])
+                check('...the core\'s is whole in the folder set aside',
+                      tree(aside(core)[0]), before['core'])
+                kept = own.parent / pl.KEPT
+                check('...and RPCS3\'s beside its drive, if it lost',
+                      tree(kept / 'BCES00569') if kept.exists() else None,
+                      {k.removeprefix('game/BCES00569/'): v for k, v in before['own'].items()}
+                      if newer == 'core' else None)
+                check('...nothing half-made is left',
+                      [p for p in own.rglob('*') if p.name.startswith(pl._PARTIAL)], [])
+        finally:
+            pl.os.rename, pl.os.link = real
+
+    # Cut short while the files are brought, on either side.
+    for newer in ('core', 'own'):
+        core, own = pair(tmp, f'cut {newer}')
+        game(core, '02.17' if newer == 'core' else '01.05', {'a': b'core', 'b': b'c'})
+        game(own, '02.17' if newer == 'own' else '01.05', {'a': b'own', 'z': b'o'})
+        before, (rename, link) = tree(own), real
+        pl.os.link = lambda *a, **k: (_ for _ in ()).throw(OSError('no links'))
+        copy2 = pl.shutil.copy2
+
+        def full(src, dst, **k):
+            write(Path(dst), b'half')
+            raise OSError(28, 'No space left on device')
+        pl.shutil.copy2 = full
+        try:
+            check(f'{newer} newer, disk full: said', 'No space' in refused(
+                lambda: pl.link(core, own)), True)
+        finally:
+            pl.os.link, pl.shutil.copy2 = link, copy2
+        check('...and the game is as it was', (tree(own), core.is_symlink()), (before, False))
+        check('...nor while an emulator runs', (bool(refused(
+            lambda: pl.link(core, own, running=lambda: True))),
+            tree(own)['game/BCES00569/a']), (True, b'own'))
+        pl.link(core, own)
+        check('...then it goes', {k: v for k, v in tree(own / 'game/BCES00569').items()
+                                  if k != 'PARAM.SFO'},
+              {'a': newer.encode(), 'b': b'c', 'z': b'o'})
+
+    # A file on one side where the other has a folder.
+    core, own = pair(tmp, 'shapes')
+    game(core, '01.00', {'x/deep': b'1', 'y': b'2'})
+    game(own, '01.01', {'x': b'file', 'y/deep': b'3'})
+    pl.link(core, own)
+    got = tree(own / 'game/BCES00569')
+    check('a file against a folder: the newer stays', (got['x'], got['y/deep'], len(got)),
+          (b'file', b'3', 3))
+
+
+def in_child(call, stop_at):
+    """Run ``call`` in a process that dies, with no clean-up, at the
+    ``stop_at``-th change it makes to a disk. True if it got to its end."""
+    pid = os.fork()
+    if pid:
+        return os.waitpid(pid, 0)[1] == 0
+    left = [stop_at]
+
+    def dying(real):
+        def step(*a, **k):
+            left[0] -= 1
+            if left[0] < 0:
+                os._exit(9)
+            return real(*a, **k)
+        return step
+    for name in ('rename', 'link', 'mkdir', 'symlink', 'unlink', 'rmdir'):
+        setattr(os, name, dying(getattr(os, name)))
+    try:
+        call()
+    finally:
+        os._exit(0 if left[0] >= 0 else 9)
+
+
+def killed(tmp):
+    """Killed at each step in turn, then done again: always the same end."""
+    save, cup = f'{USER}/savedata/BCES00001-S', f'{USER}/trophy/NPWR1_00'
+
+    def drives(name):
+        core, own = pair(tmp, name)
+        game(core, '02.00', {'a': b'core', 'dlc/core': b'c'})
+        game(own, '01.00', {'a': b'own', 'dlc/own': b'o'})
+        game(core, '01.00', {'b': b'core', 'dlc/core': b'c'}, 'BCES00002')
+        game(own, '02.00', {'b': b'own', 'dlc/own': b'o'}, 'BCES00002')
+        game(core, '01.00', {'c': b'core'}, 'BCES00003')
+        write(core / 'game' / pl.MARKS / 'BCES00003_v01.00', b'')
+        for drive, side, n in ((core, b'core', 2), (own, b'own', 1)):
+            write(drive / save / 'D', side)
+            write(drive / save / 'E', b'e')
+            write(drive / cup / 'TROPUSR.DAT', trophies(n))
+            rec = drive.parents[1] / 'rec'
+            for title in ('BCES00569', 'BCES00002', 'BCES00003'):
+                if not (drive / 'game' / title).exists():
+                    continue
+                name = side.decode()
+                pi._write_manifest(rec, drive, title, pi._manifest(
+                    ['PARAM.SFO', f'dlc/{name}'], [], [name],
+                    pl._version(drive / 'game' / title)))
+        return core, own, pl.Link(core, own, rec / 'link.json', lambda: False, rec / 'lock',
+                                  lambda *a: pi.moved(rec, *a)), rec
+
+    def result(own, rec):
+        known = [pi.manifest(rec, own, t) for t in ('BCES00569', 'BCES00002', 'BCES00003')]
+        return tree(own), [(k.get('update'), sorted(k.get('dlc', [])), k.get('files'))
+                           for k in known]
+    core, own, link, rec = drives('not killed')
+    link.answer(True, {save: 'core'})
+    want = result(own, rec)
+    check('both DLC, the save picked and the most trophies', (
+        {k: v for k, v in want[0].items() if 'SFO' not in k and 'TROP' not in k},
+        pl._unlocked(own / cup), want[1]), (
+        {'game/BCES00569/a': b'core', 'game/BCES00569/dlc/core': b'c', 'game/BCES00569/dlc/own': b'o',
+         'game/BCES00002/b': b'own', 'game/BCES00002/dlc/core': b'c', 'game/BCES00002/dlc/own': b'o',
+         'game/BCES00003/c': b'core', f'game/{pl.MARKS}/BCES00003_v01.00': b'', f'{save}/D': b'core',
+         f'{save}/E': b'e'},
+        2, [('02.00', ['core', 'own'], ['PARAM.SFO', 'dlc/core', 'dlc/own'])] * 2
+        + [('01.00', ['core'], ['PARAM.SFO', 'dlc/core'])]))
+    real = os.rename, os.link, pl._one_disk
+    for disks in ('one disk', 'two disks'):
+        if disks == 'two disks':
+            os.rename, os.link = map(across, real[:2])
+            pl._one_disk = lambda path, folder: False
+        try:
+            bad, n = every_step(drives, result, want, save, disks)
+        finally:
+            os.rename, os.link, pl._one_disk = real
+        check(f'{disks}, killed at each of {n} steps: nothing lost, and the same end',
+              (bad, n > 40), ([], True))
+
+
+def every_step(drives, result, want, save, disks):
+    """([what went wrong], how many steps there are)."""
+    bad, n = [], 0
+    while True:
+        core, own, link, rec = drives(f'killed {n}, {disks}')
+        done = in_child(lambda: link.answer(True, {save: 'core'}), n)
+        everything = [v for top in (core.parent, own.parent) for v in tree(top).values()]
+        if not {b'core', b'own', b'c', b'o', trophies(1), trophies(2)} <= set(everything):
+            bad.append((n, 'lost'))
+        asked = link.check()
+        if asked:
+            halves = [d for d in (core, own) if (d / save).exists() and len(tree(d / save)) != 2]
+            if halves:
+                bad.append((n, 'asked about half a save'))
+            link.answer(True, {c['id']: 'core' for c in asked['conflicts']})
+        if result(own, rec) != want or core.resolve() != own.resolve():
+            bad.append((n, 'another end'))
+        if done:
+            return bad, n
+        n += 1
+
+
+def failing(tmp):
+    """A failure leaves both sides as they were, and nothing in the way."""
+    def drives(name):
+        core, own = pair(tmp, name)
+        for title in ('BCES00001', 'BCES00002'):
+            game(core, '02.00', {'a': b'core'}, title)
+            game(own, '01.00', {'a': b'own'}, title)
+        return core, own, (tree(core), tree(own))
+    def half(own):
+        return list(own.rglob('.ludo-*'))
+
+    core, own, before = drives('second fails')
+    real, calls = pl._join, []
+
+    def second(*a):
+        calls.append(a)
+        real(*a)
+        if len(calls) == 2:
+            raise OSError(28, 'No space left on device')
+    pl._join = second
+    try:
+        said = refused(lambda: pl.link(core, own))
+    finally:
+        pl._join = real
+    check('the second game fails: nothing is left of the first', (
+        'No space' in said, half(own), (tree(core), tree(own))), (True, [], before))
+
+    core, own, before = drives('leftover')
+    write(own / 'game' / (pl._PARTIAL + 'BCES00009') / 'big', bytes(1000))
+    seen, real = [], pl._check_room
+    pl._check_room = lambda room: (seen.extend(half(own)), real(room))
+    try:
+        pl.link(core, own)
+    finally:
+        pl._check_room = real
+    check('what an earlier try left is gone before room is looked for', (seen, half(own)), ([], []))
+
+    core, own, before = drives('kept')
+    write(own.parent / pl.KEPT, b'a file in its place')
+    told = []
+    check('no place for the backup: said', bool(refused(
+        lambda: pl.link(core, own, moved=lambda *a: told.append(a)))), True)
+    check('...before anything changes', (told, half(own), (tree(core), tree(own))), ([], [], before))
+
+    save = f'{USER}/savedata/BCES00001-S'
+    core, own = pair(tmp, 'save fails')
+    write(core / save / 'D', b'core')
+    write(own / save / 'D', b'own')
+    real, pl.shutil.copytree = pl.shutil.copytree, lambda *a, **k: (_ for _ in ()).throw(OSError('unreadable'))
+    try:
+        check('the save picked can\'t be read: said',
+              'unreadable' in refused(lambda: pl.link(core, own, {save: 'core'})), True)
+    finally:
+        pl.shutil.copytree = real
+    check('...and RPCS3\'s is still in its place', (own / save / 'D').read_bytes(), b'own')
+
+
+def linked_folders(tmp):
+    """Games on a card, through a link of the user's."""
+    core, own = pair(tmp, 'card')
+    game(core, '02.00', {'a': b'core'})
+    game(own, '01.00', {'a': b'own'})
+    card = tmp / 'card/sd'
+    card.mkdir()
+    os.rename(own / 'game', card / 'game')
+    (own / 'game').symlink_to(card / 'game')
+
+    core2, own2 = pair(tmp, 'one on a card')
+    game(core2, '02.00', {'a': b'core'})
+    game(own2, '01.00', {'a': b'own', 'mine': b'm'})
+    os.rename(own2 / 'game/BCES00569', own2.parent / 'moved')
+    (own2 / 'game/BCES00569').symlink_to('../../moved')
+    pl.link(core2, own2)
+    check('a game that is a link: joined', {k: v for k, v in tree(own2 / 'game/BCES00569').items()
+                                           if k != 'PARAM.SFO'}, {'a': b'core', 'mine': b'm'})
+    core3, own3 = pair(tmp, "the core's on a card")
+    write(own3 / 'game/BCES00001/v')
+    game(core3.parent / 'sd', '01.00', {'a': b'core'})
+    (core3 / 'game').mkdir(parents=True)
+    (core3 / 'game/BCES00569').symlink_to('../../sd/game/BCES00569')
+    real, pl._one_disk = pl._one_disk, lambda path, folder: 'BCES00569' not in str(path)
+    try:
+        pl.link(core3, own3)
+    finally:
+        pl._one_disk = real
+    check('a game on a card is moved as the link it is', (
+        (own3 / 'game/BCES00569').is_symlink(), (own3 / 'game/BCES00569/a').read_bytes()),
+        (True, b'core'))
+    kept = own2.parent / pl.KEPT / 'BCES00569'
+    check('...and its backup still leads to it', (kept / 'a').read_bytes(), b'own')
+
+    pl.link(core, own)
+    check('a game folder that is a link stays one', (os.readlink(own / 'game'), (
+        card / 'game/BCES00569/a').read_bytes()), (str(card / 'game'), b'core'))
+
+
+def empty_save(tmp):
+    core, own = pair(tmp, 'empty save')
+    save = f'{USER}/savedata/BCES00001-S'
+    write(core / save / 'D', b'core')
+    (own / save).mkdir(parents=True)
+    write(own / 'game/BCES00001/v')
+    check('a save folder without files is not a save', pl.plan(core, own)['conflicts'], [])
+    (own / save / 'sub').mkdir()
+    pl.link(core, own)
+    check('...and takes the one there is', (own / save / 'D').read_bytes(), b'core')
+
+
+def saves_only(tmp):
+    """RPCS3 was never started: save sync alone has made its drive."""
+    core, own = pair(tmp, 'saves only')
+    write(own / f'{USER}/savedata/BCES00001-S/D')
+    game(core, '01.00', {'a': b'core'})
+    write(core / 'game' / pl.MARKS / 'BCES00569_v01.00', b'')
+    pl.link(core, own)
+    check('a drive without a game folder', sorted(p.name for p in (own / 'game').iterdir()),
+          ['BCES00569', pl.MARKS])
+
+
+def links_inside(tmp):
+    """A folder of a game that the user keeps elsewhere, through a link."""
+    for newer in ('core', 'own'):
+        for linked in ('core', 'own'):
+            core, own = pair(tmp, f'{newer} newer, {linked} linked')
+            for name, drive in (('core', core), ('own', own)):
+                game(drive, '02.00' if name == newer else '01.00',
+                     {'USRDIR/EBOOT.BIN': name.encode(), f'USRDIR/{name}.edat': name.encode()})
+                if name == linked:
+                    at = drive / 'game/BCES00569/USRDIR'
+                    os.rename(at, drive.parent / 'sd')
+                    at.symlink_to('../../../sd')
+            pl.link(core, own)
+            at = own / 'game/BCES00569/USRDIR'
+            check(f"{newer} newer, {linked}'s is a link: joined all the same",
+                  {p.name: p.read_bytes() for p in at.iterdir()},
+                  {'EBOOT.BIN': newer.encode(), 'core.edat': b'core', 'own.edat': b'own'})
+
+
+def unreadable(tmp):
+    """What can't be read is said, never taken for nothing."""
+    def closed(folder, call):
+        folder.chmod(0)
+        try:
+            return call()
+        finally:
+            folder.chmod(0o755)
+    core, own = pair(tmp, 'unreadable')
+    save = f'{USER}/savedata/BCES00001-S'
+    for drive in (core, own):
+        write(drive / save / 'D', drive.parent.name.encode())
+    for drive in (core, own):
+        check("a save that can't be read stops the link",
+              closed(drive / save, lambda: pl.plan(core, own)['state']), 'unavailable')
+    core, own = pair(tmp, 'unreadable game')
+    game(core, '02.00', {'USRDIR/a': b'core'})
+    game(own, '01.00', {'USRDIR/a': b'own'})
+    before = tree(own)
+    check('a game that can\'t be read: said', bool(closed(
+        core / 'game/BCES00569/USRDIR', lambda: refused(lambda: pl.link(core, own)))), True)
+    check('...and nothing changes', tree(own), before)
+
+
+def cut_install(tmp):
+    """An install cut short on either side is put back, then joined."""
+    for side in ('core', 'own'):
+        core, own = pair(tmp, f'cut install {side}')
+        game(core, '02.00', {'a': b'core', 'core': b'c'})
+        game(own, '01.00', {'a': b'own', 'own': b'o'})
+        drive = core if side == 'core' else own
+        old = pl.beside(drive) / pl.WORK / 'old/BCES00569'
+        old.parent.mkdir(parents=True)
+        os.rename(drive / 'game/BCES00569', old)
+        pl.link(core, own)
+        got = tree(own / 'game/BCES00569')
+        check(f"an install cut short in {side}'s drive", (got['a'], got.get('core'), got.get('own')),
+              (b'core', b'c', b'o'))
+
+
+def one_left(tmp):
+    """A swap was cut short, and the core is gone since."""
+    core, own = pair(tmp, 'one left')
+    game(own, '01.00', {'a': b'own'})
+    game(own, '02.00', {'a': b'joined'}, pl._READY + 'BCES00569')
+    pl.finish(None, own)
+    check('the game there stays', (tree(own)['game/BCES00569/a'], list(own.rglob('.ludo-*'))),
+          (b'own', []))
+    game(own, '02.00', {'a': b'joined'}, pl._READY + 'BCES00002')
+    pl.finish(None, own)
+    check('...but one already moved away is replaced',
+          tree(own)['game/BCES00002/a'], b'joined')
+
+
+def left_behind(tmp):
+    """Cut short, then "Keep separate": no copy of a game stays for good."""
+    core, own = pair(tmp, 'left behind')
+    for drive in (core, own):
+        game(drive, '01.00', {'a': drive.parent.name.encode()})
+    write(own / 'game' / (pl._PARTIAL + 'BCES00569') / 'big')
+    pl.Link(core, own, tmp / 'left.json', lambda: False, tmp / 'lock').check()
+    check('what was half-made goes at the next check', list(own.rglob('.ludo-*')), [])
+
+
+def most_trophies(tmp):
+    check('trophies are counted', [pl._unlocked(tmp / 'nowhere')], [0])
+    for core_has, own_has, want in ((3, 1, 3), (1, 2, 2), (0, 0, 0)):
+        core, own = pair(tmp, f'trophies {core_has}-{own_has}')
+        at = f'{USER}/trophy/NPWR00001_00'
+        for drive, n in ((core, core_has), (own, own_has)):
+            write(drive / at / 'TROPUSR.DAT', trophies(n))
+            write(drive / at / 'side', drive.parent.name.encode())
+            write(drive / 'game/BCES00001/v')
+        pl.link(core, own)
+        check(f'{core_has} against {own_has}: the set with more',
+              (pl._unlocked(own / at), (own / at / 'side').read_bytes()),
+              (want, b'core' if core_has > own_has else b'own'))
+        old = aside(core)[0]
+        lost = old / pl.REPLACED / at if core_has > own_has else old / at
+        check('...the other is kept', pl._unlocked(lost), min(core_has, own_has))
 
 
 def other_disk(tmp):
@@ -365,7 +785,9 @@ def refusals(tmp):
 
 def main():
     with tempfile.TemporaryDirectory() as td:
-        for test in (one_side, both, again, other_disk, missing, out_of_reach, cut_copy, asking,
+        for test in (one_side, both, again, one_game, killed, failing, linked_folders, empty_save,
+                     saves_only, links_inside, unreadable, cut_install, one_left, left_behind,
+                     most_trophies, other_disk, missing, out_of_reach, cut_copy, asking,
                      sandboxes, refusals):
             test(Path(td))
     print(f"\nFAILED: {', '.join(FAILURES)}" if FAILURES else '\nall passed')

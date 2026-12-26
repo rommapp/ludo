@@ -27,8 +27,6 @@ from .ps3_packages import DAMAGED, LICENCES, PackageError, opened, read_package
 log = logging.getLogger(__name__)
 
 _MARGIN = 512 << 20
-_WORK = '.ludo-ps3-install'
-KEPT = 'ps3-before-ludo'
 
 
 # ── What is installed ───────────────────────────────────────────────────────
@@ -57,12 +55,29 @@ def manifest(records, drive, title_id):
     return data if isinstance(data, dict) else {}
 
 
-def moved(records, title_id, old, new):
+def moved(records, title_id, old, new, won=None):
     """A title's folder was brought from one drive to another: so is its
-    manifest. The old one stays, as the folder does when it was copied."""
-    known = manifest(records, old, title_id)
-    if known:
-        _write_manifest(records, new, title_id, known)
+    manifest. The old one stays, as the folder does when it was copied.
+
+    ``won``: None when only ``old`` had the title. Else the two folders were
+    made one, and it says whether ``old``'s version was the newer.
+    """
+    theirs, mine = manifest(records, old, title_id), manifest(records, new, title_id)
+    if won is None:
+        if theirs:
+            _write_manifest(records, new, title_id, theirs)
+        else:       # nor is what was known of a folder deleted since
+            _manifest_path(records, new, title_id).unlink(missing_ok=True)
+        return
+    base, extra = (theirs, mine) if won else (mine, theirs)
+    if base.get('files'):
+        def both(key):
+            return dict.fromkeys([*base.get(key, []), *extra.get(key, [])])
+        _write_manifest(records, new, title_id, _manifest(
+            both('files'), both('licences'), both('dlc'), base.get('update', '')))
+    elif won:
+        # Not Ludo's, so what is known of the one it replaced must not stand.
+        _manifest_path(records, new, title_id).unlink(missing_ok=True)
 
 
 def installed(records, drive, title_id):
@@ -112,33 +127,9 @@ def recover(drive, records):
 def _tidy(drive):
     try:
         with ps3_link.LOCK:
-            _recover(drive)
+            ps3_link.put_back(drive)
     except OSError as e:    # what it could not put back waits for the next time
         log.error("PS3: could not tidy up after an install: %s", e)
-
-
-def _beside(drive):
-    """Where a title's folder can be made and kept: beside the drive, or in it
-    when that is another disk, which a rename can't cross."""
-    games = Path(os.path.realpath(drive / 'game'))
-    there = next((p for p in (games, drive) if p.is_dir()), drive.parent)
-    if there.stat().st_dev == drive.parent.stat().st_dev:
-        return drive.parent
-    return games.parent
-
-
-def _recover(drive):
-    beside = _beside(drive)
-    work = beside / _WORK
-    away = [(old, old.name) for old in ps3_link.children(work / 'old')]
-    for note in ps3_link.children(work / 'kept', Path.is_file):
-        away.append((beside / KEPT / note.read_text(encoding='utf-8'), note.name))
-    for old, title_id in away:
-        target = drive / 'game' / title_id
-        if old.is_dir() and not target.exists():
-            os.rename(old, target)
-            log.warning("PS3: put %s back after an install that was cut short", target)
-    shutil.rmtree(work, ignore_errors=True)
 
 
 # ── Installing ──────────────────────────────────────────────────────────────
@@ -243,7 +234,7 @@ def install(exe, drive, title_id, packages, records, *, replace_foreign=False,
 
     With none, what Ludo installed is taken out. Raises PackageError; the game
     is then as it was. 'foreign' means the folder is not Ludo's, and asks for
-    ``replace_foreign``: it is then moved to KEPT, beside the drive.
+    ``replace_foreign``: it is then moved to ps3_link.KEPT, beside the drive.
     """
     given, drive = drive, Path(os.path.realpath(drive))
 
@@ -265,14 +256,14 @@ def install(exe, drive, title_id, packages, records, *, replace_foreign=False,
         try:
             with ps3_link.LOCK:
                 drive.mkdir(parents=True, exist_ok=True)
-                _recover(drive)
+                ps3_link.put_back(drive)
                 _now, foreign = look()
                 if not packages:
                     _remove(records, drive, title_id, foreign)
                     # Kept as a choice: nothing is not the same as never installed.
                     _write_manifest(records, drive, title_id, _manifest())
                     return
-            work = _beside(drive) / _WORK
+            work = ps3_link.beside(drive) / ps3_link.WORK
             _check_room(drive, work.parent, packages, drive / 'game' / title_id if foreign else None)
             work.mkdir(exist_ok=True)
             total = sum(p.size for p in packages)
@@ -332,7 +323,8 @@ def _check_room(drive, disk, packages, copied=None):
 
 def _swap(folder, new, work, foreign):
     """``new`` in the place of ``folder``, whose old one waits in ``work``, or
-    goes to KEPT for good when it is not Ludo's. _recover() undoes half of it."""
+    goes to ps3_link.KEPT for good when it is not Ludo's. ps3_link.put_back()
+    undoes half of it."""
     folder.parent.mkdir(parents=True, exist_ok=True)
     if folder.exists():
         if foreign:
@@ -348,8 +340,8 @@ def _swap(folder, new, work, foreign):
 
 
 def _keep_aside(folder, beside):
-    """A free name in KEPT for a title folder of the user's."""
-    kept = beside / KEPT
+    """A free name in ps3_link.KEPT for a title folder of the user's."""
+    kept = beside / ps3_link.KEPT
     kept.mkdir(parents=True, exist_ok=True)
     return ps3_link.free_name(kept / folder.name)
 
@@ -420,7 +412,7 @@ def settle_disc(root, drive, title_id, records):
     if not packages or any(p.kind != 'update' or p.title_id != title_id for p in packages):
         return      # none, or something no update of the game brings
     sfo = ps3_games.read_sfo(Path(root) / 'PS3_GAME' / 'PARAM.SFO')
-    lock = Path(drive) / 'game' / '\uff04locks' / f"{title_id}_v{sfo.get('APP_VER', '')}"
+    lock = Path(drive) / 'game' / ps3_link.MARKS / f"{title_id}_v{sfo.get('APP_VER', '')}"
     now, known = installed(records, drive, title_id), manifest(records, drive, title_id)
     if known.get('update') or (now and now['version'] >= max(p.version for p in packages)):
         if not lock.exists():
@@ -442,7 +434,7 @@ def _remove(records, drive, title_id, foreign):
     """Take a title's packages out, and leave what the game wrote."""
     folder, known = drive / 'game' / title_id, manifest(records, drive, title_id)
     if foreign:
-        os.rename(folder, _keep_aside(folder, _beside(drive)))
+        os.rename(folder, _keep_aside(folder, ps3_link.beside(drive)))
         return
     if not known:
         return
