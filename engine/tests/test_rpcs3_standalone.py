@@ -144,7 +144,8 @@ def test_choice_and_launch(tmp):
     try:
         want = [str(new), '--no-gui', '--fullscreen', str(game)]
         check('firmware first, then the game', launch(), (want, None))
-        check('headless', calls, [[str(new), '--headless', '--installfw', str(pup)]])
+        check('headless, and without a core dump', calls, [[
+            'sh', '-c', 'ulimit -c 0; exec "$@"', 'sh', str(new), '--headless', '--installfw', str(pup)]])
         check('once', (launch(), len(calls)), ((want, None), 1))
     finally:
         r3.prepare.__defaults__ = real

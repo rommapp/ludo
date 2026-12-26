@@ -323,7 +323,8 @@ def commands(tmp):
     pi.install('flatpak:net.rpcs3.RPCS3', drive, T, found['updates'][:1], tmp / 'r3', **kw)
     work = next(a[len('XDG_CONFIG_HOME='):-len('/config')] for a in ran[-1] if a.startswith('XDG_CONFIG'))
     check('a folder of its own beside the drive', Path(work).parent, drive.parent / '.ludo-ps3-install')
-    check('a flatpak sees the files and gets its folders from inside', ran[-1], [
+    check('a flatpak sees the files, gets its folders from inside and leaves no core dump', ran[-1], [
+        'sh', '-c', 'ulimit -c 0; exec "$@"', 'sh',
         'flatpak', 'run', '--command=env', f'--filesystem={work}', f'--filesystem={root}/update:ro',
         'net.rpcs3.RPCS3', f'XDG_CONFIG_HOME={work}/config', f'XDG_CACHE_HOME={work}/cache',
         'rpcs3', '--headless', '--installpkg', f'{work}/in'])
@@ -477,9 +478,14 @@ def other_disks(tmp):
         (far / 'game').mkdir()
         (drive / 'game').symlink_to(far / 'game')
         found = pp.scan(root, T, tmp)
-        for version in ('01.05', '01.06'):
-            pi.install('/a/r', drive, T, pp.chain(found['updates'], version), rec,
-                       run=rpcs3()[0], running=lambda: False)
+        # A container's /dev/shm can be smaller than the room Ludo asks for.
+        real, pi.shutil.disk_usage = pi.shutil.disk_usage, lambda p: type('U', (), {'free': 1 << 40})
+        try:
+            for version in ('01.05', '01.06'):
+                pi.install('/a/r', drive, T, pp.chain(found['updates'], version), rec,
+                           run=rpcs3()[0], running=lambda: False)
+        finally:
+            pi.shutil.disk_usage = real
         check('games on another disk', pi.installed(rec, drive, T)['version'], '01.06')
         check('...and nothing left there', [p.name for p in far.iterdir()], ['game'])
     finally:

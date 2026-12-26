@@ -47,6 +47,18 @@ def firmware_installed(dev_flash):
     return (Path(dev_flash) / 'vsh/etc/version.txt').is_file()
 
 
+def run_headless(cmd, run, timeout, env=None):
+    """Run RPCS3's headless ``cmd`` to its end. Its exit code says nothing: it
+    aborts while closing, even after a good run.
+
+    Without a core dump: the system would save its memory to disk, gigabytes of
+    it, and RPCS3 would not end for minutes.
+    """
+    run(['sh', '-c', 'ulimit -c 0; exec "$@"', 'sh', *cmd],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=timeout, env=env)
+
+
 def install_firmware(dev_flash, bios_dir, argv, run=subprocess.run, env=None):
     """Install the PS3 firmware if it isn't yet. An error message, or None.
 
@@ -59,11 +71,8 @@ def install_firmware(dev_flash, bios_dir, argv, run=subprocess.run, env=None):
     if pup is None:
         return f"PS3 games need a firmware file that isn't here: {FIRMWARE}"
     try:
-        # Headless is the one mode that asks nothing. Its exit code says
-        # nothing either: RPCS3 aborts while closing after a good install.
-        run(argv(pup.parent, ['--headless', '--installfw', str(pup)]),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=300, env=env)
+        # Headless is the one mode that asks nothing.
+        run_headless(argv(pup.parent, ['--headless', '--installfw', str(pup)]), run, 300, env)
     except subprocess.TimeoutExpired:
         # Half an install must not pass for a whole one next time.
         (Path(dev_flash) / 'vsh/etc/version.txt').unlink(missing_ok=True)

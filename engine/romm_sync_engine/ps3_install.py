@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import emulator_build, paths, ps3_games, ps3_link, rpcs3_standalone
+from . import emulator_build, paths, ps3_games, ps3_link, rpcs3_common, rpcs3_standalone
 from .ps3_packages import DAMAGED, LICENCES, PackageError, opened, read_package
 
 log = logging.getLogger(__name__)
@@ -195,9 +195,7 @@ def _run_rpcs3(exe, packages, work, run, env):
         exe, ['--headless', '--installpkg', str(work / 'in')], grants,
         [('XDG_CONFIG_HOME', config), ('XDG_CACHE_HOME', cache)])
     try:
-        # Its exit code says nothing: it aborts while closing after a good run.
-        run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=4 * 3600, env=env)
+        rpcs3_common.run_headless(cmd, run, 4 * 3600, env)
     except (OSError, subprocess.SubprocessError) as e:
         raise PackageError('failed', f'RPCS3 could not install the files: {e}') from e
     try:
