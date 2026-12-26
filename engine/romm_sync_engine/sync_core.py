@@ -12700,6 +12700,9 @@ class RetroArchInterface:
                 # core installed?" is a plain dict lookup on both sides.
                 cores[fname[:-len(suffix)]] = {'file': fname, 'crc': crc.lower(),
                                                'date': date}
+            if not cores:
+                # A captive portal's page, for one: not "no core exists".
+                raise ValueError('the answer is not a core list')
         except Exception as e:
             print(f"⚠️ Could not fetch libretro core index: {e}")
             self._buildbot_index_failed_at = time.monotonic()
