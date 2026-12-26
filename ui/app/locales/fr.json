@@ -1229,7 +1229,7 @@
   "emuUpdates.updateAll": "Tout mettre à jour ({{count}})",
   "emuUpdates.runningOf": "Mise à jour {{n}} sur {{total}}",
   "emuUpdates.installing": "Installation…",
-  "emuUpdates.statesHint": "Avant de mettre à jour, sauvegardez dans vos jeux : un état sauvegardé avec l'ancienne version peut ne pas se charger dans la nouvelle. Les sauvegardes faites dans le jeu ne sont pas concernées.",
+  "emuUpdates.statesHint": "Sauvegardez d'abord dans vos jeux : les états sauvegardés peuvent ne plus se charger après une mise à jour.",
   "emuUpdates.coresHint": "Ceux qui lancent vos jeux téléchargés.",
   "emuUpdates.openAfter": "Ouvrez ensuite {{name}} une fois pour terminer sa mise à jour.",
   "emuUpdates.allCores": "Mettre à jour tous les cœurs",

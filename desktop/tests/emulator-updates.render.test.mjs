@@ -112,10 +112,10 @@ describe("Emulator updates", { skip: SKIP }, () => {
   }
 
   test("save states are warned about when there is something to update", async () => {
-    await onPage(base, async (r) => { await r.page.getByText("Before updating, save inside your games").waitFor(); });
+    await onPage(base, async (r) => { await r.page.getByText("Save inside your games first").waitFor(); });
     await onPage({ ...base, items: [] }, async (r) => {
       await r.page.getByText("Everything is up to date").waitFor();
-      assert.ok(!(await r.probe()).text.includes("Before updating"));
+      assert.ok(!(await r.probe()).text.includes("Save inside your games first"));
     });
   });
 

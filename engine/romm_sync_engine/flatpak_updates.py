@@ -75,7 +75,8 @@ def _fields(text):
 
 
 def _bytes(text):
-    m = re.match(r'([\d.]+)\s*(\w+)', (text or '').replace('\xa0', ' '))
+    # An older flatpak prints the no-break space as '?' in the C locale.
+    m = re.match(r'([\d.]+)[\s?]*(\w+)', text or '')
     return int(float(m.group(1)) * _UNITS.get(m.group(2), 0)) if m else 0
 
 
@@ -145,7 +146,8 @@ class Flatpak:
             # The same version packaged again, or none given: tell the days.
             old, new = (_with_day(v, d.get('Date', '')[:10])
                         for v, d in ((old, here), (new, there)))
-        return {'current': old, 'latest': new, 'size': _bytes(there.get('Download Size')),
+        return {'current': old, 'latest': new, # An older flatpak calls it "Download".
+                'size': _bytes(there.get('Download Size') or there.get('Download')),
                 **({'system': True} if flag == '--system' else {}),
                 **({'held': True} if there['Commit'] == previous.notes(id_).get('held') else {})}
 

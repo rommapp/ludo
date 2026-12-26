@@ -1229,7 +1229,7 @@
   "emuUpdates.updateAll": "Update all ({{count}})",
   "emuUpdates.runningOf": "Updating {{n}} of {{total}}",
   "emuUpdates.installing": "Installing…",
-  "emuUpdates.statesHint": "Before updating, save inside your games: a save state made with the old version may not load in the new one. In-game saves are not affected.",
+  "emuUpdates.statesHint": "Save inside your games first: save states may not load after an update.",
   "emuUpdates.coresHint": "The ones your downloaded games run on.",
   "emuUpdates.openAfter": "Open {{name}} once afterwards to finish its update.",
   "emuUpdates.allCores": "Update all the cores",

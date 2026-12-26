@@ -5,7 +5,7 @@ import {
   EmulatorUpdate, EmulatorUpdatesState, emulatorUpdates, forgetPreviousVersion, rollbackEmulator,
   setEmulatorUpdateCheck, updateEmulators,
 } from "./rpc";
-import { V2CardRow, V2SettingsSection, V2Switch } from "./kit";
+import { RowActionPill, V2CardRow, V2SettingsSection, V2Switch } from "./kit";
 import { loadEmulatorStatus } from "./emulator";
 import { pollEvery } from "./poll";
 import { _forceGamepadFocus, _gpFocusEl } from "./shell";
@@ -181,7 +181,7 @@ export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }
         focusable
         onClick={idle ? () => install([u.id]) : undefined}
         right={!idle ? undefined
-          : <span style={{ fontSize: '13px', fontWeight: 600, color: V2.brandHover }}>{t('common.update')}</span>} />
+          : <RowActionPill label={t('common.update')} />} />
     );
   };
 

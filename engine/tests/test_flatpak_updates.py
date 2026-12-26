@@ -122,6 +122,9 @@ def main():
                 'current': '0.10.9b', 'latest': '0.10.10b', 'size': 2_600_000_000,
                 'open_after': True}
         check('a newer version', updates.check(), [item])
+        for older in ('2.6?GB', '2.6\xa0GB'):
+            put(there={DECK: app('bbb', '0.10.10b', Download=older)})
+            check(f'its size from an older flatpak: {older!a}', updates.check(), [item])
         put(there={DECK: app('aaa', '0.10.9b')})
         check('up to date', updates.check(), [])
         put(there={DECK: app('bbb', '0.10.9b', '2026-12-01 00:00:00 +0000')})
