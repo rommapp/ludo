@@ -94,6 +94,15 @@ describe("Emulator updates", { skip: SKIP }, () => {
     await row(r, "Could not update · Not enough free space on the disk").waitFor();
   }));
 
+  test("one for the desktop only says so and is not started", () => onPage({
+    ...base, items: base.items.map((i) => ({ ...i, desktop_only: i.id === "flatpak:x" })),
+  }, async (r, picks) => {
+    await row(r, "Update it in Desktop Mode (Discover)").click();
+    await r.settle(300);
+    await r.page.getByText("Update all (2)").click();
+    await sent(picks, [["core:snes9x", "core:mgba"]]);
+  }));
+
   for (const [reason, said] of [["playing", "Close the game or emulator first."],
     ["elsewhere", "already running in the other Ludo"]]) {
     test(`refused: ${reason}`, () => onPage(base, async (r) => {
@@ -125,6 +134,15 @@ describe("Emulator updates", { skip: SKIP }, () => {
     await r.settle(500);
     assert.ok(!(await r.probe()).text.includes("Everything is up to date"));
   }, { more: { get_emulator_status: { success: true, installed: false, kind: "none", standalone: [] } } }));
+
+  test("RetroDECK says it still has to be opened once", () => onPage({
+    ...base, items: [{ id: "flatpak:net.retrodeck.retrodeck", group: "apps", name: "RetroDECK",
+      current: "0.10.9b", latest: "0.10.10b", size: 26e8, open_after: true }],
+  }, async (r) => {
+    const { text } = await r.probe();
+    assert.ok(text.includes("0.10.9b → 0.10.10b · 2.4 GB"), text.slice(0, 400));
+    assert.ok(text.includes("Open RetroDECK once afterwards to finish"));
+  }));
 
   // A backend that installs: `now` is what it answers, changed as it goes.
   const live = async (r) => {

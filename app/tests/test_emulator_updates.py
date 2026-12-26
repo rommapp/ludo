@@ -56,7 +56,8 @@ def env(monkeypatch, tmp_path):
         get=lambda s, k, d='': saved.get((s, k), d),
         set=lambda s, k, v: saved.__setitem__((s, k), v))
     b._auto_sync = SimpleNamespace(game_running=False)
-    b._retroarch = SimpleNamespace()
+    detected = []
+    b._retroarch = SimpleNamespace(refresh_installation=lambda: detected.append(1))
     cores, apps = Source('cores', 'snes9x', 'mgba'), Source('apps', 'RPCS3')
 
     def fresh():
@@ -66,7 +67,7 @@ def env(monkeypatch, tmp_path):
         return u
     b._emulator_updates = fresh()
     return SimpleNamespace(b=b, u=b._emulator_updates, cores=cores, apps=apps,
-                           toasts=toasts, rows=rows, fresh=fresh)
+                           toasts=toasts, rows=rows, fresh=fresh, detected=detected)
 
 
 def names(u):
@@ -130,6 +131,7 @@ def test_run_installs_what_was_picked_and_keeps_what_failed(env):
     finish(env.u)
     assert env.apps.updated == ['RPCS3'] and env.cores.updated == []
     assert names(env.u) == ['snes9x', 'mgba']
+    assert env.detected == [1]
     assert env.u.run['failed'] == [{'id': 'cores:mgba', 'group': 'cores', 'name': 'mgba', 'why': 'space',
                                     'message': 'Not enough free space on the disk',
                                     'message_key': 'emuUpdates.noSpace'}]
@@ -138,6 +140,11 @@ def test_run_installs_what_was_picked_and_keeps_what_failed(env):
     # The same is kept in Recent Activity, toasts or not.
     assert env.rows == [('emulator_update', 'RPCS3 updated', '1 → 2'),
                         ('error', 'mgba could not be updated', 'Not enough free space on the disk')]
+
+    # New cores need no new look at what is installed.
+    env.u.start(['cores:snes9x'])
+    finish(env.u)
+    assert env.cores.updated == ['snes9x'] and env.detected == [1]
 
 
 def test_no_update_while_playing(env):
@@ -284,6 +291,32 @@ def test_daily_check(env, monkeypatch):
         before = len(looks)
         env.u.loop(Stop(1))
         assert len(looks) - before == more
+
+
+def test_what_only_the_desktop_can_update(env, monkeypatch):
+    allowed, asked = [False], []
+    monkeypatch.setattr(emulator_updates, 'system_allowed',
+                        lambda e: asked.append(1) or allowed[0])
+    env.b._retroarch._host_subprocess_env = lambda: {}
+    env.cores.names = []
+    env.apps.check = lambda: [{**item('RPCS3', 'apps'), 'system': True}]
+    env.u.check()
+    assert [i['desktop_only'] for i in env.u.state()['items']] == [True]
+    env.u.announce()
+    env.u.state()
+    assert env.toasts == [] and len(asked) == 1
+    # Not marked as told: the desktop's own Ludo still has to.
+    assert env.u._announced == {}
+    env.cores.names = ['mgba']
+    env.u.check()
+    env.u.announce()
+    assert env.toasts.pop() and list(env.u._announced) == ['cores:mgba']
+    # The other Ludo on the device may, and is asked again at each check.
+    allowed[0] = True
+    env.u.check()
+    env.u.announce()
+    assert [i['desktop_only'] for i in env.u.state()['items']] == [False, False]
+    assert env.toasts == [('Updates in Settings ▸ Emulators', 'RPCS3')]
 
 
 def test_the_other_ludo_on_the_device(env):
@@ -443,6 +476,19 @@ def test_a_check_that_breaks_waits_too(env):
     assert not env.u.state()['stale']
 
 
+def test_what_still_needs_the_user_is_told(env):
+    env.apps.check = lambda: [{**item('RetroDECK', 'apps'), 'open_after': True}]
+    told = ('RetroDECK updated', 'Open RetroDECK once afterwards to finish its update.')
+    for ids, toasts in ((['apps:RetroDECK'], [told]),
+                        (['apps:RetroDECK', 'cores:mgba'],
+                         [('2 updates installed', 'RetroDECK, mgba'), told])):
+        env.u.check()
+        env.toasts.clear()
+        env.u.start(ids)
+        finish(env.u)
+        assert env.toasts == toasts
+
+
 def test_cores_done_are_written_down_before_a_hold(env):
     env.u.check()
 
@@ -516,9 +562,9 @@ def test_the_page_asks_for_a_check(env):
 
 
 def test_the_real_sources_can_be_built(env, monkeypatch):
-    env.b._retroarch = SimpleNamespace(settings=env.b._settings)
+    env.b._retroarch = SimpleNamespace(settings=env.b._settings, _host_subprocess_env=lambda: {})
     u = emulator_updates.EmulatorUpdates(env.b)
-    assert {s.group for s in u._sources()} == {'cores'}
+    assert {s.group for s in u._sources()} == {'apps', 'cores'}
 
 
 def test_a_core_is_not_downloaded_during_a_run(env):

@@ -16,6 +16,8 @@ import { V2, fmtAgo, fmtBytes } from "./theme";
 export type EmulatorUpdates = {
   /** null until the backend has answered once. */
   state: EmulatorUpdatesState | null;
+  /** The updates that can be installed from here. */
+  ready: EmulatorUpdate[];
   looking: boolean;
   /** Why the last run was not started, or ''. Said on the page: a toast would
    *  not show with notifications off. */
@@ -87,7 +89,8 @@ export function useEmulatorUpdates(): EmulatorUpdates {
     if (!r?.success) read(false);
   };
 
-  return { state, looking, refused, look, install, setAuto };
+  const ready = (state?.items || []).filter((u) => !u.desktop_only);
+  return { state, ready, looking, refused, look, install, setAuto };
 }
 
 /** Keeps the pad where it is in a list whose rows go once updated: on the row
@@ -135,7 +138,7 @@ export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }
 
   const updateRow = (u: EmulatorUpdate) => {
     const now = !!run?.active && run.id === u.id;
-    const idle = !run?.active;
+    const idle = !run?.active && !u.desktop_only;
     const error = failed.get(u.id);
     const versions = withDates(u.current ? `${u.current} → ${u.latest}` : u.latest);
     return (
@@ -147,6 +150,8 @@ export function EmulatorUpdatesSection({ updates }: { updates: EmulatorUpdates }
           : <>
               <div style={{ overflowWrap: 'anywhere' }}>{[versions, u.size ? fmtBytes(u.size) : ''].filter(Boolean).join(' · ')}</div>
               {error && <div>{`${t('folders.couldNotUpdate')} · ${error}`}</div>}
+              {u.desktop_only && <div>{t('emuUpdates.system')}</div>}
+              {u.open_after && <div>{t('emuUpdates.openAfter', { name: u.name })}</div>}
             </>}
         focusable
         onClick={idle ? () => install([u.id]) : undefined}

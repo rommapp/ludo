@@ -27,7 +27,7 @@ const showPath = (p: string) => (p.startsWith('flatpak:') ? `flatpak run ${p.sli
 export function EmulatorsPage() {
   const status = useEmulatorStatus();
   const updates = useEmulatorUpdates();
-  const ready = updates.state?.items || [];
+  const ready = updates.ready;
   const run = updates.state?.run;
   const [builds, setBuilds] = useState<Record<string, BuildSet>>({});
   const keys = (status?.standalone || []).map((e) => e.key).join(',');

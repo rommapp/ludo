@@ -27,6 +27,7 @@ from .owned_tasks import OwnedTasks
 from .save_channels import snapshots_supported
 from . import events as _events
 from . import proc_watch
+from .flatpak_updates import progress_in
 from .i18n_msg import Msg, msg_fields
 from .updates import GITHUB_ANSWER_LASTS, CheckFailed, UpdateFailed, failure, https_only
 from . import libretro_systems
@@ -13005,9 +13006,8 @@ class RetroArchInterface:
     # so there are three useful things in it: which step of how many, the
     # percentage of THAT step, and the transfer rate. The step counter matters —
     # RetroArch pulls its runtime first, so a bare percentage runs 0→100 more
-    # than once and looks like the install restarting.
-    _FLATPAK_PCT_RE = re.compile(r'(\d{1,3})%')
-    _FLATPAK_STEP_RE = re.compile(r'(\d+)\s*/\s*(\d+)')
+    # than once and looks like the install restarting. flatpak_updates.progress_in
+    # reads the first two.
     # Rate uses the locale's decimal separator, hence [.,].
     _FLATPAK_RATE_RE = re.compile(r'(\d+(?:[.,]\d+)?\s*[kKMGT]?i?B/s)')
     # A row of the pre-install table, e.g.
@@ -13187,26 +13187,17 @@ class RetroArchInterface:
                     tail.append(line)
                     del tail[:-8]
 
-                    m = self._FLATPAK_PCT_RE.search(line)
-                    step = self._FLATPAK_STEP_RE.search(line)
+                    i, total, pct = progress_in(line)
                     rate = self._FLATPAK_RATE_RE.search(line)
 
-                    if step:
-                        i, total = int(step.group(1)), max(1, int(step.group(2)))
-                        i = min(i, total)
-                        phase = f'Downloading {i} of {total}'
-                    else:
-                        phase = 'Downloading'
+                    phase = f'Downloading {i} of {total}' if total else 'Downloading'
 
-                    pct, done = None, None
-                    if m:
-                        pct = min(100, int(m.group(1)))
-                        if step:
+                    done = None
+                    if pct is not None:
+                        if total:
                             # Fold the step's own percentage into one number that
                             # only ever goes up: finished steps plus this one's
                             # share. Otherwise the bar resets per component.
-                            i, total = int(step.group(1)), max(1, int(step.group(2)))
-                            i = min(i, total)
                             frac = pct / 100
                             if total_bytes and len(step_sizes) == total:
                                 # Weight by real sizes when the probe's ref list

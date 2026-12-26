@@ -13,6 +13,7 @@ import time
 
 from romm_sync_engine import proc_watch
 from romm_sync_engine.core_updates import CoreUpdates
+from romm_sync_engine.flatpak_updates import FlatpakUpdates, system_allowed
 from romm_sync_engine.i18n_msg import Msg, msg_fields
 from romm_sync_engine.paths import app_id, machine_cache_dir
 from romm_sync_engine.process_lock import ProcessLock
@@ -41,6 +42,7 @@ WHY = {
     'offline': Msg('emuUpdates.offline',
                    'The download site did not answer. Check the connection, or try '
                    'again later.'),
+    'system': Msg('emuUpdates.system', 'Update it in Desktop Mode (Discover)'),
     '': Msg('emuUpdates.other', 'Something went wrong. Try again; '
                                 'the details are in ~/.config/ludo/debug.log'),
 }
@@ -80,6 +82,11 @@ def _updated(item):
     return Msg('engine.toast.updateInstalled', f"{item['name']} updated", name=item['name'])
 
 
+def _open_after(item):
+    return Msg('emuUpdates.openAfter', f"Open {item['name']} once afterwards to finish "
+                                       'its update.', name=item['name'])
+
+
 class EmulatorUpdates:
     """One per backend. check() blocks: the RPCs call it off the loop."""
 
@@ -95,6 +102,7 @@ class EmulatorUpdates:
         self._stopping = threading.Event()
         self._complete = False      # did the last check reach everything?
         self._misses, self._tried_at = 0, 0     # checks in a row that didn't
+        self._system_allowed = None
         self._file_seen = None
         self.items, self.checked_at, self._announced = [], 0, {}
         self._load()
@@ -144,7 +152,10 @@ class EmulatorUpdates:
     def _sources(self):
         # Built each time: a sync restart replaces the RetroArch interface.
         ra = self._backend._retroarch
-        return [CoreUpdates(ra, self._downloaded_games())] if ra else []
+        if not ra:
+            return []
+        return [FlatpakUpdates(ra._host_subprocess_env()),
+                CoreUpdates(ra, self._downloaded_games())]
 
     def _downloaded_games(self):
         b = self._backend
@@ -181,6 +192,7 @@ class EmulatorUpdates:
 
     def _check(self):
         began = time.monotonic()
+        self._system_allowed = None
         loading = self._library_loading()
         found, failed, kept = {}, [], []
         with self._lock:
@@ -220,10 +232,25 @@ class EmulatorUpdates:
                          + (', '.join(map(_for_log, self.items)) or 'nothing to update'))
         return not failed
 
+    def _desktop_only(self):
+        """The ids of the updates this process isn't allowed to install."""
+        ids = {i['id'] for i in self.items if i.get('system')}
+        if ids and self._system_allowed is None:
+            ra = self._backend._retroarch
+            self._system_allowed = not ra or system_allowed(ra._host_subprocess_env())
+            if not self._system_allowed:
+                logging.info("[EMU-UPDATE] only from the desktop: " + ', '.join(sorted(ids)))
+        return set() if self._system_allowed else ids
+
     def state(self):
+        """Can take a moment: asks once what this process is allowed to do."""
         with self._lock:
             self._load()
-            return {'success': True, 'items': list(self.items),
+        desktop_only = self._desktop_only()
+        with self._lock:
+            return {'success': True,
+                    'items': [{**i, 'desktop_only': i['id'] in desktop_only}
+                              for i in self.items],
                     'checked_at': self.checked_at, 'stale': self._due(),
                     'failed_groups': list(self._failed_groups),
                     'auto_check': self.auto_check(), 'run': dict(self.run)}
@@ -288,14 +315,17 @@ class EmulatorUpdates:
         self._save()
 
     def announce(self):
-        """One toast for everything not told about in the last week."""
-        now = time.time()
+        """One toast for everything not told about in the last week. What can
+        only be updated from the desktop is left to the desktop's own."""
+        now, desktop_only = time.time(), self._desktop_only()
         with self._lock:
             self._load()
-            due = [i for i in self.items if not self._announced_lately(i['id'], now)]
+            # Nor marked as told: the desktop's own reads the same list.
+            ours = [i for i in self.items if i['id'] not in desktop_only]
+            due = [i for i in ours if not self._announced_lately(i['id'], now)]
             if not due:
                 return
-            self._mark_announced(self.items, now)
+            self._mark_announced(ours, now)
         logging.info(f"[EMU-UPDATE] toast for {', '.join(i['id'] for i in due)}")
         push_notification(
             'emulator_updates',
@@ -410,6 +440,12 @@ class EmulatorUpdates:
                 if not _is_core(item):
                     write_down()
             write_down()
+            if not all(map(_is_core, done)):
+                # A new RetroDECK brings its own cores, in another folder.
+                try:
+                    self._backend._retroarch.refresh_installation()
+                except Exception as e:
+                    logging.warning(f"[EMU-UPDATE] detecting again: {e}")
         finally:
             lock.release()
             self._step(active=False)
@@ -486,10 +522,13 @@ class EmulatorUpdates:
         messages = []
         if len(done) == 1:
             i = done[0]
-            messages.append((_updated(i), _versions(i), False))
+            messages.append((_updated(i), _open_after(i) if i.get('open_after') else _versions(i),
+                             False))
         elif done:
             messages.append((Msg('engine.toast.updatesInstalled', f'{len(done)} updates installed',
                                  count=len(done)), self._summary(done), False))
+            # It still needs the user, whose list no longer shows it.
+            messages += [(_updated(i), _open_after(i), False) for i in done if i.get('open_after')]
         if len(failed) == 1:
             f = failed[0]
             messages.append((Msg('engine.toast.updateFailed', f"{f['name']} could not be updated",

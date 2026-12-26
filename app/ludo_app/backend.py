@@ -6254,7 +6254,7 @@ class LudoBackend:
             if refresh:
                 await asyncio.to_thread(self._emulator_updates.check)
                 self._emulator_updates.seen()
-            return self._emulator_updates.state()
+            return await asyncio.to_thread(self._emulator_updates.state)
         except Exception as e:
             logging.error(f"emulator_updates error: {e}", exc_info=True)
             return {'success': False, 'items': [], 'message': str(e)}

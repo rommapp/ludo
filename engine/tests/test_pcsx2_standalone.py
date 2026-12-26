@@ -415,7 +415,7 @@ def test_gamecfg_support(tmp):
         del os.environ['LD_LIBRARY_PATH']
 
     # A flatpak as flatpak deploys it; ostree gives every file the same mtime.
-    real_roots, p2.emulator_build._FLATPAK_ROOTS = p2.emulator_build._FLATPAK_ROOTS, (str(tmp / 'user'), str(tmp / 'sys'))
+    real_roots, p2.emulator_build.FLATPAK_ROOTS = p2.emulator_build.FLATPAK_ROOTS, (str(tmp / 'user'), str(tmp / 'sys'))
     try:
         app = tmp / 'sys' / 'app' / 'net.pcsx2.PCSX2'
         branch = app / 'x86_64' / 'stable'
@@ -430,7 +430,7 @@ def test_gamecfg_support(tmp):
               p2.supports_gamecfg('flatpak:net.pcsx2.PCSX2'), True)
         check('flatpak not installed', p2.supports_gamecfg('flatpak:org.example.No'), False)
     finally:
-        p2.emulator_build._FLATPAK_ROOTS = real_roots
+        p2.emulator_build.FLATPAK_ROOTS = real_roots
 
 
 def test_usable_build_preferred(tmp):

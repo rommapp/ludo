@@ -108,6 +108,9 @@ export const emulatorInstallState = callable<[], any>("emulator_install_state");
 // installs them. `group` says which kind an update is.
 export type EmulatorUpdate = {
   id: string; group: string; name: string; current: string; latest: string; size: number;
+  open_after?: boolean;
+  // Installed for the whole system, which this Ludo may not touch.
+  desktop_only?: boolean;
 };
 export type EmulatorUpdatesState = {
   success: boolean; items: EmulatorUpdate[]; checked_at: number; stale: boolean;
