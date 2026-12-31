@@ -391,7 +391,7 @@ test("a save from an earlier year says which", { skip: SKIP }, async () => {
   });
 });
 
-test("the buttons dim while a section is gone through, but for its own", { skip: SKIP }, async () => {
+test("a section dims the other buttons, and only Back leaves it", { skip: SKIP }, async () => {
   const ok = { success: true };
   await withPage({
     ingame_open: { ...ok, rom_id: 1, name: "Home Alone", platform: "SNES", picture: null, last_saved: null, can_save: true, can_restart: true, synced: true, port: 55355, discs: [], disc: 0 },
@@ -417,9 +417,18 @@ test("the buttons dim while a section is gone through, but for its own", { skip:
       await page.locator(`[data-ig="${id}"]`).focus();
       await page.keyboard.press("Enter");
       await look({ ...dim, [id]: 1 });
-      // Back on the buttons they are all there to be pressed again.
-      await page.keyboard.press("ArrowDown");
+      const inside = () => page.evaluate(() => !!document.activeElement?.closest(".ig-sec"));
+      // More of each than there are choices: past either end is no way out.
+      for (const key of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "ArrowRight", "ArrowDown"]) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(150);
+        assert.ok(await inside(), `${id}: ${key}`);
+      }
+      await look({ ...dim, [id]: 1 });
+      await page.keyboard.press("Escape");
       await look(lit);
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset?.ig), id);
+      assert.equal(await page.locator(".ig-sec").count(), 0);
     }
   });
 });
