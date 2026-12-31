@@ -200,6 +200,9 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   const picture = useRef<HTMLImageElement | null>(null);
   const els = useRef<Record<string, any>>({});
   const busy = useRef(false);
+  // Kept while the section fades out, or the top of the game would jump back.
+  const whole = useRef(false);
+  if (sec) whole.current = sec === 'core' || sec === 'ask';
   const gone = useRef(false);
   const timers = useRef<any[]>([]);
   const later = (fn: () => void, ms: number) => { timers.current.push(setTimeout(fn, ms)); };
@@ -517,7 +520,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
         {info.picture ? <img ref={picture} className="ig-game" style={fit ?? undefined} src={info.picture} alt="" />
           : live ? null : <div className="ig-art"><GameCover romId={info.rom_id} hasCover radius="0px" /></div>}
         <Backdrop picture={info.picture} bare={live} deep={false} />
-        <Backdrop picture={info.picture} bare={live} deep />
+        <Backdrop picture={info.picture} bare={live} deep whole={whole.current} />
         <div className="ig-ui">
           <div className="ig-title">
             <div className="ig-in" style={{ '--i': 0, display: 'flex', alignItems: 'center', gap: 16 } as any}>
@@ -634,9 +637,11 @@ function Fly({ img, from, to }: { img: string; from: any; to: any }) {
 
 // Blur that grows downwards, handing over to a full-width blurred copy so a 4:3
 // picture leaves no edges behind the buttons. Two fixed layers that only fade:
-// animating the blur itself drops frames.
-function Backdrop({ picture, bare, deep }: { picture: string | null; bare: boolean; deep: boolean }) {
+// animating the blur itself drops frames. `whole` covers the top as well, for
+// the core's settings, whose list reaches up there.
+function Backdrop({ picture, bare, deep, whole }: { picture: string | null; bare: boolean; deep: boolean; whole?: boolean }) {
   const mask = (a: number, b: number) => {
+    if (whole) return {};
     const m = `linear-gradient(180deg, transparent ${a}%, #000 ${b}%)`;
     return { maskImage: m, WebkitMaskImage: m };
   };
@@ -654,7 +659,7 @@ function Backdrop({ picture, bare, deep }: { picture: string | null; bare: boole
       <div className="ig-fill" style={{
         // Right over the game nothing can be blurred, and Gaming Mode mixes the
         // two in linear light, where the same black dims much less.
-        background: bare && !picture ? (deep
+        background: whole ? `rgba(7,7,15,${bare && !picture ? 0.88 : 0.62})` : bare && !picture ? (deep
           ? 'linear-gradient(180deg, rgba(7,7,15,0.4) 0%, rgba(7,7,15,0.88) 45%, rgba(7,7,15,0.98) 100%)'
           : 'linear-gradient(180deg, rgba(7,7,15,0.15) 0%, rgba(7,7,15,0.2) 40%, rgba(7,7,15,0.9) 66%, rgba(7,7,15,0.97) 100%)')
           : deep

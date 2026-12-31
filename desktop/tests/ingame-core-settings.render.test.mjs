@@ -38,6 +38,8 @@ const on = async (page, sel) => {
   return page.evaluate(() => document.activeElement.innerText);
 };
 
+const blurs = (page) => page.evaluate(() => [...document.querySelectorAll(".ig-deep > .ig-blur")].map((e) => getComputedStyle(e).maskImage));
+
 async function menu({ info = {}, set = { success: true, saved: true, start: { rom_id: 1, disc: null, sibling_rom_id: null } }, settings = { ...ok, core: "Snes9x", sections: sections() } }, run) {
   const srv = await startServer({ fixtures: {
     ingame_open: { ...ok, rom_id: 1, name: "Home Alone", platform: "SNES", picture: null, last_saved: null, can_save: true, can_restart: true, core_settings: true, synced: true, port: 55355, discs: [], disc: 0, ...info },
@@ -89,6 +91,8 @@ test("the list is walked, changed and jumped through", { skip: SKIP }, async () 
     await shot("0-menu");
     await open();
     assert.deepEqual(await hot(), ["Console Region, Auto", "General"]);
+    // The list reaches the top of the screen, where the game has to be blurred too.
+    assert.deepEqual(await blurs(page), ["none", "none", "none"]);
     await press("ArrowUp");                       // the first: stays
     assert.equal((await hot())[0], "Console Region, Auto");
     await press("ArrowLeft");                     // wraps
@@ -117,6 +121,10 @@ test("nothing changed asks nothing", { skip: SKIP }, async () => {
     await on(page, '[data-ig="core"]');
     assert.equal(await page.locator(".cs").count(), 0);
     assert.equal(await page.evaluate(() => document.activeElement?.dataset?.ig), "core");
+    assert.deepEqual(await blurs(page), ["none", "none", "none"], "it changed while fading out");
+    await press("ArrowLeft", "Enter");
+    await page.locator(".ig-sec-load").waitFor({ timeout: 5000 });
+    assert.ok((await blurs(page)).every((m) => m.includes("gradient")), "Load keeps the top of the game clear");
     assert.deepEqual(await calls("ingame_set_core_settings"), []);
   });
 });
