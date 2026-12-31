@@ -49,13 +49,14 @@ def fake_ra(root, system, mode='content'):
         get_save_subdir_mode=lambda t='saves': mode,
         bios_manager=types.SimpleNamespace(system_dir=str(system)),
         find_retroarch_config_dir=lambda: root, _unconfigured_tree=lambda: None,
-        _write_core_option=RA._write_core_option,
+        get_retroarch_config_setting=lambda key, default=None: default,
         _save_scan_dirs=RA._save_scan_dirs,
         SAVE_SCAN_MAX_DEPTH=RA.SAVE_SCAN_MAX_DEPTH,
         PCEE2_SLOT1_KEY=RA.PCEE2_SLOT1_KEY,
         PCEE2_SLOT2_ENABLE_KEY=RA.PCEE2_SLOT2_ENABLE_KEY)
     for name in ('_pcee2_card_home', '_ps2_option_files', '_ensure_pcee2_card',
-                 'get_save_files'):
+                 'get_save_files', '_write_core_option', '_lines_for_game_options',
+                 '_core_option_files'):
         setattr(ra, name, types.MethodType(getattr(RA, name), ra))
     return ra
 

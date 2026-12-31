@@ -60,7 +60,8 @@ class FakeRetroArch:
             elif c == 'QUIT':
                 self.quits += 1
                 if self.quits >= 2:
-                    self.up = False
+                    self.sock.close()       # its port is free again
+                    return
 
 
 def setup(slot=0, **kw):
@@ -403,9 +404,17 @@ def test_a_state0_is_not_the_first_slot():
     assert stray.read_bytes() == b'somebody else'
 
 
+def test_a_busy_one_is_not_closed():
+    ra, s, _ = setup()
+    ra.up = False                   # there, but answering nothing
+    assert not s.quit(timeout=1.0)
+    ra.up = True
+
+
 def test_quit_and_discs():
     ra, s, _ = setup()
     assert s.quit() and ra.quits >= 2
+    assert s.wait_gone(1)
     tmp = Path(tempfile.mkdtemp())
     (tmp / 'a.m3u').write_text('#EXTM3U\nA (Disc 1).chd\nA (Disc 2).chd|x\n\n')
     assert ingame.playlist_discs(tmp / 'a.m3u') == ['A (Disc 1)', 'A (Disc 2)']

@@ -205,6 +205,7 @@ class InGame(StateNotes):
         self._guard = None
         self._stopped = False       # by the guard, which may only be waiting
         self._kept = None
+        self._closing = None        # its pid, once told to quit
         self._toggled = False       # paused by us, not for want of the focus
         self._shape = self._size = None
         # Of a picture with only the game in it: its size on the screen.
@@ -655,6 +656,7 @@ class InGame(StateNotes):
     def quit(self, timeout=10.0):
         """Close RetroArch the way its own Quit does, so it writes the save."""
         with self._lock:
+            pid = self._find_pid()
             self._let_keeper_go()
             end = time.monotonic() + timeout
             while time.monotonic() < end:
@@ -662,12 +664,58 @@ class InGame(StateNotes):
                 if self.quit_twice:
                     time.sleep(0.15)
                     self._send('QUIT')
-                pause = time.monotonic() + 2.5
+                pause = time.monotonic() + 1.2
                 while time.monotonic() < pause:
                     time.sleep(0.15)
-                    if not self.answers():
+                    if self._closed(pid):
+                        self._closing = pid
                         return True
             return False
+
+    def _closed(self, pid):
+        """Not just busy, which leaves a question unanswered too."""
+        if pid and not _alive(pid):
+            return True
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(0.6)
+            try:
+                s.connect((self.host, self.port))
+                s.send(b'VERSION')
+                s.recv(8192)
+                return False
+            except TimeoutError:
+                return False
+            except OSError:     # refused: nobody has the port any more
+                return True
+
+    def wait_gone(self, timeout=20.0):
+        """After quit: RetroArch stops listening before it has written its
+        files. True once its process is gone."""
+        if not self._closing:
+            time.sleep(1)       # its process was never found; it takes far less
+            return True
+        end = time.monotonic() + timeout
+        while _alive(self._closing):
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def watch_end(self):
+        """However long it is played: True once its process is gone, False at
+        once when that can't be told."""
+        pid = self._find_pid()
+        while pid and _alive(pid):
+            time.sleep(0.5)
+        return bool(pid)
+
+
+def _alive(pid):
+    try:
+        with open(f'/proc/{pid}/stat', encoding='utf-8', errors='replace') as f:
+            return f.read().rpartition(')')[2].split()[0] not in ('Z', 'X')
+    except (OSError, IndexError):
+        return False
 
 
 def playlist_discs(content):

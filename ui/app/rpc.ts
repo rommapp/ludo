@@ -336,10 +336,18 @@ export type InGameInfo = {
   last_saved: number | null; can_save: boolean; can_restart: boolean; synced: boolean; port: number | null; discs: string[]; disc: number;
   /** RetroArch plays it, which has a menu of its own. */
   own_menu?: boolean;
+  /** Its core's own settings can be changed from here. */
+  core_settings?: boolean;
 };
 export type InGameState = {
   slot: number; time: number; before_loading: boolean; other_core: boolean; picture: string | null;
 };
+export type CoreSetting = {
+  key: string; name: string; info: string; values: { value: string; label: string }[];
+  /** What the game runs with, and what is chosen for its next start. */
+  was: string; value: string;
+};
+export type CoreSettings = { success: boolean; core?: string; sections?: { name: string; options: CoreSetting[] }[] };
 type Done = { success: boolean };
 /** What the menu of a game about to start will have; `show` once, ever. */
 export type InGameIntro = { show: boolean; buttons?: string[]; can_save?: boolean; can_restart?: boolean };
@@ -355,4 +363,8 @@ export const ingameOwnMenu = callable<[], Done>("ingame_own_menu");
 export const ingameDisc = callable<[number], Done>("ingame_disc");
 export const ingamePause = callable<[], Done>("ingame_pause");
 export const ingameResume = callable<[settled?: boolean], Done>("ingame_resume");
+export const ingameCoreSettings = callable<[language: string], CoreSettings>("ingame_core_settings");
+/** 'save' and 'restart' close the game, to be started again as `start` says. */
+export const ingameSetCoreSettings = callable<[values: Record<string, string>, how: 'save' | 'restart' | 'later', language: string],
+  Done & { saved?: boolean; start?: { rom_id: number; disc: string | null; sibling_rom_id: number | null } }>("ingame_set_core_settings");
 export const ingameExit = callable<[boolean], Done & { saved?: boolean }>("ingame_exit");

@@ -23,7 +23,8 @@ import { V2_FOCUS_STYLE } from "./focus";
 import { _forceGamepadFocus, _gpFocusEl } from "./shell";
 import { GameActionButton, MODAL_SCRIM_INSET } from "./kit";
 import { gameRunning, getSaveConflicts, resolveSaveConflict } from "./rpc";
-import { beforeMenu, menuOpen } from "./ingame";
+import { beforeMenu } from "./beforeMenu";
+import { menuOpen } from "./ingame";
 
 export type SaveSide = { updated_at: string; size_bytes?: number; device?: string };
 export type SaveConflict = {

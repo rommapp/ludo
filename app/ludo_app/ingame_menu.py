@@ -14,6 +14,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from romm_sync_engine import core_settings
+
 
 class InGameMenu:
     def __init__(self, plugin, folder):
@@ -26,27 +28,30 @@ class InGameMenu:
         self._combo = None
         self._buttons = []      # which open it when held, for this game
         self._by_steam = False
+        self._again = None      # the launch, to start the same game again
+        self._pending = core_settings.Pending(self._folder / 'core-settings.json')
 
     # ── Around a launch ─────────────────────────────────────────────────────
 
-    def launched(self, game, launch_path, core, platform_name):
+    def launched(self, game, launch_path, core, platform_name, again=None):
         """A game is about to start. Returns the way back, for a launch that
-        failed: the game before it may still be there."""
+        failed: the game before it may still be there. `again`: the launch, as
+        the page asked for it."""
         before = (self._session, self._start, self._game, self._thumbs,
-                  self._buttons, self._by_steam)
+                  self._buttons, self._by_steam, self._again)
         ra = self._plugin._retroarch
         emulator = getattr(ra, 'launched_emulator', None)
 
         def undo():
             (self._session, self._start, self._game, self._thumbs,
-             self._buttons, self._by_steam) = before
+             self._buttons, self._by_steam, self._again) = before
             if ra:
                 ra.launched_emulator = emulator
         if ra:
             ra.launched_emulator = None
         self._session, self._start, self._game, self._thumbs = None, None, None, {}
         self._buttons = list(getattr(ra, 'ingame_combo', ()))
-        self._by_steam = False
+        self._by_steam, self._again = False, again
         if not ra or not getattr(ra, 'ingame_menu', False):
             return undo
         self._start = (launch_path, core)
@@ -203,6 +208,7 @@ class InGameMenu:
                 'last_saved': saved, 'can_save': s.can_save,
                 'can_restart': s.can_restart, 'synced': s.synced,
                 'own_menu': hasattr(s, 'own_menu'),
+                'core_settings': self._has_core_settings(s),
                 'port': s.port, 'discs': s.discs, 'disc': s.disc}
 
     def _states(self, s):
@@ -253,6 +259,91 @@ class InGameMenu:
             self._upload(s, path)
             self._set_resume(self._game['rom_id'], True)
         return {'success': s.quit(), 'saved': bool(save)}
+
+    # ── The core's own settings (romm_sync_engine.core_settings) ────────────
+
+    def _has_core_settings(self, s):
+        """Only a core has them here, and only with the launch at hand can its
+        game be started again to use them."""
+        core = getattr(s, 'core', '')
+        ra = self._plugin._retroarch
+        return bool(self._again and core and s.port and core in ra.get_available_cores())
+
+    def _core_settings(self, s, language):
+        ra = self._plugin._retroarch
+        try:
+            found = ra.read_core_settings(s.core, language)
+        except core_settings.Unreadable as e:
+            logging.warning(f"could not read the settings of {s.core}: {e}")
+            found = None
+        files = found and ra.core_settings_files(found['core'], s.content)
+        if not files:
+            return {'success': False}
+        sections = core_settings.listing(found, files.current(), self._pending.get(found['core']))
+        return {'success': bool(sections), 'core': found['core'], 'sections': sections}
+
+    def _write_pending(self):
+        ra = self._plugin._retroarch
+        self._pending.write(ra.core_settings_files)
+
+    def before_launch(self):
+        """What was put off is used from this start on. A RetroArch that is
+        still there would write over it."""
+        try:
+            if self._pending and self._plugin._retroarch \
+                    and not self._plugin._retroarch.emulator_process_running():
+                self._write_pending()
+        except Exception as e:
+            logging.warning(f"could not write the core settings: {e}")
+
+    def _write_once_gone(self, s):
+        def wait():
+            try:
+                if s.watch_end():
+                    self._write_pending()
+            except Exception as e:      # before_launch tries again
+                logging.warning(f"could not write the core settings: {e}")
+        if not getattr(s, 'awaited', False):
+            s.awaited = True
+            threading.Thread(target=wait, daemon=True, name='ludo-menu-settings').start()
+
+    def _set_core_settings(self, s, new, how, language):
+        """`how`: 'save' or 'restart' close the game, for the page to start it
+        again as `start` says; 'later' waits for its end."""
+        ra = self._plugin._retroarch
+        found = ra.read_core_settings(s.core, language)
+        known = {o['key']: o for o in found['options']}
+        new = {k: v for k, v in new.items() if k not in core_settings.KEPT
+               and v in [x for x, _ in known.get(k, {}).get('values', ())]}
+        path = None
+        if how == 'save':
+            path = s.save()
+            if path is None:
+                return {'success': False, 'saved': False}
+        # First, so that nothing is lost should the rest go wrong.
+        self._pending.keep(found['core'], new,
+                           {k: known[k]['default'] for k in new}, s.content)
+        if how == 'later':
+            if new:
+                self._write_once_gone(s)
+            return {'success': True}
+        if path is not None:
+            self._upload(s, path)
+        if not s.quit() or not s.wait_gone():
+            self._write_once_gone(s)
+            return {'success': False, 'saved': path is not None}
+        self._write_pending()
+        if path is not None:
+            self._set_resume(self._game['rom_id'], True)
+        return {'success': True, 'saved': path is not None, 'start': self._again}
+
+    async def core_settings(self, language='en'):
+        return await self._run(self._core_settings, str(language or 'en'))
+
+    async def set_core_settings(self, new, how, language='en'):
+        if how not in ('save', 'restart', 'later') or not isinstance(new, dict):
+            return {'success': False}
+        return await self._run(self._set_core_settings, new, how, str(language or 'en'))
 
     async def open(self, combo=False):
         """`combo`: asked for with the buttons, which can be turned off."""

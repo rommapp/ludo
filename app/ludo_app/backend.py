@@ -4151,6 +4151,12 @@ class LudoBackend:
     async def ingame_exit(self, save: bool):
         return await self._ingame.exit(save)
 
+    async def ingame_core_settings(self, language: str = 'en'):
+        return await self._ingame.core_settings(language)
+
+    async def ingame_set_core_settings(self, new: dict, how: str, language: str = 'en'):
+        return await self._ingame.set_core_settings(new, how, language)
+
     async def get_sync_indicator(self):
         return {'success': True, 'enabled': self._sync_indicator()}
 
@@ -13968,6 +13974,8 @@ class LudoBackend:
             # filed it under the launching core first.
             # After Save and exit in the in-game menu, any launch continues there.
             resume = self._ingame.take_resume(effective_rom_id) or resume
+            again = {'rom_id': rom_id, 'disc': disc, 'sibling_rom_id': sibling_rom_id}
+            await asyncio.to_thread(self._ingame.before_launch)
             entry_slot = self._resume_slot_for_launch(g, core, resume)
             # In Gaming Mode the window can't be put in front this way, and there
             # a game Steam doesn't know can't have the plugin's menu either.
@@ -13982,7 +13990,7 @@ class LudoBackend:
                     rom_path=g.get('local_path'))
             # Before the launch: the game is on screen, and the player can ask
             # for the menu, well before launch_game is done watching it.
-            forget = self._ingame.launched(g, launch_path, menu_core, platform_name)
+            forget = self._ingame.launched(g, launch_path, menu_core, platform_name, again)
             if resume:
                 self._ingame.continue_there()
             # Off the event loop: it waits to see whether the emulator survives.
@@ -15117,6 +15125,8 @@ class LudoBackend:
             except SaveConflictPending as c:
                 return {'success': False, 'save_conflict': c.conflict}
             resume = self._ingame.take_resume(effective_rom_id) or resume
+            again = {'rom_id': rom_id, 'disc': disc, 'sibling_rom_id': sibling_rom_id}
+            await asyncio.to_thread(self._ingame.before_launch)
             entry_slot = self._resume_slot_for_launch(g, core, resume)
             self._retroarch.ingame_menu = self._host.ingame_menu and self._host.in_steam
             self._retroarch.ingame_combo = self._ingame_combo_pref()
@@ -15165,7 +15175,7 @@ class LudoBackend:
             spec_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = spec_path.with_suffix('.json.tmp')
             tmp.write_text(json.dumps(spec), encoding='utf-8')
-            self._ingame.launched(g, launch_path, menu_core, platform_name)
+            self._ingame.launched(g, launch_path, menu_core, platform_name, again)
             os.replace(tmp, spec_path)
             standalone = self._retroarch.standalone_emulator_status(
                 platform_name, self._platform_slug_for(g))
