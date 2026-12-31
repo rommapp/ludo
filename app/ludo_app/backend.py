@@ -742,6 +742,13 @@ def _downloaded_sibling(rom, download_dir, platform_slug, listing=None):
     return None
 
 
+def _nothing_to_pick(platform_slug, local_path):
+    """One launch file per Wii U, PS3, PS4 or Vita title, however many files
+    its folder holds. An Xbox 360 one can hold several discs."""
+    return vita_games.is_vita(platform_slug) or always_unpacked(platform_slug) and not (
+        xenia.is_xbox360(platform_slug) and len(xenia.images(local_path)) > 1)
+
+
 def _detect_multi_disc(local_path, is_downloaded):
     """Return (is_multi_disc, disc_count) for the downloaded game.
 
@@ -757,6 +764,10 @@ def _detect_multi_disc(local_path, is_downloaded):
     if not p.exists():
         return False, 0
     if p.is_dir():
+        # The platform, off the folder it is in (see _prefer_platform_games).
+        parent = p.parent.parent if p.parent.name == 'roms' else p.parent
+        if _nothing_to_pick(parent.name, p):
+            return False, 0
         launchable = [f for f in p.rglob('*')
                       if f.is_file() and f.suffix.lower() in _LAUNCHABLE_DISC_EXTS]
         # One disc and RomM's one-line playlist is still one disc.
@@ -9948,10 +9959,7 @@ class LudoBackend:
             g = self._games_index().get(rom_id)
             if not g or not g.get('is_downloaded') or not g.get('local_path'):
                 return {'success': True, 'discs': [], 'last': ''}
-            slug = g.get('platform_slug')
-            if vita_games.is_vita(slug) or always_unpacked(slug) and not (
-                    xenia.is_xbox360(slug) and len(xenia.images(g['local_path'])) > 1):
-                # One launch file per Wii U, PS3, PS4 or Vita title; there is nothing to pick.
+            if _nothing_to_pick(g.get('platform_slug'), g['local_path']):
                 return {'success': True, 'discs': [], 'last': ''}
             discs = self._list_local_discs(g['local_path'], g.get('platform_slug'))
             last = self._get_last_disc(rom_id)
