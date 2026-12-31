@@ -17633,7 +17633,24 @@ class AutoSyncManager(_SwitchAddOns):
         elif 'closed' not in (trigger or '').lower():
             self.retroarch.send_notification_when_ready(msg)
 
-    def build_sync_inventory(self):
+    def _saves_elsewhere(self, rom_ids):
+        """Which of the saves kept outside RetroArch's folders these games can
+        have: 'folder', 'switch', 'wiiu'. All of them when in doubt."""
+        out = set()
+        for rom_id in rom_ids:
+            platform = _platform_of(self._game_for_rom(rom_id))
+            if not platform:
+                return {'folder', 'switch', 'wiiu'}
+            if platform == 'wiiu':
+                out.add('wiiu')
+            if platform in _FOLDER_SAVE_PLATFORMS:
+                out.add('folder')
+            own = standalone_emulator_for_platform(None, platform)
+            if own and own[0] in switch_emulators.KEYS:
+                out.add('switch')
+        return out
+
+    def build_sync_inventory(self, rom_ids=None):
         """Build the local save inventory for RomM 4.9.0's /api/sync/negotiate.
 
         Returns a list of ClientSaveState dicts:
@@ -17644,8 +17661,13 @@ class AutoSyncManager(_SwitchAddOns):
 
         updated_at is the file mtime as a UTC ISO-8601 string; slot/content_hash
         mirror exactly what the server keys/compares on.
+
+        With `rom_ids`, of those games only: packing and hashing the others'
+        saves takes a second or more, and a launch waits for it.
         """
         import datetime as _dt
+        elsewhere = ({'folder', 'switch', 'wiiu'} if rom_ids is None
+                     else self._saves_elsewhere(rom_ids))
 
         inventory = []
         _t0 = time.monotonic()
@@ -17673,6 +17695,8 @@ class AutoSyncManager(_SwitchAddOns):
             if not rom_id:
                 # Unmatched local save — server can't pair it; skip rather than
                 # uploading against a guessed ROM.
+                continue
+            if rom_ids is not None and rom_id not in rom_ids:
                 continue
 
             # A save for a ROM on a standalone-only platform (Switch -> Eden)
@@ -17784,9 +17808,10 @@ class AutoSyncManager(_SwitchAddOns):
                                 and not _is_vmu_save(path)),
             })
 
-        inventory.extend(self._folder_inventory_entries())
-        eden_entries = self._eden_inventory_entries()
-        if emulator_saves.switch_data_dirs():
+        if 'folder' in elsewhere:
+            inventory.extend(self._folder_inventory_entries())
+        eden_entries = self._eden_inventory_entries() if 'switch' in elsewhere else []
+        if 'switch' in elsewhere and emulator_saves.switch_data_dirs():
             # Keys ride along with an ordinary Switch pass: ~14 KB, needed
             # before Eden can start anything, and useless to defer behind a
             # prompt. Firmware does not -- see sync_switch_firmware, which
@@ -17799,7 +17824,8 @@ class AutoSyncManager(_SwitchAddOns):
             except Exception as e:
                 self.log(f"⚠️ Switch key check failed: {e}")
         inventory.extend(eden_entries)
-        inventory.extend(self._cemu_inventory_entries())
+        if 'wiiu' in elsewhere:
+            inventory.extend(self._cemu_inventory_entries())
 
         # Dedupe by (rom_id, slot), keeping the newest file. Stale duplicate
         # copies of the same save (e.g. a leftover flat saves/Game.srm next to
@@ -20636,6 +20662,24 @@ class AutoSyncManager(_SwitchAddOns):
         looked.add(key)
         return False
 
+    def _channel_file_ids(self, inventory, games):
+        """The ROM files whose channels a sync of these saves asks about."""
+        ids = []
+        for entry in inventory:
+            game = games.get(entry['rom_id'])
+            if entry.get('_channel_unit'):
+                game = game or self._version_for_rom(entry['rom_id'])
+                rom_file = game and unit_channels.UNITS[entry['_channel_unit']](
+                    self, game, entry).rom_file()
+            elif entry.get('_channel_ok') and entry.get('content_hash'):
+                rom_file = save_channels.rom_file_for_save(
+                    ((game or {}).get('romm_data') or {}).get('files'), Path(entry['_path']).stem)
+            else:
+                continue
+            if rom_file:
+                ids.append(rom_file['id'])
+        return ids
+
     def _run_channel_save_sync(self, inventory, device_id, summary):
         """Sync the inventory's channel-eligible saves through RomM's save
         channels (rommapp/romm#5175). Counts into ``summary`` the way the
@@ -20654,6 +20698,10 @@ class AutoSyncManager(_SwitchAddOns):
             return keys, errored
         sync = self._channel_sync(device_id)
         fp_dirty = False
+        try:
+            sync.look_up(self._channel_file_ids(inventory, games))
+        except Exception as e:
+            logging.debug(f"[CHANNELS] each save asks for itself: {e}")
 
         for entry in inventory:
             if entry.get('_channel_unit'):
@@ -21518,10 +21566,11 @@ class AutoSyncManager(_SwitchAddOns):
             self.log("⚠️ Save-sync: no device_id registered")
             return summary
 
-        inventory = self.build_sync_inventory()
         scope = self._tile_scope(only_rom_id) if only_rom_id is not None else None
-        if scope is not None:
-            inventory = [e for e in inventory if e['rom_id'] in scope]
+        if scope is None:
+            inventory = self.build_sync_inventory()
+        else:
+            inventory = [e for e in self.build_sync_inventory(scope) if e['rom_id'] in scope]
         # Parked conflicts are re-found every cycle; one that settled itself
         # meanwhile (the other side caught up) drops.
         state = self._conflicts()
