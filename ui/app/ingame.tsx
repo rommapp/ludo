@@ -6,7 +6,7 @@
 // does the window come forward: what the player sees is their game standing
 // still, and the bar rising over it.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { host, Focusable, ModalRoot, showModal } from "@ludo/host";
+import { host, Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "./toast";
 import { FaCheck, FaCloudUploadAlt, FaCompactDisc, FaFolderOpen, FaPlay, FaRedoAlt, FaRegSave, FaSignOutAlt } from "react-icons/fa";
 import { dateLocale, t } from "./i18n";
@@ -170,6 +170,12 @@ function Page({ children, onCancel }: { children: any; onCancel: () => void }) {
   );
 }
 
+// A section is left with Back alone: its choices don't lead down to the buttons.
+function stay(e: any) {
+  const b = e?.detail?.button;
+  if (b === GamepadButton.DIR_UP || b === GamepadButton.DIR_DOWN) e.stopPropagation?.();
+}
+
 function uiDoc(): Document { return host.uiDocument() ?? document; }
 
 function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () => void }) {
@@ -221,7 +227,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     if (!up) return undefined;
     const tries = [0, 80, 250].map((ms) => setTimeout(() => {
       const at = uiDoc().activeElement as HTMLElement | null;
-      if (!root.current?.contains(at) || !at?.dataset?.ig) focusOn('continue');
+      if (!root.current?.contains(at) || !at?.closest('[data-ig], .ig-sec')) focusOn('continue');
     }, ms));
     return () => tries.forEach(clearTimeout);
   }, [up]);
@@ -446,7 +452,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             </div>
           </div>
           {sec === 'load' && (
-            <Focusable noFocusRing flow-children="horizontal" className="ig-sec ig-states">
+            <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-states">
               {(states ?? []).map((s, i) => (
                 <Tile key={s.slot} order={Math.min(i, 4)} className="ig-card" focusRef={ref(`load${i}`)} hint={t('ingame.load')}
                   label={`${when(s.time)}${s.other_core ? `, ${otherMaker}` : ''}`}
@@ -466,7 +472,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             </Focusable>
           )}
           {sec === 'disc' && (
-            <Focusable noFocusRing flow-children="horizontal" className="ig-sec ig-right">
+            <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-right">
               {info.discs.map((name, i) => (
                 <Tile key={name + i} order={i} className="ig-choice ig-disc" focusRef={ref(`disc${i}`)} label={t('ingame.disc', { n: i + 1 })}
                   hint={t('ingame.insert')} onPress={() => { void changeDisc(i); }} onBack={back}>
@@ -476,7 +482,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             </Focusable>
           )}
           {sec === 'exit' && !info.can_save && (
-            <Focusable noFocusRing flow-children="horizontal" className="ig-sec ig-right">
+            <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-right">
               <Tile order={0} className="ig-choice" focusRef={ref('exit0')} label={t('ingame.exitGame')} hint={t('ingame.exit')}
                 onPress={() => { void exit(false); }} onBack={back}>
                 {exiting ? <span className="ig-spin" /> : <FaSignOutAlt size={19} />}
@@ -485,7 +491,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             </Focusable>
           )}
           {sec === 'exit' && info.can_save && (
-            <Focusable noFocusRing flow-children="horizontal" className="ig-sec ig-right">
+            <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-right">
               <Tile order={0} className="ig-choice" focusRef={ref('exit0')} label={t('ingame.saveExit')} hint={t('ingame.saveExit')}
                 onPress={() => { void exit(true); }} onBack={back}>
                 {exiting ? <span className="ig-spin" /> : info.synced ? <FaCloudUploadAlt size={20} /> : <FaRegSave size={20} />}
