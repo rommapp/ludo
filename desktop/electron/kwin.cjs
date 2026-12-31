@@ -67,20 +67,24 @@ if (mine) { mine.opacity = ${UNSEEN}; workspace.activeWindow = mine; }`);
 
 /** The window right under Ludo's in front: the game the menu was opened over.
  *  Seen through at first, with Ludo's same picture behind it: it only draws
- *  again now that it has the focus. Above, so that no panel shows in between. */
+ *  again now that it has the focus. Above, so that no panel shows in between.
+ *
+ *  That window may be a question the emulator asks over its game. The full
+ *  screen under it then comes along, or Ludo would stay between the two. */
 const under = (pid = process.pid) => script(`${MINE(pid)}
 const all = workspace.stackingOrder;
-const next = all.slice(0, all.indexOf(mine)).reverse().find((w) => w.normalWindow && !w.minimized);
-if (mine && next) {
+const below = all.slice(0, all.indexOf(mine)).filter((w) => w.normalWindow && !w.minimized).reverse();
+const game = Math.max(0, below.findIndex((w) => w.fullScreen));
+const back = below.slice(0, game + 1).reverse();
+if (mine && back.length) {
   const above = mine.keepAbove;
   const timer = new QTimer();
   timer.singleShot = true;
   timer.interval = ${UNSEEN_MS};
-  timer.timeout.connect(() => { next.opacity = 1; mine.opacity = 1; mine.keepAbove = above; });
+  timer.timeout.connect(() => { for (const w of back) w.opacity = 1; mine.opacity = 1; mine.keepAbove = above; });
   timer.start();
   mine.keepAbove = true;
-  next.opacity = 0.01;
-  workspace.activeWindow = next;
+  for (const w of back) { w.opacity = 0.01; workspace.activeWindow = w; }
 }`);
 
 /** The game is gone: Ludo's window in front, as it was before all this. */

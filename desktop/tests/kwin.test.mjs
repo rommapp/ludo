@@ -23,15 +23,19 @@ case "$*" in *loadScript*) for a; do case "$a" in *.js) cat "$a" > ${dir}/code;;
     return { calls: readFileSync(path.join(dir, "calls"), "utf8"), code: readFileSync(path.join(dir, "code"), "utf8") };
   } finally { process.env.PATH = old; rmSync(dir, { recursive: true, force: true }); }
 }
-function desk(code) {
+function desk(code, over = []) {
   const w = (pid, more) => ({ pid, normalWindow: true, minimized: false, opacity: 1, keepAbove: false, ...more });
-  const ludo = w(10), game = w(20), other = w(30), small = w(40, { minimized: true }), dock = w(50, { normalWindow: false });
-  const timers = [];
-  const workspace = { stackingOrder: [other, game, small, dock, ludo], activeWindow: null };
+  const ludo = w(10), game = w(20, { fullScreen: over.length > 0 }), other = w(30), small = w(40, { minimized: true }), dock = w(50, { normalWindow: false });
+  const timers = [], raised = [];
+  const workspace = {
+    stackingOrder: [other, game, ...over.map((o) => w(60, o)), small, dock, ludo],
+    get activeWindow() { return raised.at(-1) ?? null; },
+    set activeWindow(it) { raised.push(it); },
+  };
   vm.runInNewContext(code, { workspace, QTimer: function () {
     this.timeout = { connect: (f) => timers.push(f) }; this.start = () => {};
   } });
-  return { ludo, game, workspace, later: () => timers.forEach((f) => f()) };
+  return { ludo, game, raised, workspace, later: () => timers.forEach((f) => f()) };
 }
 
 test("Ludo comes to the front, and the game under it gets its place back", { skip: process.platform === "win32" }, async () => {
@@ -48,6 +52,14 @@ test("Ludo comes to the front, and the game under it gets its place back", { ski
   assert.ok(d.game.opacity < 0.1 && d.ludo.keepAbove);
   d.later();
   assert.deepEqual([d.game.opacity, d.ludo.opacity, d.ludo.keepAbove], [1, 1, false]);
+
+  assert.deepEqual(d.raised, [d.game], "nothing else is moved");
+
+  // An emulator's question over its game: both return, the question on top.
+  d = desk(code, [{}]);
+  assert.deepEqual(d.raised.map((w) => w.pid), [20, 60]);
+  d.later();
+  assert.ok(d.raised.every((w) => w.opacity === 1));
 
   ({ code } = await sent(() => kwin.alone(10)));
   d = desk(code); assert.equal(d.workspace.activeWindow, d.ludo); assert.equal(d.ludo.opacity, 1);
