@@ -6,6 +6,7 @@ import { libCacheSetDownloaded } from "./libcache";
 import { launchGame, prepareSteamLaunch, downloadCore, getSyncEpoch, setCoreOverride, resolveSaveConflict } from "./rpc";
 import { askSaveConflict } from "./saveConflict";
 import { askPs3Link } from "./ps3Link";
+import { introBeforeLaunch } from "./ingameIntro";
 import { useEffect, useRef, useState } from "react";
 import { t, tMsg } from "./i18n";
 import { V2_FOCUS_STYLE } from "./focus";
@@ -322,10 +323,13 @@ function watchForSessionEnd() {
 }
 
 export async function runLaunch(romId: number, gameName: string, disc: string | null,
-  label?: string, setBusy?: (b: any) => void, onDone?: () => void, siblingRomId?: number | null) {
+  label?: string, setBusy?: (b: any) => void, onDone?: () => void, siblingRomId?: number | null,
+  // Started from Steam: nothing is shown on the way into the game.
+  fromSteam = false) {
   if (setBusy) setBusy('launch');
   let again = false;
   try {
+    if (!fromSteam && !await introBeforeLaunch(romId, gameName, siblingRomId ?? null)) return;
     const r = await launchGameSmart(romId, disc, siblingRomId ?? null);
     if (r?.save_conflict) {
       // The save changed here and on another device: ask before the emulator
@@ -401,7 +405,7 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
       // Nothing to say: the branch exists so a success is not read as a failure
       // below, which toasted "Launch failed" over "Launched <game>".
     } else if (offerCoreInstall(r, () => void runLaunch(
-      romId, gameName, disc, label, setBusy, onDone, siblingRomId))) {
+      romId, gameName, disc, label, setBusy, onDone, siblingRomId, fromSteam))) {
       // The picker owns the outcome now — no toast.
     } else {
       toaster.toast({ title: r?.title || t('common.launchFailed'),
@@ -416,7 +420,7 @@ export async function runLaunch(romId: number, gameName: string, disc: string | 
     toaster.toast({ title: t('common.launchFailed'), body: String(e) });
   } finally {
     // Still busy for the relaunch; it clears busy and calls onDone itself.
-    if (again) void runLaunch(romId, gameName, disc, label, setBusy, onDone, siblingRomId);
+    if (again) void runLaunch(romId, gameName, disc, label, setBusy, onDone, siblingRomId, fromSteam);
     else {
       if (setBusy) setBusy(null);
       if (onDone) onDone();

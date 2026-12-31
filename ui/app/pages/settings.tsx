@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { applyAppImageUpdate, getPlayTime, setMostPlayedHome, checkForUpdate, clearRecentActivity, downloadUpdate, enablePlatform, refreshFromRomm, deleteOrphanGame, getAccountUsername, getCheckOnStartup, getConfig, getFetchBenchmark, getLibraryAutoUpdate, getLoggingEnabled, getOrphanGames, getPlatformSync, getPluginVersion, getRecentActivity, getResumeStateEnabled, getSaveStateOnQuit, setSaveStateOnQuit, getInGameCombo, setInGameCombo, getSteamAutoAdd, setSteamAutoAdd, getRetrodeckButtonEnabled, getSteamTileStatus, getUpdateChannel, getVirtualCollectionsVisible, getScreenshotMode, setScreenshotModeRpc, isDebugMode, logout, rebuildLibrary, setCheckOnStartup, setLibraryAutoUpdate, setResumeStateEnabled, setRetrodeckButtonEnabled, setSteamTile, setSyncIndicatorRpc, setUpdateChannel, setVirtualCollectionsVisibleRpc, timeColdFetch, updateLoggingEnabled, getSyncIndicator} from "../rpc";
+import { applyAppImageUpdate, getPlayTime, setMostPlayedHome, checkForUpdate, clearRecentActivity, downloadUpdate, enablePlatform, refreshFromRomm, deleteOrphanGame, getAccountUsername, getCheckOnStartup, getConfig, getFetchBenchmark, getLibraryAutoUpdate, getLoggingEnabled, getOrphanGames, getPlatformSync, getPluginVersion, getRecentActivity, getResumeStateEnabled, getSaveStateOnQuit, setSaveStateOnQuit, getInGameCombo, getSteamAutoAdd, setSteamAutoAdd, getRetrodeckButtonEnabled, getSteamTileStatus, getUpdateChannel, getVirtualCollectionsVisible, getScreenshotMode, setScreenshotModeRpc, isDebugMode, logout, rebuildLibrary, setCheckOnStartup, setLibraryAutoUpdate, setResumeStateEnabled, setRetrodeckButtonEnabled, setSteamTile, setSyncIndicatorRpc, setUpdateChannel, setVirtualCollectionsVisibleRpc, timeColdFetch, updateLoggingEnabled, getSyncIndicator} from "../rpc";
 import { cachedRegionOrder, loadRegionOrder } from "../regionOrder";
 import { LOCALES, detectedLocale, getLocaleSetting, t, tLanguage, tMsg } from "../i18n";
 import { EMOJI_FONT } from "../tiles";
@@ -7,7 +7,7 @@ import { GameActionButton, spokenPct, UpdateActionBtn, V2Button, V2Segment, V2Se
 import { V2, fmtAgo, fmtBytes, fmtPlayTime } from "../theme";
 import { FaGlobe, FaBell, FaLanguage, FaBookmark, FaBug, FaCameraRetro, FaCheck, FaCheckCircle, FaChevronDown, FaChevronLeft, FaChevronRight, FaClock, FaCloudUploadAlt, FaDownload, FaExternalLinkAlt, FaGamepad, FaGithub, FaHistory, FaLayerGroup, FaMicrochip, FaPlay, FaRedo, FaRegWindowMaximize, FaStopwatch, FaSync, FaTimes, FaTimesCircle, FaTrash, FaUndo, FaWifi, FaExclamationTriangle, FaSave, FaUser} from "react-icons/fa";
 import { Focusable, Navigation, host, showModal } from "@ludo/host";
-import { MenuButtonsModal, STICKS, buttonsText, sameButtons } from "../ingameButtons";
+import { MenuButtonsModal, STICKS, buttonsText, saveMenuButtons } from "../ingameButtons";
 import { toaster, notificationPrefs, saveNotificationPrefs, loadNotificationPrefs } from "../toast";
 import { useAutoFocus } from "../shell";
 import { _broadcastLibRefresh } from "../events";
@@ -840,11 +840,7 @@ export function SettingsPage() {
   const pickMenuButtons = async (buttons: string[]) => {
     const before = menuButtons;
     setMenuButtons(buttons);
-    let now = before;
-    try { now = await setInGameCombo(buttons); } catch { /* reported below */ }
-    setMenuButtons(now);
-    if (sameButtons(now, buttons)) host.ingame?.setButtons?.(now);
-    else toaster.toast({ title: t('settings.ingameMenuNotSaved'), body: '' });
+    setMenuButtons(await saveMenuButtons(buttons, before));
   };
 
   const handleRdButtonToggle = async (enabled: boolean) => {

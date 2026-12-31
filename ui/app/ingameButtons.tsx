@@ -6,7 +6,9 @@ import { FaCheck, FaGamepad, FaTimes } from "react-icons/fa";
 import { t } from "./i18n";
 import { UserMenuRow } from "./kit";
 import { ChoiceModal } from "./pages/emulators";
+import { setInGameCombo } from "./rpc";
 import { V2 } from "./theme";
+import { toaster } from "./toast";
 
 // pad_combo.py's limit as well.
 const MOST = 4;
@@ -27,6 +29,15 @@ const SELECT_START = ['select', 'start'];
 const inOrder = (b: string[]) => ORDER.filter((n) => b.includes(n));
 export const sameButtons = (a: string[], b: string[]) => inOrder(a).join() === inOrder(b).join();
 export const buttonsText = (b: string[]) => b.map((n) => NAMES[n] ?? n).join(' + ');
+
+/** Keep `buttons` as the choice. Returns what is in force: `before` if it failed. */
+export async function saveMenuButtons(buttons: string[], before: string[]): Promise<string[]> {
+  let now = before;
+  try { now = await setInGameCombo(buttons); } catch { /* reported below */ }
+  if (sameButtons(now, buttons)) host.ingame?.setButtons?.(now);
+  else toaster.toast({ title: t('settings.ingameMenuNotSaved'), body: '' });
+  return now;
+}
 
 export function MenuButtonsModal({ chosen, onPick, closeModal }: {
   chosen: string[]; onPick: (buttons: string[]) => void; closeModal?: () => void;
