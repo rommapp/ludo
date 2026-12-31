@@ -112,7 +112,8 @@ function when(sec: number): string {
   const days = Math.round((day(now) - day(d)) / 86400000);
   if (days === 0) return t('ingame.today', { time });
   if (days === 1) return t('ingame.yesterday', { time });
-  return `${d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' })}, ${time}`;
+  const year = d.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  return `${d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year })}, ${time}`;
 }
 
 function Button({ id, icon, label, tone, open, hint, cancelHint, focusRef, order, onPress, onBack, onBlur, children }: {
