@@ -159,3 +159,11 @@ def test_regional_variants_still_offer_a_pick(backend, tmp_path):
     touch(folder / 'Pokemon (Europe).gba')
     touch(folder / 'notes.txt')
     assert _detect_multi_disc(folder, True) == (True, 2)
+
+
+@pytest.mark.parametrize('folder', ['ps4', 'ps3', 'psvita', 'wiiu', 'wiiu/roms'])
+def test_an_unpacked_console_game_is_one_game(tmp_path, folder):
+    game = tmp_path / 'roms' / folder / 'Game'
+    for name in ('CUSA00265/eboot.bin', 'CUSA00265/a.arc', 'CUSA00265/b.ttf', 'movie.iso', 'disc.iso'):
+        touch(game / name)
+    assert _detect_multi_disc(game, True) == (False, 0)
