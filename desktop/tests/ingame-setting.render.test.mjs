@@ -146,14 +146,19 @@ describe("the in-game menu's buttons", { skip: SKIP }, () => {
     const boxes = () => page.locator("[data-hold-buttons]").evaluate((el) =>
       [...el.querySelectorAll("span")].filter((x) => x.style.width === "64px").map((x) => x.textContent).join("|")
       + ` ${2 + el.querySelectorAll('[data-more="on"]').length}`);
-    const hold = async (...b) => { await page.evaluate((x) => window.__hold(x), b); return boxes(); };
+    // Drawn a moment after it is told, on a slow machine.
+    const hold = async (b, want) => {
+      await page.evaluate((x) => window.__hold(x), b);
+      for (const end = Date.now() + 5000; await boxes() !== want && Date.now() < end;) await page.waitForTimeout(30);
+      assert.equal(await boxes(), want);
+    };
     assert.equal(await boxes(), "||| 2");
-    assert.equal(await hold("r2"), "R2||| 2");
-    assert.equal(await hold("r2", "l1"), "R2|L1|| 2");
-    assert.equal(await hold("r2", "l1", "start"), "R2|L1|Start| 3");
-    assert.equal(await hold("l1", "start"), "|L1|Start| 3");
-    assert.equal(await hold("l1", "start", "r2", "select"), "R2|L1|Start|Select 4");
-    assert.equal(await hold(), "||| 2");
+    await hold(["r2"], "R2||| 2");
+    await hold(["r2", "l1"], "R2|L1|| 2");
+    await hold(["r2", "l1", "start"], "R2|L1|Start| 3");
+    await hold(["l1", "start"], "|L1|Start| 3");
+    await hold(["l1", "start", "r2", "select"], "R2|L1|Start|Select 4");
+    await hold([], "||| 2");
   }));
 
   test("isn't there without a menu", () => settings({ menu: false }, async (page) => {
