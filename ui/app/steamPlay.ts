@@ -128,6 +128,6 @@ export async function startFromSteam<T>(romId: number, name: string,
       ?? { rom_id: romId, name: '', platform: null, is_downloaded: true, has_cover: true });
   }
   const before = await beforeLaunch();
-  await runLaunch(romId, game?.name || name || 'game', null, undefined, busy);
+  await runLaunch(romId, game?.name || name || 'game', null, undefined, busy, undefined, null, true);
   afterLaunch(before);
 }

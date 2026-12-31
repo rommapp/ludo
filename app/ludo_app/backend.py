@@ -58,6 +58,7 @@ INSTALLED_LABEL = 'Installed'
 DEFAULT_LANGUAGE = ''
 from romm_sync_engine import profiles as _profiles  # noqa: E402
 from romm_sync_engine import structured_log as _slog  # noqa: E402
+from romm_sync_engine import pcsx2_standalone  # noqa: E402
 from romm_sync_engine.platform_extensions import extensions_for  # noqa: E402
 _paths.set_app_id("ludo")
 _paths.set_client_name("Ludo")
@@ -13757,6 +13758,53 @@ class LudoBackend:
         except Exception as e:
             logging.error(f"set_ingame_combo error: {e}")
         return self._ingame_combo_pref()
+
+    def _launched_with(self, rom_id, sibling_rom_id=None):
+        """What a launch would start this game with: ('emulator', its key,
+        its path), ('core', its name, None), or None when it can't start as things are."""
+        idx, rid = self._games_index(), sibling_rom_id or rom_id
+        g = idx.get(rid)
+        if not g or not g.get('is_downloaded'):
+            g = self._variant_game(idx, rom_id, rid) or g
+        if not g or not g.get('is_downloaded'):
+            return None
+        platform, slug = self._platform_name_for(g), self._platform_slug_for(g)
+        own = self._retroarch.standalone_emulator_status(platform, slug)
+        if own:
+            return ('emulator', own.get('key') or '', own.get('executable')) if own.get('installed') else None
+        core, _ = self._retroarch.suggest_core_for_platform(
+            platform, system_slug=slug, rom_path=g.get('local_path'))
+        return ('core', core, None) if core else None
+
+    async def ingame_intro(self, rom_id: int, sibling_rom_id: int = None):
+        """Whether to show, before this launch, how the in-game menu is opened.
+        Once: until ingame_intro_seen. With what the menu will have in it."""
+        no = {'show': False}
+        try:
+            ra, buttons = self._retroarch, self._ingame_combo_pref()
+            if (load_decky_settings().get('ingame_intro_seen') or not buttons or not ra
+                    or not self._host.ingame_menu
+                    # As the launch decides whether the game gets a menu.
+                    or bool(self._host.in_steam) != bool(ra._gamescope_running())):
+                return no
+            found = await asyncio.to_thread(self._launched_with, rom_id, sibling_rom_id)
+            if not found:
+                return no
+            kind, name, exe = found
+            states = (ra._core_saves_states(name) if kind == 'core'
+                      # The one with states of its own; see ingame_pcsx2.
+                      else name in pcsx2_standalone.KEYS and pcsx2_standalone.loads_states(
+                          pcsx2_standalone.data_dir(exe, name)))
+            return {'show': True, 'buttons': buttons, 'can_save': bool(states),
+                    'can_restart': kind == 'core'}
+        except Exception as e:
+            logging.warning(f"ingame_intro error: {e}")
+            return no
+
+    async def ingame_intro_seen(self):
+        settings = load_decky_settings()
+        settings['ingame_intro_seen'] = True
+        return {'success': bool(save_decky_settings(settings))}
 
     def _resume_slot_for_launch(self, game, core, resume):
         """The state to boot into, with the save-on-quit choice handed to the

@@ -341,6 +341,10 @@ export type InGameState = {
   slot: number; time: number; before_loading: boolean; other_core: boolean; picture: string | null;
 };
 type Done = { success: boolean };
+/** What the menu of a game about to start will have; `show` once, ever. */
+export type InGameIntro = { show: boolean; buttons?: string[]; can_save?: boolean; can_restart?: boolean };
+export const ingameIntro = callable<[romId: number, siblingRomId: number | null], InGameIntro>("ingame_intro");
+export const ingameIntroSeen = callable<[], Done>("ingame_intro_seen");
 export const ingameOpen = callable<[combo: boolean], InGameInfo>("ingame_open");
 export const ingameRunning = callable<[], { running: boolean; combo?: string[] }>("ingame_running");
 export const ingameStates = callable<[], { success: boolean; states?: InGameState[] }>("ingame_states");

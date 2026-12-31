@@ -268,3 +268,53 @@ def test_retroarch_was_told_at_launch_where_to_continue(tmp_path):
         if t.name == 'ludo-menu-continue':
             t.join(2)
     assert not asked and not any(t.name == 'ludo-menu-continue' for t in threading.enumerate())
+
+
+@pytest.mark.asyncio
+async def test_how_to_open_it_is_shown_once_and_only_where_there_is_one(monkeypatch):
+    from ludo_app import backend as B
+    kept = {}
+    monkeypatch.setattr(B, 'load_decky_settings', lambda: dict(kept))
+    monkeypatch.setattr(B, 'save_decky_settings', lambda s: kept.update(s) or True)
+    own, core, gamescope = {}, ['snes9x'], [False]
+    p = B.LudoBackend.__new__(B.LudoBackend)
+    p._host = SimpleNamespace(ingame_menu=True, in_steam=False)
+    p._games_index = lambda: {40: {'rom_id': 40, 'is_downloaded': True}, 41: {'rom_id': 41, 'is_downloaded': False}}
+    p._variant_game = lambda *a: None
+    p._platform_name_for = lambda g: 'SNES'
+    p._retroarch = SimpleNamespace(
+        _gamescope_running=lambda: gamescope[0], standalone_emulator_status=lambda *a: own,
+        suggest_core_for_platform=lambda *a, **k: (core[0], ''), _core_saves_states=lambda c: c != 'dosbox')
+
+    async def shown(rom=40):
+        return (await p.ingame_intro(rom))['show']
+    assert await p.ingame_intro(40) == {
+        'show': True, 'buttons': ['l3', 'r3'], 'can_save': True, 'can_restart': True}
+    await p.set_ingame_combo(['select', 'start'])
+    assert (await p.ingame_intro(40))['buttons'] == ['select', 'start']
+    core[0] = 'dosbox'
+    assert (await p.ingame_intro(40))['can_save'] is False
+    core[0] = None                              # the picker comes first
+    assert not await shown()
+    core[0] = 'snes9x'
+    assert not await shown(41)                  # not downloaded
+    own.update(key='eden', installed=True, executable='/eden')
+    out = await p.ingame_intro(40)
+    assert out['show'] and not out['can_save'] and not out['can_restart']
+    own['installed'] = False
+    assert not await shown()
+    own.clear()
+    gamescope[0] = True                         # the desktop app in Gaming Mode
+    assert not await shown()
+    p._host.in_steam = True                     # the plugin there
+    assert await shown()
+    gamescope[0] = p._host.in_steam = False
+    await p.set_ingame_combo([])
+    assert not await shown()
+    await p.set_ingame_combo(['l3', 'r3'])
+    p._host.ingame_menu = False
+    assert not await shown()
+    p._host.ingame_menu = True
+    assert await shown()
+    assert (await p.ingame_intro_seen())['success'] is True
+    assert not await shown()
