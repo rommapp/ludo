@@ -358,3 +358,32 @@ test("Y leads to RetroArch's own menu, once the game is back; other emulators ha
     });
   }
 });
+
+test("a save from an earlier year says which", { skip: SKIP }, async () => {
+  const ok = { success: true }, now = new Date();
+  const old = new Date(now.getFullYear() - 1, 7, 3, 13, 7), recent = new Date(now.getTime() - 40 * 86400000);
+  const state = (slot, d) => ({ slot, time: d.getTime() / 1000, picture: null, other_core: false, before_loading: false });
+  await withPage({
+    ingame_open: { ...ok, rom_id: 1, name: "Home Alone", platform: "SNES", picture: null, last_saved: old.getTime() / 1000, can_save: true, can_restart: true, synced: true, port: 55355, discs: [], disc: 0 },
+    ingame_states: { ...ok, states: [state(0, recent), state(1, old)] }, ingame_running: { running: true }, ingame_pause: ok, ingame_resume: ok,
+  }, () => {
+    let combo;
+    window.__combo = () => combo();
+    window.__rommDesktop = { ingame: {
+      onCombo: (cb) => { combo = cb; return () => {}; }, onTick: () => () => {},
+      show: () => window.dispatchEvent(new Event("focus")), hide() {}, back() {},
+    } };
+  }, async (page) => {
+    await page.evaluate(() => window.__combo());
+    await page.locator('[data-ig="continue"]').waitFor({ timeout: 5000 });
+    const aug = new RegExp(`Aug 3, ${old.getFullYear()}, `);
+    assert.match(await page.locator(".ig-sub").innerText(), aug);
+    await page.waitForTimeout(600);
+    await page.locator('[data-ig="load"]').click();
+    await page.locator(".ig-cap").nth(1).waitFor({ timeout: 5000 });
+    const [a, b] = await page.locator(".ig-cap").allInnerTexts();
+    assert.match(b, aug);
+    // Last year's too, for a run early in January.
+    assert.equal(/, \d{4}, /.test(a), recent.getFullYear() !== now.getFullYear(), a);
+  });
+});
