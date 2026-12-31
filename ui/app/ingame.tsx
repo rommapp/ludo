@@ -8,17 +8,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { host, Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "./toast";
-import { FaCheck, FaCloudUploadAlt, FaCompactDisc, FaFolderOpen, FaPlay, FaRedoAlt, FaRegSave, FaSignOutAlt } from "react-icons/fa";
-import { dateLocale, t } from "./i18n";
+import { FaCheck, FaCloudUploadAlt, FaCog, FaCompactDisc, FaFolderOpen, FaPlay, FaRedoAlt, FaRegClock, FaRegSave, FaSignOutAlt } from "react-icons/fa";
+import { dateLocale, getLocale, t } from "./i18n";
 import {
-  getInGameCombo, ingameDisc, ingameExit, ingameLoad, ingameOpen, ingameOwnMenu, ingamePause, ingameRestart, ingameResume, ingameRunning,
-  ingameSave, ingameStates, type InGameInfo, type InGameState,
+  getInGameCombo, ingameCoreSettings, ingameDisc, ingameExit, ingameIntroSeen, ingameLoad, ingameOpen, ingameOwnMenu, ingamePause, ingameRestart, ingameResume, ingameRunning,
+  ingameSave, ingameSetCoreSettings, ingameStates, type CoreSettings, type InGameInfo, type InGameState,
 } from "./rpc";
+import { beforeMenu } from "./beforeMenu";
+import { CORE_SETTINGS_CSS, CoreSettingsList } from "./coreSettings";
+import { runLaunch } from "./launch";
 import { GameCover } from "./media";
 import { pollEvery } from "./poll";
 import { V2 } from "./theme";
 
-type Section = 'load' | 'disc' | 'exit';
+type Section = 'load' | 'disc' | 'exit' | 'core' | 'ask';
 
 const LEAVE_MS = 170;
 const ARM_MS = 3000;
@@ -29,8 +32,6 @@ const calm = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').mat
 
 let _open = false;
 export const menuOpen = () => _open;
-/** Run as the menu opens: what must not lie over it. */
-export const beforeMenu = new Set<() => void>();
 let _mounted = false;   // the page of a shell with present()
 // Whether the game stood still: an online one refuses to.
 let _paused: Promise<boolean> = Promise.resolve(true);
@@ -191,6 +192,10 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   const [exiting, setExiting] = useState(false);
   const [fly, setFly] = useState<{ img: string; from: any; to: any } | null>(null);
   const [black, setBlack] = useState(false);
+  const [core, setCore] = useState<CoreSettings | null>(null);
+  const [reading, setReading] = useState(false);
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [how, setHow] = useState<'' | 'save' | 'restart' | 'later'>('');
   const root = useRef<HTMLDivElement | null>(null);
   const picture = useRef<HTMLImageElement | null>(null);
   const els = useRef<Record<string, any>>({});
@@ -323,8 +328,65 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
 
   function back() {
     if (busy.current) return;
+    if (sec === 'core') { void coreDone(); return; }
+    if (sec === 'ask') { setSec('core'); later(() => focusOn('coreAt'), 30); return; }
     if (sec) { const s = sec; focusOn(s); setSec(null); return; }
     void toGame();
+  }
+
+  // ── The core's settings ──
+  const options = (core?.sections ?? []).flatMap((s) => s.options);
+  const changed = Object.fromEntries(options.filter((o) => chosen[o.key] !== o.was).map((o) => [o.key, chosen[o.key]]));
+  const count = Object.keys(changed).length;
+  // Against what was put off before, which isn't asked about again.
+  const edited = options.some((o) => chosen[o.key] !== o.value);
+
+  async function openCore() {
+    if (reading) return;
+    setReading(true);
+    let r: CoreSettings | null = null;
+    try { r = await ingameCoreSettings(getLocale()); } catch { /* reported below */ }
+    setReading(false);
+    if (busy.current || gone.current) return;
+    if (!r?.success) { toaster.toast({ urgent: true, title: t('ingame.coreFailed'), body: '' }); return; }
+    setCore(r);
+    setChosen(Object.fromEntries((r.sections ?? []).flatMap((s) => s.options.map((o) => [o.key, o.value]))));
+    setSec('core');
+    later(() => focusOn('core0'), 30);
+  }
+
+  async function coreDone() {
+    if (edited && count) { setSec('ask'); later(() => focusOn('ask0'), 30); return; }
+    focusOn('core'); setSec(null);
+    // All put back to what the game runs with: nothing is left to wait for.
+    if (edited) try { await ingameSetCoreSettings({}, 'later', getLocale()); } catch { /* asked again at the next change */ }
+  }
+
+  async function useCore(w: 'save' | 'restart' | 'later') {
+    if (busy.current) return;
+    busy.current = true;
+    setHow(w);
+    let r: any = null;
+    try { r = await ingameSetCoreSettings(changed, w, getLocale()); } catch { /* reported below */ }
+    if (r?.success && r.start) { await startAgain(r.start); return; }
+    busy.current = false;
+    setHow('');
+    if (r?.success) { focusOn('core'); setSec(null); return; }
+    const noSave = w === 'save' && !r?.saved;
+    toaster.toast({ urgent: true, title: t(noSave ? 'ingame.saveFailed' : 'ingame.coreRestartFailed'), body: noSave ? t('ingame.saveFailedExit') : '' });
+  }
+
+  // The game is closed and starts again like any other, so that its saves are
+  // synced and Steam has it. The menu stays up until it is there.
+  async function startAgain(start: { rom_id: number; disc: string | null; sibling_rom_id: number | null }) {
+    finish();
+    const close = () => { if (beforeMenu.delete(close)) closeModal?.(); };
+    beforeMenu.add(close);
+    host.ingame?.back();
+    // Steam takes a moment to see that it is over, and starts nothing before.
+    for (let i = 0; i < 75 && host.launcher.sessionRunning(); i++) await sleep(200);
+    try { await ingameIntroSeen(); } catch { /* shown once more */ }
+    await runLaunch(start.rom_id, info.name, start.disc, undefined, undefined, close, start.sibling_rom_id);
   }
 
   async function save() {
@@ -433,8 +495,20 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   }[saveStep] as [any, string];
   const button = (id: string, icon: any, label: string, order: number, onPress: () => void, extra: any = {}) => (
     <Button key={id} id={id} icon={icon} label={label} order={order} cancelHint={quit} focusRef={ref(id)}
-      onPress={onPress} onBack={back} {...extra} />
+      onPress={() => {
+        // What was changed in the core's settings is asked about first.
+        if (sec === 'core' && edited) back();
+        else if (sec === 'ask') { if (id === 'core') back(); }
+        else onPress();
+      }} onBack={back} {...extra} />
   );
+  const askTile = (order: number, w: 'save' | 'restart' | 'later', icon: any, label: string, hint: string) => (
+    <Tile key={w} order={order} className="ig-choice" focusRef={ref(`ask${order}`)} label={label} hint={label}
+      onPress={() => { void useCore(w); }} onBack={back}>
+      {how === w ? <span className="ig-spin" /> : icon}<div>{label}<span>{hint}</span></div>
+    </Tile>
+  );
+  const notNow = (order: number) => askTile(order, 'later', <FaRegClock size={20} />, t('ingame.coreLater'), t('ingame.coreLaterHint'));
 
   return (
     <Frame {...(live ? {} : { bHideCloseIcon: true, className: 'ig', closeModal: back }) as any} onCancel={back}>
@@ -503,7 +577,26 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
               </Tile>
             </Focusable>
           )}
-          <Focusable noFocusRing flow-children="horizontal" className={`ig-row${info.can_save ? '' : ' ig-ends'}`}
+          {sec === 'core' && core && (
+            <CoreSettingsList settings={core} chosen={chosen} onDone={back} focusRef={ref}
+              onChoose={(key, value) => setChosen((c) => ({ ...c, [key]: value }))} />
+          )}
+          {sec === 'ask' && (
+            <div className="ig-sec cs-ask">
+              <div className="cs-q">{t('ingame.coreAsk', { count })}{!info.can_save && <span>{t('ingame.coreNoStates')}</span>}</div>
+              <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="cs-tiles">
+                {info.can_save ? <>
+                  {askTile(0, 'save', <FaRegSave size={20} />, t('ingame.coreSaveRestart'), t('ingame.coreSaveRestartHint'))}
+                  {askTile(1, 'restart', <FaRedoAlt size={19} />, t('ingame.coreNoSave'), t('ingame.coreNoSaveHint'))}
+                  {notNow(2)}
+                </> : <>
+                  {notNow(0)}
+                  {askTile(1, 'restart', <FaRedoAlt size={19} />, t('ingame.coreNow'), t('ingame.coreNoSaveHint'))}
+                </>}
+              </Focusable>
+            </div>
+          )}
+          <Focusable noFocusRing flow-children="horizontal" className={`ig-row${info.can_save || info.core_settings ? '' : ' ig-ends'}${info.can_save ? '' : ' ig-one'}`}
             {...(info.own_menu ? {
               onOptionsButton: (e: any) => { e?.stopPropagation?.(); if (!busy.current) void toGame(LEAVE_MS, true); },
               onOptionsActionDescription: t('ingame.ownMenu'),
@@ -512,9 +605,11 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             {info.can_save && button('save', saveFace[0], saveFace[1], 2, () => { void save(); })}
             {info.can_save && button('load', <FaFolderOpen size={21} />, t('ingame.load'), 3, () => { if (!busy.current) openSec('load'); }, { open: sec === 'load' })}
             {info.discs.length > 1 && button('disc', <FaCompactDisc size={21} />, t('ingame.changeDisc'), 4, () => { if (!busy.current) openSec('disc'); }, { open: sec === 'disc' })}
-            {info.can_restart && button('restart', <FaRedoAlt size={21} />, armed ? t('ingame.pressAgain') : t('ingame.restart'), 5, () => { void restart(); },
+            {/* An online game doesn't stand still, and can't be left and picked up again. */}
+            {info.core_settings && paused && button('core', reading ? <span className="ig-spin" /> : <FaCog size={21} />, t('ingame.coreSettings'), 5, () => { if (!busy.current) void openCore(); }, { open: sec === 'core' || sec === 'ask' })}
+            {info.can_restart && button('restart', <FaRedoAlt size={21} />, armed ? t('ingame.pressAgain') : t('ingame.restart'), 6, () => { void restart(); },
               { onBlur: () => setArmed(false), children: armed ? <span className="ig-arm" /> : null })}
-            {button('exit', <FaSignOutAlt size={21} />, t('ingame.exit'), 6, () => { if (!busy.current) openSec('exit'); }, { tone: 'exit', open: sec === 'exit' })}
+            {button('exit', <FaSignOutAlt size={21} />, t('ingame.exit'), 7, () => { if (!busy.current) openSec('exit'); }, { tone: 'exit', open: sec === 'exit' })}
           </Focusable>
         </div>
         {fly && <Fly {...fly} />}
@@ -591,10 +686,10 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
 /* Each layer fades, not the box around them: inside a box that is partly clear
    there is nothing to blur, and the blur would come all at once at the end. */
 .ig-back > * { opacity: 0; transition: opacity 0.16s ease-in; }
-.ig-shown .ig-back:not(.ig-deep) > *, .ig-shown.ig-sec-load .ig-deep > * { opacity: 1; transition: opacity 0.3s ease-out; }
+.ig-shown .ig-back:not(.ig-deep) > *, .ig-shown:is(.ig-sec-load, .ig-sec-core, .ig-sec-ask) .ig-deep > * { opacity: 1; transition: opacity 0.3s ease-out; }
 /* The blurs lie over each other and add up, so each starts slowly and leaves fast. */
 .ig-back > .ig-blur { transition-timing-function: ease-out; }
-.ig-shown .ig-back:not(.ig-deep) > .ig-blur, .ig-shown.ig-sec-load .ig-deep > .ig-blur { transition: opacity 0.34s ease-in; }
+.ig-shown .ig-back:not(.ig-deep) > .ig-blur, .ig-shown:is(.ig-sec-load, .ig-sec-core, .ig-sec-ask) .ig-deep > .ig-blur { transition: opacity 0.34s ease-in; }
 .ig-ui { position: absolute; left: 70px; right: 70px; bottom: calc(var(--desk-legend-h, 40px) + 36px); visibility: hidden; transition: visibility 0s 0.16s; }
 .ig-shown .ig-ui { visibility: visible; transition-delay: 0s; }
 .ig-in { opacity: 0; transform: translateY(26px); transition: opacity 0.14s ease-in, transform 0.16s ease-in; }
@@ -605,9 +700,9 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--ig-cut) - 48px), transparent calc(100% - var(--ig-cut)));
   mask-image: linear-gradient(90deg, #000 calc(100% - var(--ig-cut) - 48px), transparent calc(100% - var(--ig-cut)));
   transition: --ig-cut 0.3s ${EASE}, opacity 0.18s ease; }
-.ig-sec-load .ig-title { opacity: 0; }
+:is(.ig-sec-load, .ig-sec-core, .ig-sec-ask) .ig-title { opacity: 0; }
 .ig-sec-exit .ig-title { --ig-cut: 870px; }
-.ig-sec-exit .ig-title:has(~ .ig-ends) { --ig-cut: 435px; }
+.ig-sec-exit .ig-title:has(~ .ig-one) { --ig-cut: 435px; }
 .ig-sec-disc .ig-title { --ig-cut: 60%; }
 .ig-cover { width: 72px; height: 72px; flex: none; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .ig-cover img { width: 100% !important; height: 100% !important; object-fit: contain !important; }
@@ -620,7 +715,7 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
   display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; background: rgba(255,255,255,0.11);
   transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ${EASE}, opacity 0.25s ease; }
 /* While a section's choices are being gone through, only its own button stays lit. */
-.ig-ui:has(.ig-sec .ig-hot) .ig-b:not(.ig-open, .ig-hot) { opacity: 0.4; }
+.ig-ui:has(.ig-sec .ig-hot, .cs) .ig-b:not(.ig-open, .ig-hot) { opacity: 0.4; }
 .ig-b svg { opacity: 0.7; } .ig-b.ig-hot svg, .ig-main svg, .ig-exit svg { opacity: 1; }
 .ig-b.ig-open { background: rgba(255,255,255,0.24); }
 .ig-b.ig-hot, .ig-card.ig-hot, .ig-choice.ig-hot { ${HOT} }
@@ -656,6 +751,6 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
 .ig-fly { position: absolute; overflow: hidden; background: #000; transform-origin: 0 0; } .ig-fly img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ig-black { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.18s ease; } .ig-black.ig-on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .ig-in, .ig-shown .ig-in, .ig-tile-in, .ig-face { transform: none; animation: none; transition: opacity 0.12s; }
+  .cs, .ig-in, .ig-shown .ig-in, .ig-tile-in, .ig-face { transform: none; animation: none; transition: opacity 0.12s; }
 }
-`;
+${CORE_SETTINGS_CSS}`;

@@ -10508,6 +10508,32 @@ class RetroArchInterface(_SwitchAddOns):
         return *files, sorted(p for p in folder.glob('*.opt')
                               if p.name != f'{library_name}.opt')
 
+    def core_settings_files(self, library_name, content=''):
+        """The files a core's settings go into for a game (core_settings.Files),
+        or None where RetroArch's folder isn't known."""
+        from . import core_settings
+        files = self.all_core_option_files(library_name)
+        if not files:
+            return None
+        return core_settings.Files(
+            *files, content,
+            own_files=self._retroarch_cfg_value('game_specific_options') != 'false')
+
+    def read_core_settings(self, core_name, language='en'):
+        """The settings core ``core_name`` has, as core_settings.read gives
+        them, or None when there is no such core. Raises Unreadable."""
+        from . import core_settings
+        path = self.get_available_cores().get(core_name)
+        if not path:
+            return None
+        key = (path, os.path.getmtime(path), language)
+        cache = self.__dict__.setdefault('_core_settings_read', {})
+        if key not in cache:
+            cache[key] = core_settings.read(*core_settings.reader_command(
+                self.retroarch_executable, self._retrodeck_sandbox_core(path),
+                '/tmp', language))
+        return cache[key]
+
     def core_option(self, library_name, key):
         """What a core's option is set to, or '' while it has its default."""
         files = self._core_option_files(library_name)
@@ -11532,8 +11558,22 @@ class RetroArchInterface(_SwitchAddOns):
                 candidates.append(entry)
         return candidates
 
-    @staticmethod
-    def _write_core_option(opt_file, key, value):
+    def _lines_for_game_options(self, opt_file, key):
+        """What a game's options file starts from: RetroArch reads that file
+        instead of the core's, so what was set for the core has to be in it."""
+        files = self._core_option_files(opt_file.parent.name)
+        if not files or not files[1].is_file():
+            return []
+        # The shared file holds every core's; a core's begin alike.
+        own = key.split('_')[0] + '_'
+        try:
+            return [line for line in files[1].read_text(
+                encoding='utf-8', errors='replace').splitlines()
+                if line.strip().startswith(own)]
+        except OSError:
+            return []
+
+    def _write_core_option(self, opt_file, key, value):
         """Set one key in a RetroArch per-game .opt file, leaving the rest.
 
         The file is RetroArch's own, and a user may have set other options in
@@ -11542,7 +11582,7 @@ class RetroArchInterface(_SwitchAddOns):
         want = f'{key} = "{value}"'
         try:
             lines = (opt_file.read_text(encoding='utf-8').splitlines()
-                     if opt_file.exists() else [])
+                     if opt_file.exists() else self._lines_for_game_options(opt_file, key))
         except OSError:
             lines = []
         out, found = [], False
@@ -11601,33 +11641,11 @@ class RetroArchInterface(_SwitchAddOns):
         # name ("Flycast"), not the library filename.
         opt_dir = Path(cfg_dir) / 'config' / 'Flycast'
         opt_file = opt_dir / f"{Path(rom_path).stem}.opt"
-        want = f'{self.VMU_OPTION_KEY} = "{self.VMU_OPTION_VALUE}"'
-        try:
-            lines = (opt_file.read_text(encoding='utf-8').splitlines()
-                     if opt_file.exists() else [])
-        except OSError:
-            lines = []
-        # Rewrite our key in place and leave every other line alone: the file is
-        # RetroArch's per-game options, and a user may have set others by hand.
         # Earlier builds wrote "VMU A1" here, so existing files need upgrading
         # rather than only newly created ones.
-        out, found = [], False
-        for line in lines:
-            if line.split('=')[0].strip() == self.VMU_OPTION_KEY:
-                out.append(want)
-                found = True
-            else:
-                out.append(line)
-        if not found:
-            out.append(want)
-        if out != lines:
-            try:
-                opt_dir.mkdir(parents=True, exist_ok=True)
-                opt_file.write_text('\n'.join(out) + '\n', encoding='utf-8')
-                print(f"📝 Per-game VMUs enabled for {Path(rom_path).stem}")
-            except OSError as e:
-                print(f"⚠️  Could not write the per-game VMU option: {e}")
-                return
+        self._write_core_option(opt_file, self.VMU_OPTION_KEY, self.VMU_OPTION_VALUE)
+        if self.VMU_OPTION_KEY not in self._cfg_raw_lines(opt_file, (self.VMU_OPTION_KEY,)):
+            return      # it couldn't be written
         self._seed_per_game_vmu(rom_path)
 
     def _seed_per_game_vmu(self, rom_path):
@@ -12445,7 +12463,7 @@ class RetroArchInterface(_SwitchAddOns):
         config_dir = self.find_retroarch_config_dir()
         if not config_dir:
             return default
-        config_file = config_dir / 'retroarch.cfg'
+        config_file = Path(config_dir) / 'retroarch.cfg'
         if not config_file.exists():
             return default
         try:
