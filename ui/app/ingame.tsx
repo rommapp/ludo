@@ -612,7 +612,9 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
 .ig-ends { justify-content: space-between; } .ig-ends > .ig-in { flex: 0 0 calc((100% - 48px) / 5) !important; }
 .ig-b { flex: 1; height: 96px; box-sizing: border-box; border-radius: ${V2.radiusCard}; position: relative; overflow: hidden; cursor: pointer; outline: none;
   display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; background: rgba(255,255,255,0.11);
-  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ${EASE}; }
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ${EASE}, opacity 0.25s ease; }
+/* While a section's choices are being gone through, only its own button stays lit. */
+.ig-ui:has(.ig-sec .ig-hot) .ig-b:not(.ig-open, .ig-hot) { opacity: 0.4; }
 .ig-b svg { opacity: 0.7; } .ig-b.ig-hot svg, .ig-main svg, .ig-exit svg { opacity: 1; }
 .ig-b.ig-open { background: rgba(255,255,255,0.24); }
 .ig-b.ig-hot, .ig-card.ig-hot, .ig-choice.ig-hot { ${HOT} }
@@ -635,7 +637,7 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
 .ig-tile-in { animation: igTile 0.38s ${EASE} calc(40ms + var(--i) * 38ms) both; }
 .ig-card-in { flex: 0 0 calc((100% - 42px) / 4); }
 @keyframes igTile { from { opacity: 0; transform: translateY(22px) scale(0.985); } to { opacity: 1; transform: none; } }
-.ig-card { border-radius: ${V2.radiusLg}; overflow: hidden; background: rgba(12,12,20,0.6); cursor: pointer; outline: none; transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ${EASE}; }
+.ig-card { border-radius: ${V2.radiusLg}; overflow: hidden; background: rgba(255,255,255,0.11); cursor: pointer; outline: none; transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ${EASE}; }
 .ig-card img, .ig-nopic { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; }
 .ig-nopic { display: flex; align-items: center; justify-content: center; color: ${V2.fgFaint}; }
 .ig-cap { padding: 9px 12px 11px; font-size: 15px; font-weight: 600; }
