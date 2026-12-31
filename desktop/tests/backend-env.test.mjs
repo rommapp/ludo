@@ -32,3 +32,13 @@ test("Windows isolates Python and preserves profile selection", () => {
     LUDO_OWNER_PIPE: "1", PYTHONNOUSERSITE: "1", PYTHONIOENCODING: "utf-8",
   });
 });
+
+test("emulators don't inherit the window system Electron picked for itself", () => {
+  const now = { GDK_BACKEND: "wayland", NO_AT_BRIDGE: "1", WAYLAND_DISPLAY: "wayland-0" };
+  const env = backendEnv(now, "127.0.0.1", 8723, true, "linux", {});
+  assert.equal("GDK_BACKEND" in env, false);
+  assert.equal("NO_AT_BRIDGE" in env, false);
+  assert.equal(env.WAYLAND_DISPLAY, "wayland-0");
+  const chosen = backendEnv(now, "127.0.0.1", 8723, true, "linux", { GDK_BACKEND: "x11" });
+  assert.equal(chosen.GDK_BACKEND, "x11", "a value the user set stays");
+});
