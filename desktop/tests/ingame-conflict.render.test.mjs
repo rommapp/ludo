@@ -390,3 +390,36 @@ test("a save from an earlier year says which", { skip: SKIP }, async () => {
     assert.equal(/, \d{4}, /.test(a), recent.getFullYear() !== now.getFullYear(), a);
   });
 });
+
+test("the buttons dim while a section is gone through, but for its own", { skip: SKIP }, async () => {
+  const ok = { success: true };
+  await withPage({
+    ingame_open: { ...ok, rom_id: 1, name: "Home Alone", platform: "SNES", picture: null, last_saved: null, can_save: true, can_restart: true, synced: true, port: 55355, discs: [], disc: 0 },
+    ingame_states: { ...ok, states: [{ slot: 0, time: 1, picture: null }] }, ingame_running: { running: true }, ingame_pause: ok, ingame_resume: ok,
+  }, () => {
+    let combo;
+    window.__combo = () => combo();
+    window.__rommDesktop = { ingame: {
+      onCombo: (cb) => { combo = cb; return () => {}; }, onTick: () => () => {},
+      show: () => window.dispatchEvent(new Event("focus")), hide() {}, back() {},
+    } };
+  }, async (page) => {
+    await page.evaluate(() => window.__combo());
+    await page.locator('[data-ig="continue"]').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(1000);
+    const look = (want) => page.waitForFunction((want) => {
+      const at = Object.fromEntries([...document.querySelectorAll("[data-ig]")].map((e) => [e.dataset.ig, +getComputedStyle(e).opacity]));
+      return JSON.stringify(at) === JSON.stringify(want);
+    }, want, { timeout: 5000 });
+    const lit = { continue: 1, save: 1, load: 1, restart: 1, exit: 1 }, dim = { continue: 0.4, save: 0.4, load: 0.4, restart: 0.4, exit: 0.4 };
+    await look(lit);
+    for (const id of ["load", "exit"]) {
+      await page.locator(`[data-ig="${id}"]`).focus();
+      await page.keyboard.press("Enter");
+      await look({ ...dim, [id]: 1 });
+      // Back on the buttons they are all there to be pressed again.
+      await page.keyboard.press("ArrowDown");
+      await look(lit);
+    }
+  });
+});
