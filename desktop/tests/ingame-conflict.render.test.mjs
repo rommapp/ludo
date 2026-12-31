@@ -295,6 +295,9 @@ test("the menu's blur comes and goes with its fade, not all at once", { skip: SK
       await page.evaluate(() => {
         for (const a of window.__held ?? []) a.finish();
         document.querySelector(".ig-root").classList.remove("ig-shown");
+        // Ended, not waited for: one still running on a slow machine would
+        // shorten the next, and halfway would no longer be half.
+        for (const a of document.getAnimations()) if (a.effect.target?.closest?.(".ig-back")) a.finish();
       });
       await page.waitForTimeout(300);
       if (part) await page.evaluate((part) => {
