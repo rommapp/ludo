@@ -20,7 +20,7 @@ const fs = require("fs");
 const { listNativePads, findNativePads } = require("./native-pads.cjs");
 const { startNativeInput } = require("./native-input.cjs");
 const { InGameWindow } = require("./ingame.cjs");
-const { backendEnv } = require("./backend-env.cjs");
+const { backendEnv, startedEnv } = require("./backend-env.cjs");
 
 // --profile=<name or id> opens that profile whatever Steam account launched us
 // (romm_sync_engine.profiles). The backend reads it as LUDO_PROFILE.
@@ -657,7 +657,7 @@ if (!app.requestSingleInstanceLock()) {
         const child = spawn(appImage, [], {
           detached: true,
           stdio: "ignore",
-          env: { ...process.env },
+          env: startedEnv(process.env),
         });
         child.unref();
         console.log(`[restart] spawned replacement pid=${child.pid}`);
