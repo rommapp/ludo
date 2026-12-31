@@ -20,6 +20,7 @@ import contextlib
 import datetime
 import json
 import logging
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -731,6 +732,27 @@ class ChannelSync:
         self.store = store
         self._uploading = contextlib.nullcontext
         self._local_states = None
+        self._ahead = threading.local()
+
+    def _looked_up(self):
+        """{file id: its channels} from look_up. This thread's only."""
+        return self._ahead.__dict__.setdefault('channels', {})
+
+    def look_up(self, rom_file_ids):
+        """Ask about many files at once, for the sync() of each that follows:
+        most have nothing to do, and a request each took seconds in all."""
+        ahead = self._looked_up()
+        ahead.clear()
+        ids = list(dict.fromkeys(int(i) for i in rom_file_ids))
+        for start in range(0, len(ids) if len(ids) > 1 else 0, 50):
+            batch = ids[start:start + 50]
+            channels = self.api.list_channels(batch)
+            # Failed (one file that is gone fails them all), or a channel two
+            # copies share, naming one that wasn't asked for: each by itself.
+            if channels is None or any(c.get('rom_file_id') not in batch for c in channels):
+                continue
+            for i in batch:
+                ahead[i] = [c for c in channels if c['rom_file_id'] == i]
 
     def sync(self, rom_file_id, local, load_unit, emulator=None, core=None,
              choose=None, uploading=None, states=None, start_channel=True):
@@ -742,7 +764,8 @@ class ChannelSync:
         for a save the older path may hold a newer copy of."""
         self._uploading = uploading or contextlib.nullcontext
         self._local_states = states
-        channels = self.api.list_channels([rom_file_id])
+        looked = self._looked_up().pop(rom_file_id, None)
+        channels = looked if looked is not None else self.api.list_channels([rom_file_id])
         if channels is None:
             return ChannelOutcome('offline')
         state = self.store.get(rom_file_id)
@@ -765,6 +788,10 @@ class ChannelSync:
                      f"states={len(states.parts) if states else 0}"
                      f"{' (changed)' if moved else ''} -> {action.kind}")
 
+        if looked is not None and action.kind != 'nothing':
+            # Asked a while ago, for many files: ask again before acting on it.
+            return self.sync(rom_file_id, local, load_unit, emulator, core,
+                             choose, uploading, states, start_channel)
         if action.kind == 'nothing':
             # The held snapshot rides along only when it is the current one,
             # whose states the channel lists: the caller refills from it.

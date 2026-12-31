@@ -465,6 +465,58 @@ def test_channel_sync():
         check('offline', ChannelSync(FakeApi(None), store).sync(7, mine, unit).kind, 'offline')
 
 
+def test_channels_asked_for_together():
+    class Api(FakeApi):
+        def __init__(self, channels, now=None, pushes=()):
+            super().__init__(channels, pushes)
+            self.asked, self.now = [], now or {}
+
+        def list_channels(self, ids):
+            self.asked.append(list(ids))
+            if self.channels is None and len(ids) > 1:
+                return None
+            source = self.now if len(ids) == 1 and self.now else self.channels or []
+            return [c for c in source if c['rom_file_id'] in ids or c.get('stray')]
+
+    def chan(file, snap):
+        return {'id': f'c{file}', 'label': 'default', 'rom_file_id': file, 'current': snap}
+    unit = lambda: SaveUnit(b'x', 'g.srm', 'mine', 'mine')  # noqa: E731
+    mine = SaveHashes('mine', 'mine')
+    with tempfile.TemporaryDirectory() as d:
+        store = ChannelStore(Path(d) / 's.json')
+        for f in (7, 8):
+            store.hold(f, f'c{f}', 'default', _snap(f, 'mine'))
+        both = [chan(7, _snap(7, 'mine')), chan(8, _snap(8, 'mine'))]
+
+        api = Api(both)
+        sync = ChannelSync(api, store)
+        sync.look_up([7, 8, 7])
+        kinds = [sync.sync(f, mine, unit).kind for f in (7, 8)]
+        check('one request for all', (kinds, api.asked), (['up_to_date'] * 2, [[7, 8]]))
+        sync.sync(7, mine, unit)
+        check('an answer is used once', api.asked[1:], [[7]])
+
+        # Pushed elsewhere since the question: what is so now decides.
+        api = Api(both, now=[chan(7, _snap(9, 'theirs'))])
+        sync = ChannelSync(api, store)
+        sync.look_up([7, 8])
+        asked = []
+        out = sync.sync(7, SaveHashes('new', 'new'), unit,
+                        choose=lambda cur: asked.append(cur['id']) or 'skip')
+        check('asked again before acting', (out.kind, asked, api.asked), ('conflict', [9], [[7, 8], [7]]))
+
+        for name, channels in (('refused for all', None),
+                               ('one that names another copy', [*both, {**chan(99, None), 'stray': True}])):
+            api = Api(channels, now=both)
+            sync = ChannelSync(api, store)
+            sync.look_up([7, 8])
+            sync.sync(7, mine, unit)
+            check(name + ": each by itself", api.asked, [[7, 8], [7]])
+        api = Api(both)
+        ChannelSync(api, store).look_up([7])
+        check('one file needs no question ahead', api.asked, [])
+
+
 def test_older_version():
     current = {'id': 9, 'channel_id': 'c1', 'created_at': '2026-12-28T13:59:39+00:00',
                'save': {'content_hash': 'new'}}
@@ -851,7 +903,7 @@ def test_launch_and_background():
         m.settings = type('S', (), {'get': lambda self, *a: 'dev1'})()
         m.retroarch = type('R', (), {'save_dirs': {}})()
         m._session_sync_lock = threading.Lock()
-        m.build_sync_inventory = lambda: [
+        m.build_sync_inventory = lambda *scope: [
             {'rom_id': 1, 'slot': 'autosave', '_path': str(a)},
             {'rom_id': 2, 'slot': 'autosave', '_path': str(b)}]
         m.mark_all_synced = lambda **k: marked.append(1)
@@ -931,6 +983,7 @@ def main():
     test_channel_sync()
     test_states()
     test_state_parts()
+    test_channels_asked_for_together()
     test_older_version()
     test_out_of_date_save()
     test_session_routing()
