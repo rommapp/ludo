@@ -19,7 +19,7 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
   after(async () => { await browser?.close(); });
 
   // On the game's page, as a start from its Steam shortcut leaves it.
-  async function onPage({ buttons = ["l3", "r3"], can_save = true, pad = true, viewport }, run) {
+  async function onPage({ buttons = ["l3", "r3"], can_save = true, pad = true, tile = false, viewport }, run) {
     const srv = await startServer({ fixtures: { ...POPULATED_FIXTURES } });
     const be = { calls: [], seen: false, buttons, launched: 0, asked: 0 };
     const game = { rom_id: 42, name: "Home Alone", platform: "SNES", platform_slug: "snes", is_downloaded: true, has_cover: true, file_name: "a.sfc" };
@@ -34,13 +34,13 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
     };
     const wrapped = { newPage: async (o) => {
       const page = await browser.newPage(viewport ? { ...o, viewport } : o);
-      await page.addInitScript(({ pad }) => {
+      await page.addInitScript(({ pad, tile }) => {
         const off = () => () => {};
         if (pad) localStorage.setItem("romm.lastPadFamily", "xbox"); else localStorage.removeItem("romm.lastPadFamily");
         window.__rommDesktop = { ...(window.__rommDesktop || {}),
-          takeLaunch: () => ({ romId: 42, closeAfter: false }), onLaunch: off,
+          takeLaunch: () => (tile ? null : { romId: 42, closeAfter: false }), onLaunch: off,
           ingame: { onCombo: off, onTick: off, show() {}, hide() {}, back() {}, setButtons() {}, capture: off } };
-      }, { pad });
+      }, { pad, tile });
       await page.route("**/api/*", (route) => {
         const rpc = new URL(route.request().url()).pathname.split("/").pop();
         if (!reply[rpc]) return route.fallback();
@@ -59,6 +59,13 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
     };
     try {
       r = await openRoute(wrapped, srv.origin, "/romm-sync-library", { waitUntil: "load" });
+      if (tile) {
+        await r.activateText("Platforms");
+        await r.activateText("Test Platform");
+        await run({ page: r.page, be, until, play: { click: () => r.activateText("Harness Test Game", { key: "Enter" }) } });
+        assert.deepEqual(r.errors, []);
+        return;
+      }
       await until("the start from Steam", () => be.launched === 1);
       assert.equal(be.asked, 0, "a start from Steam goes straight into the game");
       const button = r.page.locator(".desk-focusable", { hasText: /^Play$/ }).last();
@@ -93,6 +100,17 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
     assert.deepEqual([be.launched, be.seen], [1, false]);
     await play.click();
     await title(page, "Hold both sticks").waitFor();
+  }));
+
+  // A on a cover starts the game without going through its page.
+  test("also when started from its tile", () => onPage({ tile: true }, async ({ page, be, until, play }) => {
+    await play.click();
+    await title(page, "Hold both sticks").waitFor({ timeout: 8000 });
+    assert.equal(be.launched, 0);
+    await page.waitForFunction(() => /Start game/.test(document.activeElement?.textContent ?? ""));
+    await page.keyboard.press("Enter");
+    await until("the game", () => be.launched === 1);
+    assert.equal(be.seen, true);
   }));
 
   test("other buttons are lit and named, also when changed there", () => onPage({ buttons: ["l1", "r1", "y"] }, async ({ page, be, until, play }) => {
