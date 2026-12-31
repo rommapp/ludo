@@ -1101,6 +1101,7 @@ declare global {
     __rommGamepad?: {
       direction: (dir: DirName | null) => void;
       button: (id: number, pressed: boolean) => void;
+      inUse: () => void;
     };
   }
 }
@@ -1127,7 +1128,7 @@ export function resumePadAt(el: HTMLElement) { resumeAt = el; }
 
 // The pad is in use though its presses go elsewhere (choosing the in-game
 // menu's buttons).
-export function padInUse() { enterGamepadMode(); ensureFocusInOverlay(); }
+function padInUse() { enterGamepadMode(); ensureFocusInOverlay(); }
 
 // ── Input mode (drives WHICH glyph set the footer draws) ─────────────────────
 //
@@ -1594,5 +1595,5 @@ export function startGamepad() {
     else if (!focusIsUseful()) reseedIfStranded();
   });
 
-  window.__rommGamepad = { direction, button };
+  window.__rommGamepad = { direction, button, inUse: padInUse };
 }

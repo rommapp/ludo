@@ -5,7 +5,6 @@
  * Deliberately free of React and of the widget kit, so it can be exercised on
  * its own with nothing but a stub `window` — see tests/host-shell.test.mjs.
  */
-import { padInUse } from "./gamepad";
 import { launcher } from "./launcher";
 import { focus } from "./focus";
 import { subscribeEvents } from "./rpc";
@@ -128,7 +127,7 @@ export const host: HostShell = {
   get ingame() {
     const menu = bridge()?.ingame;
     return menu && { ...menu, capture: (cb: (held: string[]) => void) => menu.capture?.((held) => {
-      if (held.length) padInUse();
+      if (held.length) window.__rommGamepad?.inUse();
       cb(held);
     }) ?? (() => {}) };
   },
