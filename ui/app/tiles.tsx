@@ -23,6 +23,7 @@ import { openGameMenu } from "./gameMenu";
 import { launchGameSmart, offerCoreInstall, cannotLaunch, runLaunch} from "./launch";
 import { askSaveConflict } from "./saveConflict";
 import { askPs3Link } from "./ps3Link";
+import { introBeforeLaunch } from "./ingameIntro";
 import { _emuStatus, standaloneFor } from "./emulator";
 import { _lsAvail } from "./storage";
 import { NAV_MAINTAIN_X, _tileFocusScrub } from "./scrub";
@@ -621,6 +622,7 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
     }
     setBusy('launch');
     try {
+      if (!await introBeforeLaunch(game.rom_id, game.name, null)) return;
       const r = await launchGameSmart(game.rom_id, null, null, !!resume);
       if (r?.save_conflict) {
         // Same as runLaunch: ask, then the relaunch applies the answer.
