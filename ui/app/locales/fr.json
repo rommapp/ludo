@@ -1421,7 +1421,6 @@
   "ingame.exit": "Quitter",
   "ingame.ownMenu": "Menu RetroArch",
   "ingame.coreSettings": "Réglages du cœur",
-  "ingame.coreFor": "Pour tous les jeux qui utilisent {{core}}",
   "ingame.coreGeneral": "Général",
   "ingame.coreNext": "Valeur suivante",
   "ingame.coreDone": "Terminé",

@@ -47,7 +47,7 @@ export function CoreSettingsList({ settings, chosen, onChoose, onDone, focusRef 
   return (
     <div className="ig-sec cs">
       <div className="cs-t">
-        <div className="cs-h">{t('ingame.coreSettings')}<span>{t('ingame.coreFor', { core: settings.core })}</span></div>
+        <div className="cs-h">{t('ingame.coreSettings')}<span>{settings.core}</span></div>
         {sections.length > 1 && sections.map((s, si) => (
           <div key={si} className={`cs-c${here.si === si ? ' cs-on' : ''}`} onClick={() => jump(si)}>{s.name || t('ingame.coreGeneral')}</div>
         ))}

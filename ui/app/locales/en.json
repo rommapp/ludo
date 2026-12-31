@@ -1421,7 +1421,6 @@
   "ingame.exit": "Exit",
   "ingame.ownMenu": "RetroArch menu",
   "ingame.coreSettings": "Core settings",
-  "ingame.coreFor": "For every game that uses {{core}}",
   "ingame.coreGeneral": "General",
   "ingame.coreNext": "Next value",
   "ingame.coreDone": "Done",
