@@ -4640,8 +4640,11 @@ class LudoBackend:
             names.append(str(p.get('display_name') or p.get('name')
                              or p.get('slug') or 'Unknown'))
 
+        # 'auto': apply it unasked. Never in the setup wizard: a refresh would
+        # end its hold on the library and read platforms not chosen yet.
         return {'success': True, 'stale': bool(names), 'added': added,
-                'removed': removed, 'platforms': names}
+                'removed': removed, 'platforms': names,
+                'auto': self._library_auto_update() and not self._defer_library_fetch}
 
     async def resync_platform(self, platform: str):
         """Re-read one platform from RomM and reconcile just that slice.

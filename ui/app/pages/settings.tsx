@@ -17,7 +17,7 @@ import { V2Focus, v2Page } from "../focus";
 import { FoldersSection } from "./setup";
 import { _groupsCache, clearBrowseCaches, persistGroupsCache, _setSyncPillPref, _syncPillListeners, syncPillPref} from "../libcache";
 import { clearIdentityCache } from "../topbar";
-import { _clearStale } from "../status";
+import { _clearStale, askStaleAgain } from "../status";
 import { resetAnnouncementShown } from "../notifications";
 import { _resumeStatesPref, _setResumeStatesPref } from "../tiles";
 // Settings: the account, the folders, updates, and what the app is allowed to do.
@@ -770,10 +770,8 @@ export function SettingsPage() {
       const r = await setLibraryAutoUpdate(enabled);
       if (r && r.success === false) throw new Error(r.message || 'failed');
       _rememberSettingsToggle('autoUpdateLib', enabled);
-      // Turning it back on doesn't retro-apply anything by itself, but a
-      // pending "your library changed" offer is now redundant with the next
-      // connect — leave it standing rather than guess; the banner clears
-      // itself on any successful refresh.
+      // What the banner was waiting with is now done by itself, within a minute.
+      if (enabled) { _clearStale(); askStaleAgain(); }
     } catch {
       setAutoUpdateLib(!enabled);
     }

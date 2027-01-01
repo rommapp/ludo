@@ -128,11 +128,11 @@ export async function _colSyncTick() {
 let _gameUp = false;
 let _stopGameWatch: (() => void) | null = null;
 // The UI's own document (Big Picture's on a Deck, not the plugin context's).
-const _paused = () => {
+export const behindGame = () => {
   if (!_gameUp) return false;
   try { return !host.uiDocument().hasFocus(); } catch { return false; }
 };
-const _tickUnlessPaused = () => { if (!_paused()) _colSyncTick(); };
+const _tickUnlessPaused = () => { if (!behindGame()) _colSyncTick(); };
 const _onFocus = () => _colSyncTick();
 async function _checkGame() {
   const was = _gameUp;
@@ -326,14 +326,11 @@ export const _STALE_RANK: Record<string, number> = { saves: 0, exe: 1, bios: 2, 
 // nothing asked unless the user pressed a button — the library was fetched on
 // connect and never again.
 //
-// Detect automatically, apply on consent. This started as a silent automatic
-// reconcile and that was the wrong shape: applying costs a walk of every
-// platform that moved (seconds to minutes), it renders a sticky fetch toast and
-// a loading banner, and it reorders the grid — all of it landing on someone who
-// is mid-browse and asked for none of it. Detection, by contrast, is one
-// /api/platforms call: 0.04s on a 20k-ROM instance, flat in library size,
-// touching nothing. So the cheap half runs unasked and the expensive half waits
-// for a press.
+// Detection is one /api/platforms call: 0.04s on a 20k-ROM instance, flat in
+// library size, touching nothing. Applying walks every platform that moved, which
+// is seconds to minutes. With "Update your library automatically" on, the default,
+// both run by themselves: it is what the setting says. Off, the second half waits
+// for a press on the banner, which also shows when an update didn't work.
 //
 // Fires on the library tab becoming visible, at most once per interval —
 // event-driven rather than a timer, because a poll running while the user is in
@@ -342,8 +339,8 @@ export const _STALE_RANK: Record<string, number> = { saves: 0, exe: 1, bios: 2, 
 // app start on a 7-day bound; it can only afford that because every sync it runs
 // is a full walk.
 //
-// No setting. There is no cost to trade away, and an interval nobody can predict
-// the value of is not a choice, it is a guess with a slider.
+// No setting for how often. There is no cost to trade away, and an interval nobody
+// can predict the value of is not a choice, it is a guess with a slider.
 export const _STALE_CHECK_MS = 15 * 60 * 1000;
 
 let _lastStaleCheck = 0;
