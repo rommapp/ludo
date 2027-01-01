@@ -15,7 +15,7 @@ import {
   ingameSave, ingameSetCoreSettings, ingameStates, type CoreSettings, type InGameInfo, type InGameState,
 } from "./rpc";
 import { beforeMenu } from "./beforeMenu";
-import { CORE_SETTINGS_CSS, CoreChanges, CoreSettingsList } from "./coreSettings";
+import { CORE_SETTINGS_CSS, CoreChanges, changesText, CoreSettingsList } from "./coreSettings";
 import { runLaunch } from "./launch";
 import { GameCover } from "./media";
 import { pollEvery } from "./poll";
@@ -139,14 +139,15 @@ function Button({ id, icon, label, tone, open, hint, cancelHint, focusRef, order
   );
 }
 
-function Tile({ order, className, label, hint, onPress, onBack, focusRef, children }: {
-  order: number; className: string; label: string; hint: string; onPress?: () => void; onBack: () => void;
+// `about` is the small line under its name, for a screen reader.
+function Tile({ order, className, label, about, hint, onPress, onBack, focusRef, children }: {
+  order: number; className: string; label: string; about: string; hint: string; onPress?: () => void; onBack: () => void;
   focusRef?: (el: any) => void; children: any;
 }) {
   const [hot, setHot] = useState(false);
   return (
     <div className={`ig-tile-in${className === 'ig-card' ? ' ig-card-in' : ''}`} style={{ '--i': order } as any}>
-      <Focusable noFocusRing ref={focusRef} aria-label={label} className={`${className}${hot ? ' ig-hot' : ''}`}
+      <Focusable noFocusRing ref={focusRef} aria-label={label} aria-description={about} className={`${className}${hot ? ' ig-hot' : ''}`}
         onActivate={onPress} onCancelButton={(e: any) => { e?.stopPropagation?.(); onBack(); }}
         onOKActionDescription={hint} onCancelActionDescription={t('common.back')}
         onFocus={(e: any) => { setHot(true); try { e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); } catch { /* gone */ } }}
@@ -527,32 +528,35 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
         else onPress();
       }} onBack={back} {...extra} />
   );
+  const title = `${info.name}, ${status}`;
+  const slotOf = (s: InGameState): string => s.other_core ? otherMaker
+    : s.before_loading ? t('ingame.beforeLoading') : s.slot ? t('ingame.slot', { n: s.slot }) : t('ingame.quick');
   const askTile = (order: number, w: 'save' | 'restart' | 'later', icon: any, label: string, hint: string) => (
-    <Tile key={w} order={order} className="ig-choice" focusRef={ref(`ask${order}`)} label={label} hint={label}
+    <Tile key={w} order={order} className="ig-choice" focusRef={ref(`ask${order}`)} label={label} about={hint} hint={label}
       onPress={() => { void useCore(w); }} onBack={back}>
       {how === w ? <span className="ig-spin" /> : icon}<div>{label}<span>{hint}</span></div>
     </Tile>
   );
   const notNow = (order: number) => askTile(order, 'later', <FaRegClock size={20} />, t('ingame.coreLater'), t('ingame.coreLaterHint'));
   const discard = (order: number) => (
-    <Tile key="discard" order={order} className="ig-choice" label={t('ingame.coreDiscard')} hint={t('ingame.coreDiscard')}
+    <Tile key="discard" order={order} className="ig-choice" label={t('ingame.coreDiscard')} about={t('ingame.coreDiscardHint')} hint={t('ingame.coreDiscard')}
       onPress={() => { if (!busy.current) coreLeave(); }} onBack={back}>
       <FaUndoAlt size={19} /><div>{t('ingame.coreDiscard')}<span>{t('ingame.coreDiscardHint')}</span></div>
     </Tile>
   );
 
   return (
-    <Frame {...(live ? {} : { bHideCloseIcon: true, className: 'ig', closeModal: back }) as any} onCancel={back}>
+    <Frame {...(live ? {} : { bHideCloseIcon: true, className: 'ig', closeModal: back, 'aria-label': title }) as any} onCancel={back}>
       <style>{CSS}</style>
-      <div ref={root} className={`ig-root${live && !info.picture ? ' ig-live' : ''}${up ? ' ig-shown' : ''}${sec ? ` ig-sec-${sec}` : ''}${leaving ? ' ig-leaving' : ''}`}>
+      <div ref={root} {...(live ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})} className={`ig-root${live && !info.picture ? ' ig-live' : ''}${up ? ' ig-shown' : ''}${sec ? ` ig-sec-${sec}` : ''}${leaving ? ' ig-leaving' : ''}`}>
         {info.picture ? <img ref={picture} className="ig-game" style={fit ?? undefined} src={info.picture} alt="" />
-          : live ? null : <div className="ig-art"><GameCover romId={info.rom_id} hasCover radius="0px" /></div>}
+          : live ? null : <div className="ig-art" aria-hidden><GameCover romId={info.rom_id} hasCover radius="0px" /></div>}
         <Backdrop picture={info.picture} bare={live} deep={false} />
         <Backdrop picture={info.picture} bare={live} deep whole={whole.current} />
         <div className="ig-ui">
           <div className="ig-title">
             <div className="ig-in" style={{ '--i': 0, display: 'flex', alignItems: 'center', gap: 16 } as any}>
-              <div className="ig-cover"><GameCover romId={info.rom_id} hasCover radius="6px" /></div>
+              <div className="ig-cover" aria-hidden><GameCover romId={info.rom_id} hasCover radius="6px" /></div>
               <div><div className="ig-name">{info.name}</div><div className="ig-sub">{status}</div></div>
             </div>
           </div>
@@ -560,17 +564,17 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-states">
               {(states ?? []).map((s, i) => (
                 <Tile key={s.slot} order={Math.min(i, 4)} className="ig-card" focusRef={ref(`load${i}`)} hint={t('ingame.load')}
-                  label={`${when(s.time)}${s.other_core ? `, ${otherMaker}` : ''}`}
+                  label={when(s.time)} about={slotOf(s)}
                   onPress={() => { void load(s, i); }} onBack={back}>
                   <div className={s.other_core ? 'ig-off' : undefined}>
                     {s.picture ? <img src={s.picture} alt="" /> : <div className="ig-nopic"><FaRegSave size={26} /></div>}
                     <div className="ig-cap">{when(s.time)}
-                      <span>{s.other_core ? otherMaker : s.before_loading ? t('ingame.beforeLoading') : s.slot ? t('ingame.slot', { n: s.slot }) : t('ingame.quick')}</span></div>
+                      <span>{slotOf(s)}</span></div>
                   </div>
                 </Tile>
               ))}
               {states && !states.length && (
-                <Tile order={0} className="ig-choice" label={t('ingame.noStates')} hint={t('common.back')} focusRef={ref('load0')} onPress={back} onBack={back}>
+                <Tile order={0} className="ig-choice" label={t('ingame.noStates')} about={t('ingame.noStatesHint')} hint={t('common.back')} focusRef={ref('load0')} onPress={back} onBack={back}>
                   <FaFolderOpen size={20} /><div>{t('ingame.noStates')}<span>{t('ingame.noStatesHint')}</span></div>
                 </Tile>
               )}
@@ -579,7 +583,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
           {sec === 'disc' && (
             <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-right">
               {info.discs.map((name, i) => (
-                <Tile key={name + i} order={i} className="ig-choice ig-disc" focusRef={ref(`disc${i}`)} label={t('ingame.disc', { n: i + 1 })}
+                <Tile key={name + i} order={i} className="ig-choice ig-disc" focusRef={ref(`disc${i}`)} label={t('ingame.disc', { n: i + 1 })} about={i === disc ? t('ingame.discIn') : t('ingame.insert')}
                   hint={t('ingame.insert')} onPress={() => { void changeDisc(i); }} onBack={back}>
                   <FaCompactDisc size={20} /><div>{t('ingame.disc', { n: i + 1 })}<span>{i === disc ? t('ingame.discIn') : t('ingame.insert')}</span></div>
                 </Tile>
@@ -588,7 +592,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
           )}
           {sec === 'exit' && !info.can_save && (
             <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-right">
-              <Tile order={0} className="ig-choice" focusRef={ref('exit0')} label={t('ingame.exitGame')} hint={t('ingame.exit')}
+              <Tile order={0} className="ig-choice" focusRef={ref('exit0')} label={t('ingame.exitGame')} about={t('ingame.exitGameHint')} hint={t('ingame.exit')}
                 onPress={() => { void exit(false); }} onBack={back}>
                 {exiting ? <span className="ig-spin" /> : <FaSignOutAlt size={19} />}
                 <div>{t('ingame.exitGame')}<span>{t('ingame.exitGameHint')}</span></div>
@@ -597,12 +601,12 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
           )}
           {sec === 'exit' && info.can_save && (
             <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-right">
-              <Tile order={0} className="ig-choice" focusRef={ref('exit0')} label={t('ingame.saveExit')} hint={t('ingame.saveExit')}
+              <Tile order={0} className="ig-choice" focusRef={ref('exit0')} label={t('ingame.saveExit')} about={t(info.synced ? 'ingame.saveExitHint' : 'ingame.saveExitHere')} hint={t('ingame.saveExit')}
                 onPress={() => { void exit(true); }} onBack={back}>
                 {exiting ? <span className="ig-spin" /> : info.synced ? <FaCloudUploadAlt size={20} /> : <FaRegSave size={20} />}
                 <div>{t('ingame.saveExit')}<span>{t(info.synced ? 'ingame.saveExitHint' : 'ingame.saveExitHere')}</span></div>
               </Tile>
-              <Tile order={1} className="ig-choice" focusRef={ref('exit1')} label={t('ingame.exitNoSave')} hint={t('ingame.exit')}
+              <Tile order={1} className="ig-choice" focusRef={ref('exit1')} label={t('ingame.exitNoSave')} about={t('ingame.exitNoSaveHint')} hint={t('ingame.exit')}
                 onPress={() => { void exit(false); }} onBack={back}>
                 <FaSignOutAlt size={19} /><div>{t('ingame.exitNoSave')}<span>{t('ingame.exitNoSaveHint')}</span></div>
               </Tile>
@@ -613,7 +617,8 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
               onChoose={(values) => setChosen((c) => ({ ...c, ...values }))} />
           )}
           {sec === 'ask' && (
-            <div className="ig-sec cs-ask">
+            <div className="ig-sec cs-ask" role="group" aria-description={changesText(options, chosen)}
+              aria-label={[t('ingame.coreAsk', { count }), !info.can_save && t('ingame.coreNoStates')].filter(Boolean).join(' ')}>
               <div className="cs-q">{t('ingame.coreAsk', { count })}{!info.can_save && <span>{t('ingame.coreNoStates')}</span>}</div>
               <CoreChanges options={options} chosen={chosen} />
               <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="cs-tiles">
