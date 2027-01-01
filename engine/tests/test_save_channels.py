@@ -505,13 +505,23 @@ def test_channels_asked_for_together():
                         choose=lambda cur: asked.append(cur['id']) or 'skip')
         check('asked again before acting', (out.kind, asked, api.asked), ('conflict', [9], [[7, 8], [7]]))
 
-        for name, channels in (('refused for all', None),
-                               ('one that names another copy', [*both, {**chan(99, None), 'stray': True}])):
-            api = Api(channels, now=both)
-            sync = ChannelSync(api, store)
-            sync.look_up([7, 8])
-            sync.sync(7, mine, unit)
-            check(name + ": each by itself", api.asked, [[7, 8], [7]])
+        api = Api(None, now=both)
+        sync = ChannelSync(api, store)
+        sync.look_up([7, 8])
+        sync.sync(7, mine, unit)
+        check('refused for all: each by itself', api.asked, [[7, 8], [7]])
+
+        # Two copies share a channel, which names the one not asked for (99).
+        # File 8 holds it and 7 its own: no more questions. 9 holds nothing.
+        shared = [chan(7, _snap(7, 'mine')), {**chan(99, _snap(8, 'mine')), 'id': 'c8', 'stray': True}]
+        api = Api(shared, now=shared)
+        sync = ChannelSync(api, store)
+        sync.look_up([7, 8, 9])
+        kinds = [sync.sync(f, mine, unit).kind for f in (7, 8)]
+        check('a shared channel still answers its holder', (kinds, api.asked),
+              (['up_to_date'] * 2, [[7, 8, 9]]))
+        sync.sync(9, mine, unit, start_channel=False)
+        check('the unclear one asks by itself', api.asked[1:], [[9]])
         api = Api(both)
         ChannelSync(api, store).look_up([7])
         check('one file needs no question ahead', api.asked, [])

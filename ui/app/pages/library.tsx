@@ -1262,8 +1262,27 @@ export function StaleLibraryBanner({ status }: { status: any }) {
   );
 }
 
+// Every start connects, mostly within a few seconds: with a library on screen
+// that is only worth a banner once it drags on.
+const SLOW_CONNECT_MS = 5000;
+let _connectingSince = 0;      // not the banner's own: pages come and go meanwhile
+
+function useSlowConnect(connecting: boolean): boolean {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!connecting) { _connectingSince = 0; return; }
+    _connectingSince ||= Date.now();
+    const left = _connectingSince + SLOW_CONNECT_MS - Date.now();
+    if (left <= 0) { tick((n) => n + 1); return; }
+    const timer = setTimeout(() => tick((n) => n + 1), left);
+    return () => clearTimeout(timer);
+  }, [connecting]);
+  return connecting && _connectingSince > 0 && Date.now() - _connectingSince >= SLOW_CONNECT_MS;
+}
+
 export function OfflineBanner({ status }: { status: any }) {
   const conn = status?.connection;
+  const slow = useSlowConnect(conn === 'connecting');
   // A library fetch in flight is worth a banner even when the connection is
   // healthy — that IS the normal case, since auth completes long before the
   // fetch does. Without this the loading state was unreachable in practice.
@@ -1275,6 +1294,7 @@ export function OfflineBanner({ status }: { status: any }) {
   // needs explaining. So the progress-only banner is the first-run banner.
   const loading = status?.library_progress && !status?.snapshot_fetched_at;
   if (!conn || (conn === 'online' && !loading)) return null;
+  if (conn === 'connecting' && status?.snapshot_fetched_at && !status?.library_progress && !slow) return null;
 
   // Distinguish "the Deck has no internet" from "the Deck is online but the
   // RomM server isn't responding" — same offline browse experience, but the

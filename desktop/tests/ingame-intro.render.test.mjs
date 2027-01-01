@@ -120,7 +120,15 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
     await page.waitForFunction(() => /Start game/.test(document.activeElement?.textContent ?? ""));
     const at = (re) => page.waitForFunction((s) => new RegExp(s).test(document.activeElement?.textContent ?? ""), re, { timeout: 5000 });
     const keys = async (...all) => { for (const k of all) { await page.keyboard.press(k); await page.waitForTimeout(60); } };
-    await keys("ArrowRight", "Enter");
+    await keys("ArrowRight");
+    await at("^Change buttons$");
+    // The gamepad's own way of bringing what has focus into view.
+    assert.deepEqual(await page.locator(".ii-root").evaluate((e) => {
+      document.activeElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+      e.scrollBy(80, 80);
+      return [e.scrollLeft, e.scrollTop];
+    }), [0, 0], "the screen stays put");
+    await keys("Enter");
     await at("^L3");
     await keys("ArrowDown", "Enter");
     await title(page, "Hold Select + Start to open the menu").waitFor();

@@ -747,12 +747,21 @@ class ChannelSync:
         for start in range(0, len(ids) if len(ids) > 1 else 0, 50):
             batch = ids[start:start + 50]
             channels = self.api.list_channels(batch)
-            # Failed (one file that is gone fails them all), or a channel two
-            # copies share, naming one that wasn't asked for: each by itself.
-            if channels is None or any(c.get('rom_file_id') not in batch for c in channels):
-                continue
+            if channels is None:
+                continue  # one file that is gone fails them all: each by itself
+            # A channel two copies share can name one that wasn't asked for, so
+            # which file it answers is unclear. A file whose held channel is
+            # here needs no more than that one; the others ask by themselves.
+            shared = any(c.get('rom_file_id') not in batch for c in channels)
             for i in batch:
-                ahead[i] = [c for c in channels if c['rom_file_id'] == i]
+                if not shared:
+                    ahead[i] = [c for c in channels if c['rom_file_id'] == i]
+                    continue
+                held = self.store.get(i)
+                mine = [c for c in channels if held and held.channel_id
+                        and c.get('id') == held.channel_id]
+                if mine:
+                    ahead[i] = mine
 
     def sync(self, rom_file_id, local, load_unit, emulator=None, core=None,
              choose=None, uploading=None, states=None, start_channel=True):
