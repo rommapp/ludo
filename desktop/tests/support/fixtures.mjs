@@ -87,6 +87,7 @@ export const RPC_FIXTURES = {
     platforms: [],
   },
   search_games: { success: true, games: [] },
+  search_games_local: { success: true, games: [] },
   get_game_cover: { success: false },
   get_romm_logo: { success: false },
   get_image: { success: false },

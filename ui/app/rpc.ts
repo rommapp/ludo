@@ -225,6 +225,8 @@ export const getGameCover = callable<[number, boolean], any>("get_game_cover");
 export const getImage = callable<[string], any>("get_image");
 export const clearCoverCache = callable<[], any>("clear_cover_cache");
 export const searchGames = callable<[string], any>("search_games");
+/** Only what is in memory: answers at once. */
+export const searchGamesLocal = callable<[string], any>("search_games_local");
 export const getGameDetail = callable<[number], any>("get_game_detail");
 export const refreshGameMetadata = callable<[number], any>("refresh_game_metadata");
 export const getRomDocument = callable<[number, number], any>("get_rom_document");

@@ -68,6 +68,51 @@ describe("recent searches and downloads added to Steam", { skip: SKIP }, () => {
     assert.deepEqual(await t.kept(), ["Harness"]);
   }));
 
+  test("a search with results is remembered on Enter, when cleared and when left", () => ludo({}, async (t) => {
+    await t.r.activateText("Search");
+    const found = () => t.until("results", async () => (await t.r.page.locator(".romm-gt-wrap:visible").count()) === 1);
+    const type = async (s) => { await t.input().fill(s); await found(); await t.r.page.waitForTimeout(600); };
+    await type("zelda");
+    await t.input().press("Enter");
+    await t.until("Enter keeps it", async () => (await t.kept()).join() === "zelda");
+    // Deleted letter by letter: the whole word is kept, not what is left of it.
+    await type("mario");
+    await type("mar");
+    assert.deepEqual(await t.kept(), ["zelda"]);
+    await t.input().fill("");
+    await t.until("clearing keeps it", async () => (await t.kept()).join() === "mario,zelda");
+    await type("metroid");
+    await t.r.page.getByText("Home", { exact: true }).first().click();
+    await t.until("leaving keeps it", async () => (await t.kept()).join() === "metroid,mario,zelda");
+  }));
+
+  test("a search that finds nothing is not remembered", () => ludo({ replies: {
+    search_games: () => ({ success: true, games: [] }),
+  } }, async (t) => {
+    await t.r.activateText("Search");
+    await t.input().fill("qwxz");
+    await t.r.page.waitForTimeout(700);
+    await t.input().press("Enter");
+    await t.input().fill("");
+    await t.r.page.waitForTimeout(300);
+    assert.deepEqual(await t.kept(), []);
+  }));
+
+  test("games in memory are shown before RomM answers, and stay when it leaves them out", async () => {
+    const other = { ...GAME, rom_id: 7, name: "Another Harness" };
+    await ludo({ replies: { search_games_local: () => ({ success: true, games: [GAME] }) } }, async (t) => {
+      let answer;
+      const gate = new Promise((r) => { answer = r; });
+      await t.r.page.route("**/api/search_games", async (route) => { await gate; await route.fulfill({ json: { result: { success: true, games: [other] } } }); });
+      const names = () => t.r.page.locator(".romm-gt-wrap:visible").evaluateAll((l) => l.map((e) => (/Another/.test(e.innerText + e.innerHTML) ? "other" : "local")).join());
+      await t.r.activateText("Search");
+      await t.input().fill("harness");
+      await t.until("the local one", async () => (await names()) === "local");
+      answer();
+      await t.until("both, by name", async () => (await names()) === "other,local");
+    });
+  });
+
   test("one is searched again, removed, and all are cleared", () => ludo({ recent: ["zelda", "mario", "metroid"] }, async (t) => {
     await t.r.activateText("Search");
     await t.until("the list", async () => (await t.r.probe()).text.includes("metroid"));
