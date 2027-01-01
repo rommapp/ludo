@@ -15,7 +15,7 @@ import { FaBookmark, FaCheck, FaChevronRight, FaDownload, FaEllipsisH, FaExclama
 import { LibView, NavId, libBack, libNavigate, navExitPlugin, pushLibView, setLibViewHooks } from "../nav";
 import { _groupsCache, _libGamesCache, libCacheFindGame, getHomeCache, getLibGameHolder, getLibGroupHolder, getLibGroupsHolder, getLibLastTab, libCacheSet, libCacheSetDownloaded, persistGroupsCache, persistHomeCache, setHomeCache, setLibGameHolder, setLibGameOrigin, setLibGroupHolder, setLibGroupsHolder, setLibLastTab, _focusedPlatformSubs, _focusedPlatform, libCacheDelete, getGridDownloadedOnly, setGridDownloadedOnly, GridLangFilter, getGridLanguageFilter, setGridLanguageFilter, getPrefLang, setPrefLang} from "../libcache";
 import { gameLanguage } from "../versionOrder";
-import { useOffline, useServiceStatus, StaleInfo, _STALE_CHECK_MS, _STALE_RANK, _setStale, _staleInfo, _staleSubs, _clearStale, lastStaleCheck, markStaleChecked} from "../status";
+import { useOffline, useServiceStatus, StaleInfo, _STALE_CHECK_MS, _STALE_RANK, _setStale, _staleInfo, _staleSubs, _clearStale, lastStaleCheck, markStaleChecked, askStaleAgain} from "../status";
 import { _broadcastLibRefresh, _libRefreshListeners } from "../events";
 import { openRecapNext } from "./recap";
 import { GameCover } from "../media";
@@ -180,7 +180,9 @@ export async function _maybeCheckStale(svcStatus: any) {
   markStaleChecked();
   try {
     const res = await checkLibraryStale();
-    if (res?.stale) {
+    // The library is being updated right now: not an answer, so the next tick asks.
+    if (res?.busy) askStaleAgain();
+    else if (res?.stale) {
       _setStale({ added: res.added || 0, removed: res.removed || 0,
         platforms: res.platforms || [] });
     }

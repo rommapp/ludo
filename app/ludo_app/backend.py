@@ -4585,9 +4585,15 @@ class LudoBackend:
         if not (self._romm_client and self._romm_client.authenticated):
             return idle
         # A fetch in flight is about to rewrite the very baselines this compares
-        # against, so any answer now is about to be wrong.
-        if self._library_busy or self._library_progress:
-            return idle
+        # against, so any answer now is about to be wrong. So is a connect: it
+        # compares and updates by itself, seconds after the login that lets this
+        # get here. Asked in between, it raised a banner for what was being
+        # fetched, and nothing took that down afterwards. 'busy': ask again soon.
+        def moving():
+            return bool(self._library_busy or self._library_progress
+                        or self._connect_lock.locked())
+        if moving():
+            return {**idle, 'busy': True}
         baselines = self._library_platform_totals
         if not baselines:
             # Never walked per-platform, so there is nothing to compare. The
@@ -4601,6 +4607,8 @@ class LudoBackend:
             return idle
         if not platforms:
             return idle
+        if moving() or self._library_platform_totals is not baselines:
+            return {**idle, 'busy': True}     # one began, or ran, meanwhile
 
         added = removed = 0
         names = []
