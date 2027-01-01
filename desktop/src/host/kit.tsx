@@ -8,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   type CSSProperties,
   type ReactNode,
@@ -115,10 +116,11 @@ export const Focusable = forwardRef(function Focusable(
     start: actionDescriptionMap?.[GamepadButtonId.START],
   };
 
-  // A label that changes under the focus is in the legend at once.
+  // A label that changes under the focus is in the legend at once: with
+  // useEffect a busy page drew the two several frames apart.
   const labels = Object.values(descRef.current).map(String).join("\n");
   const shownLabels = useRef(labels);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shownLabels.current === labels) return;
     shownLabels.current = labels;
     notifyLegend();

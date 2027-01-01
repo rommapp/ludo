@@ -174,7 +174,17 @@ function Page({ children, onCancel }: { children: any; onCancel: () => void }) {
 // A section is left with Back alone: its choices don't lead down to the buttons.
 function stay(e: any) {
   const b = e?.detail?.button;
-  if (b === GamepadButton.DIR_UP || b === GamepadButton.DIR_DOWN) e.stopPropagation?.();
+  if (b === GamepadButton.DIR_UP || b === GamepadButton.DIR_DOWN) { e.stopPropagation?.(); return; }
+  if (b !== GamepadButton.DIR_LEFT && b !== GamepadButton.DIR_RIGHT) return;
+  // One by one from here: while they come in, the shell doesn't count them as
+  // there yet, and would go to the buttons below.
+  const on = uiDoc().activeElement as HTMLElement | null;
+  const tiles = [...(on?.closest('.cs-tiles, .ig-sec')?.querySelectorAll<HTMLElement>('.ig-choice, .ig-card') ?? [])];
+  const at = tiles.findIndex((tile) => tile === on || tile.contains(on));
+  if (at < 0) return;
+  e.stopPropagation?.();
+  const next = tiles[at + (b === GamepadButton.DIR_LEFT ? -1 : 1)];
+  if (next) host.focus.force(next);
 }
 
 function uiDoc(): Document { return host.uiDocument() ?? document; }

@@ -173,8 +173,7 @@ test("leaving with a change asks, and can discard it", { skip: SKIP }, async () 
     assert.equal((await hot())[0], "Console Region, NTSC");
     await press("Escape");
     await on(page, ".cs-ask .ig-choice");
-    await page.waitForTimeout(600);               // the four answers are in place
-    await press("ArrowRight", "ArrowRight", "ArrowRight");
+    await press("ArrowRight", "ArrowRight", "ArrowRight");  // while the four answers still come in
     assert.match(await on(page, ".cs-ask .ig-choice"), /Discard changes/);
     await press("Enter");
     await on(page, '[data-ig="core"]');
@@ -299,19 +298,23 @@ test("the buttons at the bottom follow a change at once", { skip: SKIP }, async 
     await open();
     await legendIs(page, ["Show values", "Back"]);
     // Auto, NTSC, PAL and Auto again: there is something to reset after the first, until the last.
-    const took = await page.evaluate(async () => {
-      const frame = () => new Promise((r) => requestAnimationFrame(r)), out = [];
+    // Looked at the moment the setting changed on the page, however long a busy machine took to get there.
+    const right = await page.evaluate(async () => {
+      const row = document.activeElement, out = [];
       for (const want of [true, true, false, true, true, false]) {
-        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-        let n = 0;
-        while (document.querySelector(".desk-legend").textContent.includes("Reset to default") !== want && n < 99) { await frame(); n++; }
-        out.push(n);
-        await frame();
+        out.push(await new Promise((done) => {
+          const late = setTimeout(() => { seen.disconnect(); done("no change"); }, 5000);
+          const seen = new MutationObserver(() => {
+            seen.disconnect(); clearTimeout(late);
+            done(document.querySelector(".desk-legend").textContent.includes("Reset to default") === want);
+          });
+          seen.observe(row, { attributes: true, attributeFilter: ["aria-label"] });
+          row.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        }));
       }
       return out;
     });
-    // It was up to 30 when they were looked at twice a second.
-    assert.ok(took.every((n) => n <= 8), `frames until the buttons were right: ${took}`);
+    assert.deepEqual(right, Array(6).fill(true));
   });
 });
 
