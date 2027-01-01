@@ -1,4 +1,6 @@
 """The in-game menu's core settings: when they are written, and what is started."""
+import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -214,3 +216,13 @@ def test_no_settings_for_an_emulator_ludo_knows_none_of(pcsx2):
     assert not pcsx2.m._has_core_settings(pcsx2.s)
     pcsx2.ra.emulator_settings = lambda *a: 1 / 0
     assert not pcsx2.m._has_core_settings(pcsx2.s)
+
+
+def test_it_loads_on_windows():
+    """Its signal module lacks some: the backend would not start there."""
+    done = subprocess.run([sys.executable, '-c', """
+import signal
+for name in ('SIGHUP', 'SIGKILL', 'SIGSTOP', 'SIGCONT'):
+    delattr(signal, name)
+import ludo_app.ingame_menu"""], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
