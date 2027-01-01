@@ -193,7 +193,8 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   const [fly, setFly] = useState<{ img: string; from: any; to: any } | null>(null);
   const [black, setBlack] = useState(false);
   const [core, setCore] = useState<CoreSettings | null>(null);
-  const [reading, setReading] = useState(false);
+  const [slow, setSlow] = useState(false);              // reading the core's settings
+  const reading = useRef(false);
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [how, setHow] = useState<'' | 'save' | 'restart' | 'later'>('');
   const root = useRef<HTMLDivElement | null>(null);
@@ -345,11 +346,16 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   const edited = options.some((o) => chosen[o.key] !== o.value);
 
   async function openCore() {
-    if (reading) return;
-    setReading(true);
+    if (reading.current) return;
+    reading.current = true;
+    // Mostly read at once: a spinner for that long is only a flicker.
+    const wait = setTimeout(() => setSlow(true), 500);
+    timers.current.push(wait);
     let r: CoreSettings | null = null;
     try { r = await ingameCoreSettings(getLocale()); } catch { /* reported below */ }
-    setReading(false);
+    reading.current = false;
+    clearTimeout(wait);
+    setSlow(false);
     if (busy.current || gone.current) return;
     if (!r?.success) { toaster.toast({ urgent: true, title: t('ingame.coreFailed'), body: '' }); return; }
     setCore(r);
@@ -609,7 +615,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             {info.can_save && button('load', <FaFolderOpen size={21} />, t('ingame.load'), 3, () => { if (!busy.current) openSec('load'); }, { open: sec === 'load' })}
             {info.discs.length > 1 && button('disc', <FaCompactDisc size={21} />, t('ingame.changeDisc'), 4, () => { if (!busy.current) openSec('disc'); }, { open: sec === 'disc' })}
             {/* An online game doesn't stand still, and can't be left and picked up again. */}
-            {info.core_settings && paused && button('core', reading ? <span className="ig-spin" /> : <FaCog size={21} />, t('ingame.coreSettings'), 5, () => { if (!busy.current) void openCore(); }, { open: sec === 'core' || sec === 'ask' })}
+            {info.core_settings && paused && button('core', slow ? <span className="ig-spin" /> : <FaCog size={21} />, t('ingame.coreSettings'), 5, () => { if (!busy.current) void openCore(); }, { open: sec === 'core' || sec === 'ask' })}
             {info.can_restart && button('restart', <FaRedoAlt size={21} />, armed ? t('ingame.pressAgain') : t('ingame.restart'), 6, () => { void restart(); },
               { onBlur: () => setArmed(false), children: armed ? <span className="ig-arm" /> : null })}
             {button('exit', <FaSignOutAlt size={21} />, t('ingame.exit'), 7, () => { if (!busy.current) openSec('exit'); }, { tone: 'exit', open: sec === 'exit' })}

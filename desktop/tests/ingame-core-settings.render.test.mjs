@@ -86,6 +86,19 @@ async function menu({ info = {}, set = { success: true, saved: true, start: { ro
   }
 }
 
+// Nothing in the list has moved for a while: how long that takes is up to the computer.
+const settled = (page) => page.evaluate(() => new Promise((done) => {
+  const at = () => [".cs-hot", ".cs-mark", ".cs-l"].map((q) => JSON.stringify(document.querySelector(q)?.getBoundingClientRect())).join() + document.querySelector(".cs-l").scrollHeight;
+  let was = "", frames = 0, since = performance.now();
+  const start = since;
+  const look = (now) => {
+    const is = at();
+    if (is !== was) { was = is; frames = 0; since = now; }
+    if ((++frames > 20 && now - since > 400) || now - start > 8000) done(); else requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}));
+
 test("the list is walked, changed and jumped through", { skip: SKIP }, async () => {
   await menu({}, async ({ page, press, open, hot, shot }) => {
     await shot("0-menu");
@@ -105,11 +118,18 @@ test("the list is walked, changed and jumped through", { skip: SKIP }, async () 
     assert.deepEqual(await hot(), ["Audio Interpolation, Gaussian", "Audio"]);
     await press("ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown");
     assert.equal((await hot())[0], "Sound Channel 4, On");
-    await page.waitForTimeout(400);
+    await settled(page);
     const [row, list] = [await page.locator(".cs-hot").boundingBox(), await page.locator(".cs-l").boundingBox()];
-    assert.ok(row.y + row.height <= list.y + list.height * 0.92, "the last row is under the fade");
+    assert.ok(row.y + row.height <= list.y + list.height * 0.92, `the last row is under the fade: ${JSON.stringify({ row, list })}`);
     await shot("2-end");
+    assert.deepEqual(await page.locator(".cs-s").allTextContents(), ["General", "Video", "Audio"]);
     await press("q");
+    await settled(page);
+    // Jumped to, a section is shown from its name on, and marked on the left.
+    const [name, top] = [await page.locator(".cs-s").nth(1).boundingBox(), await page.locator(".cs-l").boundingBox()];
+    assert.ok(name.y >= top.y && name.y < top.y + 40, `the section's name is at ${name.y - top.y}`);
+    const [mark, tab] = [await page.locator(".cs-mark").boundingBox(), await page.locator(".cs-on").boundingBox()];
+    assert.ok(Math.abs(mark.y - tab.y) < 1 && Math.abs(mark.height - tab.height) < 1, "the mark is on the section");
     assert.equal((await hot())[0], "Preferred Aspect Ratio, 4:3");
   });
 });
@@ -203,5 +223,20 @@ test("a core that can't be read says so", { skip: SKIP }, async () => {
 test("no button where there is nothing to change", { skip: SKIP }, async () => {
   await menu({ info: { core_settings: false } }, async ({ page }) => {
     assert.equal(await page.locator('[data-ig="core"]').count(), 0);
+  });
+});
+
+// Mostly they are there at once, and a spinner for a moment is only a flicker.
+for (const [ms, spins] of [[150, false], [1500, true]]) test(`read in ${ms} ms, ${spins ? "it says so" : "nothing spins"}`, { skip: SKIP }, async () => {
+  await menu({}, async ({ page }) => {
+    await page.route("**/api/ingame_core_settings", async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.fallback(); });
+    await page.evaluate(() => {
+      window.__spun = false;
+      new MutationObserver(() => { window.__spun ||= !!document.querySelector('[data-ig="core"] .ig-spin'); }).observe(document.body, { subtree: true, childList: true });
+    });
+    await page.locator('[data-ig="core"]').click();
+    await on(page, ".cs-r");
+    assert.equal(await page.evaluate(() => window.__spun), spins);
+    assert.equal(await page.locator('[data-ig="core"] .ig-spin').count(), 0);
   });
 });

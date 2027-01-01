@@ -1,10 +1,11 @@
 // The settings of the running game's core, as a list in the in-game menu.
 // Left and right change the one with the focus; the sections on the left follow
 // it, and L1/R1 jump between them.
-import { useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Focusable, GamepadButton } from "@ludo/host";
 import type { CoreSetting, CoreSettings } from "./rpc";
 import { t } from "./i18n";
+import { Bumper } from "./kit";
 
 const ON = ['enabled', 'enable', 'on', 'true'], OFF = ['disabled', 'disable', 'off', 'false'];
 
@@ -15,6 +16,36 @@ function shown(o: CoreSetting, value: string): string {
   return ON.includes(low) ? t('ingame.coreOn') : OFF.includes(low) ? t('ingame.coreOff') : label;
 }
 
+const still = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+// Clear of the edges, and of the fade at the bottom.
+const ABOVE = 8, HEAD = 48, BELOW = 44;
+
+/** Keep a row in view while it opens and the one before it closes: both move
+ *  what is below them, so where to scroll to is asked at every frame. A section
+ *  that was jumped to goes to the top. */
+function follow(list: HTMLElement, row: HTMLElement, head: boolean, toTop: boolean): () => void {
+  const win = list.ownerDocument.defaultView ?? window;
+  const start = win.performance.now();
+  let frame = 0, last = start, calm = start, was = '';
+  const step = (now: number) => {
+    const top = row.offsetTop - list.offsetTop, above = head ? HEAD : ABOVE;
+    const low = top + row.offsetHeight + BELOW - list.clientHeight, high = top - above;
+    const most = list.scrollHeight - list.clientHeight;
+    const to = Math.min(most, Math.max(0, toTop || list.scrollTop > high ? high : list.scrollTop < low ? Math.min(low, high) : list.scrollTop));
+    const by = (to - list.scrollTop) * (still() ? 1 : 1 - Math.exp(-(now - last) / 55));
+    last = now;
+    // Whole pixels at least, or the last few are never covered.
+    if (by) list.scrollTop += Math.abs(by) < 1 ? Math.sign(by) * Math.min(1, Math.abs(to - list.scrollTop)) : by;
+    // Until nothing has moved for longer than a row takes to start opening: a busy
+    // computer opens it late. Never for good, if something keeps moving.
+    const at = `${list.scrollTop} ${to} ${row.offsetHeight} ${list.scrollHeight}`;
+    if (at !== was) { was = at; calm = now; }
+    if (now - calm < 300 && now - start < 3000) frame = win.requestAnimationFrame(step);
+  };
+  frame = win.requestAnimationFrame(step);
+  return () => win.cancelAnimationFrame(frame);
+}
+
 export function CoreSettingsList({ settings, chosen, onChoose, onDone, focusRef }: {
   settings: CoreSettings; chosen: Record<string, string>; onChoose: (key: string, value: string) => void;
   onDone: () => void; focusRef: (id: string) => (el: any) => void;
@@ -23,15 +54,28 @@ export function CoreSettingsList({ settings, chosen, onChoose, onDone, focusRef 
   const rows = sections.flatMap((s, si) => s.options.map((o) => ({ o, si })));
   const [at, setAt] = useState(0);
   const els = useRef<any[]>([]);
+  const list = useRef<any>(null), tabs = useRef<any[]>([]), stop = useRef(() => {}), jumped = useRef(false);
+  const [mark, setMark] = useState<{ top: number; height: number } | null>(null);
+  // The last one changed and which way, for its value to come in from there.
+  const [turned, setTurned] = useState<{ key: string; by: number } | null>(null);
   const here = rows[Math.min(at, rows.length - 1)];
+
+  useLayoutEffect(() => {
+    const el = tabs.current[here.si];
+    if (el) setMark({ top: el.offsetTop, height: el.offsetHeight });
+  }, [here.si]);
+  useEffect(() => () => stop.current(), []);
 
   const move = (o: CoreSetting, by: number) => {
     const i = o.values.findIndex((v) => v.value === chosen[o.key]);
+    setTurned({ key: o.key, by });
     onChoose(o.key, o.values[(i + by + o.values.length) % o.values.length].value);
   };
+  // Without the browser's own scrolling, which is there at once.
+  const go = (i: number) => els.current[i]?.focus?.({ preventScroll: true });
   const jump = (si: number) => {
     const i = rows.findIndex((r) => r.si === si);
-    if (i >= 0) els.current[i]?.focus?.();
+    if (i >= 0) { jumped.current = true; go(i); }
   };
   const onButton = (e: any) => {
     const b = e?.detail?.button;
@@ -39,7 +83,7 @@ export function CoreSettingsList({ settings, chosen, onChoose, onDone, focusRef 
     else if (b === GamepadButton.BUMPER_LEFT || b === GamepadButton.BUMPER_RIGHT) jump(here.si + (b === GamepadButton.BUMPER_LEFT ? -1 : 1));
     // Row by row from here: the shell goes by what is in view, and the next one
     // may still be scrolling in. The list is left with Back alone.
-    else if (b === GamepadButton.DIR_UP || b === GamepadButton.DIR_DOWN) els.current[at + (b === GamepadButton.DIR_UP ? -1 : 1)]?.focus?.();
+    else if (b === GamepadButton.DIR_UP || b === GamepadButton.DIR_DOWN) go(at + (b === GamepadButton.DIR_UP ? -1 : 1));
     else return;
     e.stopPropagation?.();
   };
@@ -48,33 +92,39 @@ export function CoreSettingsList({ settings, chosen, onChoose, onDone, focusRef 
     <div className="ig-sec cs">
       <div className="cs-t">
         <div className="cs-h">{t('ingame.coreSettings')}<span>{settings.core}</span></div>
-        {sections.length > 1 && sections.map((s, si) => (
-          <div key={si} className={`cs-c${here.si === si ? ' cs-on' : ''}`} onClick={() => jump(si)}>{s.name || t('ingame.coreGeneral')}</div>
-        ))}
+        {sections.length > 1 && <div className="cs-tabs">
+          {mark && <div className="cs-mark" style={mark} />}
+          {sections.map((s, si) => (
+            <div key={si} ref={(el) => { tabs.current[si] = el; }} className={`cs-c${here.si === si ? ' cs-on' : ''}`} onClick={() => jump(si)}>{s.name || t('ingame.coreGeneral')}</div>
+          ))}
+        </div>}
+        {sections.length > 1 && <div className="cs-k"><Bumper label="L1" /><Bumper label="R1" />{t('ingame.coreSection')}</div>}
       </div>
-      <Focusable noFocusRing flow-children="vertical" className="cs-l" onButtonDown={onButton}>
+      <Focusable noFocusRing flow-children="vertical" ref={list} className="cs-l" onButtonDown={onButton}>
         {rows.map(({ o, si }, i) => {
           const hot = i === at, value = shown(o, chosen[o.key]);
+          const head = sections.length > 1 && (!i || rows[i - 1].si !== si);
           const arrow = (by: number, sign: string) => (
             <b onClick={(e: any) => { e.stopPropagation(); move(o, by); }}>{sign}</b>
           );
-          return (
-            <Focusable key={o.key} noFocusRing ref={(el: any) => { els.current[i] = el; if (i === 0) focusRef('core0')(el); if (hot) focusRef('coreAt')(el); }}
-              className={`cs-r${hot ? ' cs-hot' : ''}${i && rows[i - 1].si !== si ? ' cs-first' : ''}`} aria-label={`${o.name}, ${value}`}
+          return (<Fragment key={o.key}>
+            {head && <div className="cs-s">{sections[si].name || t('ingame.coreGeneral')}</div>}
+            <Focusable noFocusRing ref={(el: any) => { els.current[i] = el; if (i === 0) focusRef('core0')(el); if (hot) focusRef('coreAt')(el); }}
+              className={`cs-r${hot ? ' cs-hot' : ''}`} aria-label={`${o.name}, ${value}`}
               onActivate={() => move(o, 1)} onCancelButton={(e: any) => { e?.stopPropagation?.(); onDone(); }}
               onOKActionDescription={t('ingame.coreNext')} onCancelActionDescription={t('ingame.coreDone')}
               onFocus={(e: any) => {
                 setAt(i);
-                const el = e.currentTarget;
-                // Once it has grown by its explanation.
-                setTimeout(() => { try { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch { /* gone */ } }, 0);
+                stop.current();
+                if (list.current) stop.current = follow(list.current, e.currentTarget, head, jumped.current);
+                jumped.current = false;
               }}
               onMouseEnter={() => setAt(i)}>
-              <div className="cs-n">{o.name}{hot && o.info && <span>{o.info}</span>}</div>
+              <div className="cs-n">{o.name}{o.info && <div className="cs-i" aria-hidden={!hot}><div><span>{o.info}</span></div></div>}</div>
               {chosen[o.key] !== o.was && <i />}
-              <div className="cs-v">{hot && arrow(-1, '‹')}<em>{value}</em>{hot && arrow(1, '›')}</div>
+              <div className="cs-v">{arrow(-1, '‹')}<em key={value} className={turned?.key === o.key ? (turned.by < 0 ? 'cs-left' : 'cs-right') : undefined}>{value}</em>{arrow(1, '›')}</div>
             </Focusable>
-          );
+          </Fragment>);
         })}
       </Focusable>
     </div>
@@ -86,23 +136,33 @@ export const CORE_SETTINGS_CSS = `
 .cs-t { width: 236px; flex: none; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
 .cs-h { font-size: 22px; font-weight: 700; margin: 2px 0 18px 14px; }
 .cs-h span, .cs-q span { display: block; font-size: 14px; font-weight: 400; color: rgba(255,255,255,0.7); margin-top: 5px; line-height: 1.35; }
-.cs-c { padding: 12px 14px; border-radius: 10px; font-size: 15px; font-weight: 600; color: rgba(255,255,255,0.7); cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
-.cs-on { background: rgba(255,255,255,0.14); color: #fff; }
+.cs-c { padding: 12px 14px; border-radius: 10px; font-size: 15px; font-weight: 600; color: rgba(255,255,255,0.88); background: rgba(255,255,255,0.07); cursor: pointer; transition: color 0.15s ease; }
+.cs-on { color: #fff; }
+.cs-tabs { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.cs-mark { position: absolute; left: 0; right: 0; border-radius: 10px; background: rgba(255,255,255,0.18); box-shadow: inset 4px 0 0 #8b74e8; pointer-events: none; transition: top 0.28s cubic-bezier(0.22,1,0.36,1), height 0.28s cubic-bezier(0.22,1,0.36,1); }
+.cs-k { display: flex; align-items: center; gap: 6px; margin: 12px 0 0 2px; font-size: 13px; color: rgba(255,255,255,0.75); } .cs-k > :nth-child(2) { margin-right: 4px; }
+.cs-s { flex: none; display: flex; align-items: center; gap: 14px; font-size: 14px; font-weight: 700; padding: 16px 4px 4px; } .cs-s:first-child { padding-top: 2px; }
+.cs-s::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.2); }
 /* The bottom fades out, so a row is scrolled clear of it. */
-.cs-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: none; padding: 4px 4px 40px; margin: -4px; scroll-padding: 8px 0 44px;
+.cs-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: none; padding: 4px 4px 40px; margin: -4px;
   -webkit-mask-image: linear-gradient(#000 91%, transparent); mask-image: linear-gradient(#000 91%, transparent); }
 .cs-l::-webkit-scrollbar { display: none; }
 .cs-r { min-height: 56px; box-sizing: border-box; padding: 0 20px; border-radius: 12px; background: rgba(255,255,255,0.11); display: flex; align-items: center; font-size: 16px; font-weight: 600; flex: none; cursor: pointer; outline: none;
-  transition: background 0.15s ease, box-shadow 0.15s ease; }
-.cs-first { margin-top: 14px; }
-.cs-hot { min-height: 76px; padding: 12px 20px; background: rgba(255,255,255,0.2); box-shadow: 0 0 0 2px #8b74e8, 0 0 16px rgba(139,116,232,0.45); }
+  transition: background 0.2s ease, box-shadow 0.2s ease, min-height 0.24s cubic-bezier(0.22,1,0.36,1), padding 0.24s cubic-bezier(0.22,1,0.36,1); }
+.cs-hot { min-height: 76px; padding: 12px 20px; background: rgba(255,255,255,0.2); box-shadow: 0 0 0 2px #8b74e8; }
 .cs-n { flex: 1; min-width: 0; padding-right: 20px; }
+.cs-i { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.24s cubic-bezier(0.22,1,0.36,1), opacity 0.15s ease; } .cs-i > div { min-height: 0; overflow: hidden; }
+.cs-hot .cs-i { grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.24s cubic-bezier(0.22,1,0.36,1), opacity 0.24s ease 0.06s; }
 .cs-n span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; font-size: 13.5px; font-weight: 400; line-height: 1.35; color: rgba(255,255,255,0.75); margin-top: 4px; }
 .cs-r i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #b7a6ff; margin-right: 14px; }
-.cs-v { display: flex; align-items: center; gap: 14px; max-width: 45%; color: rgba(255,255,255,0.75); font-weight: 500; }
+.cs-v { display: flex; align-items: center; max-width: 45%; transition: color 0.2s ease; color: rgba(255,255,255,0.75); font-weight: 500; }
 .cs-v em { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cs-hot .cs-v { color: #fff; font-weight: 600; } .cs-v b { font-size: 24px; line-height: 1; opacity: 0.8; margin-top: -3px; }
+.cs-right { animation: csRight 0.2s cubic-bezier(0.22,1,0.36,1); } .cs-left { animation: csLeft 0.2s cubic-bezier(0.22,1,0.36,1); }
+@keyframes csRight { from { opacity: 0; transform: translateX(12px); } } @keyframes csLeft { from { opacity: 0; transform: translateX(-12px); } }
+.cs-hot .cs-v { color: #fff; font-weight: 600; } .cs-v b { width: 0; opacity: 0; pointer-events: none; font-size: 24px; line-height: 1; margin-top: -3px; text-align: right; transition: width 0.24s cubic-bezier(0.22,1,0.36,1), opacity 0.2s ease; }
+.cs-v b:last-child { display: flex; justify-content: flex-end; } .cs-hot .cs-v b { width: 24px; opacity: 0.8; pointer-events: auto; } .cs-hot .cs-v b:first-child { text-align: left; }
 .cs-q { font-size: 22px; font-weight: 700; }
 .cs-ask { flex-direction: column; gap: 18px; } .cs-tiles { display: flex; gap: 14px; }
 .cs-tiles > .ig-tile-in { flex: 1; display: flex; } .cs-tiles .ig-choice { flex: 1; width: auto; }
+@media (prefers-reduced-motion: reduce) { .cs-mark, .cs-r, .cs-i, .cs-hot .cs-i, .cs-v b { transition: none; } .cs-right, .cs-left { animation: none; } }
 `;
