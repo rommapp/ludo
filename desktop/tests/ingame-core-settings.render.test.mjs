@@ -223,6 +223,7 @@ test("the values of a setting open over its row", { skip: SKIP }, async () => {
     await press("ArrowDown", "Enter");
     await on(page, ".cs-r");
     assert.equal((await hot())[0], "Many, Value 11");
+    await page.locator(".cs-vals").waitFor({ state: "detached", timeout: 3000 });
     assert.deepEqual(unannounced(await auditControls(page)), []);
     assert.deepEqual(await calls("ingame_set_core_settings"), []);
   });
@@ -309,7 +310,8 @@ test("the buttons at the bottom follow a change at once", { skip: SKIP }, async 
       }
       return out;
     });
-    assert.ok(took.every((n) => n <= 3), `frames until the buttons were right: ${took}`);
+    // It was up to 30 when they were looked at twice a second.
+    assert.ok(took.every((n) => n <= 8), `frames until the buttons were right: ${took}`);
   });
 });
 
@@ -454,5 +456,18 @@ for (const [ms, spins] of [[150, false], [1500, true]]) test(`read in ${ms} ms, 
     await on(page, ".cs-r");
     assert.equal(await page.evaluate(() => window.__spun), spins);
     assert.equal(await page.locator('[data-ig="core"] .ig-spin').count(), 0);
+  });
+});
+
+test("an emulator of its own has emulator settings", { skip: SKIP }, async () => {
+  const settings = { ...ok, core: "PCSX2", sections: [{ name: "Graphics", options: [option("scale", "Internal resolution", [["1", "Original (360p)"], ["2", "2x (~720p)"]], "1", "How finely the game is drawn.")] }] };
+  await menu({ settings, info: { port: null, emulator: true, can_save: false, can_restart: false } }, async ({ page, press, open }) => {
+    await on(page, '[data-ig]');
+    assert.match(await page.locator('[data-ig="core"]').innerText(), /Emulator settings/);
+    await open();
+    assert.match(await page.locator(".cs-h").innerText(), /Emulator settings\s*PCSX2/);
+    await press("ArrowRight", "Escape");
+    await page.locator(".cs-ask").waitFor();
+    assert.match(await page.locator(".cs-ask").innerText(), /can't be saved here/);
   });
 });

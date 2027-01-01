@@ -139,3 +139,78 @@ def test_offered_only_where_it_can_be_used(menu):
     menu.ra.get_available_cores = lambda: {'snes9x': '/c.so'}
     menu.m._again = None
     assert not menu.m._has_core_settings(s)
+
+
+# ── An emulator of its own ──────────────────────────────────────────────────
+
+@pytest.fixture
+def pcsx2(tmp_path, monkeypatch):
+    """PCSX2 plays, with its settings file in a home of its own."""
+    from romm_sync_engine import emulator_settings as es
+    monkeypatch.setenv('HOME', str(tmp_path))
+    ini = tmp_path / '.var/app/net.pcsx2.PCSX2/config/PCSX2/inis/PCSX2.ini'
+    monkeypatch.setattr(es.pcsx2_standalone, 'data_dir', lambda *_: ini.parent.parent)
+    ini.parent.mkdir(parents=True)
+    ini.write_text('[EmuCore/GS]\nupscale_multiplier = 1\n')
+    (ini.parent.parent / 'gamesettings').mkdir()
+    own = ini.parent.parent / 'gamesettings/SLUS-20312_ABCDEF12.ini'
+    own.write_text('[EmuCore/GS]\nupscale_multiplier = 2\n')
+    s = Session(tmp_path)
+    s.core, s.port, s.game_id, s.open = '', None, 'SLUS-20312 (ABCDEF12)', [1]
+    monkeypatch.setattr(es, 'processes', lambda kind: s.open)
+    gone = s.quit
+    s.quit = lambda: (s.open.clear(), gone())[1]
+    asked = []
+
+    def settings(platform, slug, game, content):
+        asked.append((platform, slug, game, content))
+        return es.EmulatorSettings('pcsx2', 'PCSX2', 'flatpak:net.pcsx2.PCSX2', game)
+    ra = SimpleNamespace(ingame_menu=True, ingame_combo=(), alive=False, settings=None,
+                         ingame_session=lambda *a: s, emulator_settings=settings)
+    ra.emulator_process_running = lambda: ra.alive
+    m = InGameMenu(SimpleNamespace(_retroarch=ra, _auto_sync=None,
+                                   _platform_slug_for=lambda g: 'ps2'), tmp_path / 'ingame')
+    m.launched({'rom_id': 40, 'name': 'A', 'title_id': 'SLUS-20312'}, '/roms/a.iso', None,
+               'PlayStation 2', AGAIN)
+    return SimpleNamespace(m=m, s=s, ra=ra, ini=ini, own=own, asked=asked)
+
+
+SCALE = 'EmuCore/GS/upscale_multiplier'
+
+
+@pytest.mark.asyncio
+async def test_an_emulators_settings(pcsx2):
+    assert pcsx2.m._has_core_settings(pcsx2.s)
+    r = await pcsx2.m.core_settings('fr')
+    assert r['success'] and r['core'] == 'PCSX2' and r['sections'][0]['name'] == 'Graphismes'
+    assert pcsx2.asked[-1] == \
+        ('PlayStation 2', 'ps2', 'SLUS-20312 (ABCDEF12)', '/roms/a.iso')
+    row = next(o for s in r['sections'] for o in s['options'] if o['key'] == SCALE)
+    assert (row['was'], row['default']) == ('2', '1')
+    r = await pcsx2.m.set_core_settings({SCALE: '3', 'made/up': '1'}, 'save')
+    assert r == {'success': True, 'saved': True, 'start': AGAIN}
+    assert pcsx2.s.did == ['save', 'quit']
+    assert pcsx2.ini.read_text() == pcsx2.own.read_text() == \
+        '[EmuCore/GS]\nupscale_multiplier = 3\n'
+    assert not pcsx2.m._pending
+
+
+@pytest.mark.asyncio
+async def test_an_open_emulator_keeps_its_file(pcsx2):
+    await pcsx2.m.set_core_settings({SCALE: '4'}, 'later')
+    row = next(o for s in (await pcsx2.m.core_settings())['sections']
+               for o in s['options'] if o['key'] == SCALE)
+    assert (row['was'], row['value']) == ('2', '4')
+    pcsx2.m.before_launch()
+    assert '= 1' in pcsx2.ini.read_text()
+    pcsx2.s.open.clear()
+    pcsx2.m.before_launch()         # a RetroArch core's would wait for RetroArch
+    assert '= 4' in pcsx2.ini.read_text() and '= 4' in pcsx2.own.read_text()
+    assert not pcsx2.m._pending
+
+
+def test_no_settings_for_an_emulator_ludo_knows_none_of(pcsx2):
+    pcsx2.ra.emulator_settings = lambda *a: None
+    assert not pcsx2.m._has_core_settings(pcsx2.s)
+    pcsx2.ra.emulator_settings = lambda *a: 1 / 0
+    assert not pcsx2.m._has_core_settings(pcsx2.s)

@@ -176,13 +176,16 @@ const EASE = 'cubic-bezier(0.22,1,0.36,1)';
 // The pictures behind are larger than their boxes: clip, as focus can scroll hidden.
 const CSS = `
 .romm-modal-collapse, .romm-modal-collapse > div { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
+/* Steam's own opening animation leaves a transform on its box, which would hold
+   ours inside it: nothing would be left of a full screen. */
+.romm-modal-collapse > div { animation: none !important; transform: none !important; }
 .ii-root { container-type: size; overflow: clip; background: #07070f; color: ${V2.fg}; font-family: ${V2.font}; animation: iiFade 0.25s ease-out; }
 @keyframes iiFade { from { opacity: 0; } to { opacity: 1; } }
 .ii-behind { position: absolute; inset: -80px; filter: blur(48px) brightness(0.5); }
 .ii-behind::after { content: ''; position: absolute; inset: 0; background: rgba(7,7,15,0.4); }
 .ii-behind > *, .ii-art > *, .ii-cover > *, .ii-behind img, .ii-art img, .ii-cover img { width: 100% !important; height: 100% !important; aspect-ratio: auto !important; }
 .ii-behind span, .ii-art span, .ii-cover span { display: none; }
-.ii-page { position: absolute; inset: 0; font-size: clamp(9px, min(1.25cqw, 2.1cqh), 30px); display: flex; flex-direction: column; align-items: center; justify-content: center; padding-top: 5em; box-sizing: border-box; }
+.ii-page { position: absolute; inset: var(--basicui-header-height, 0px) 0 0; font-size: clamp(9px, min(1.25cqw, 2.1cqh), 30px); display: flex; flex-direction: column; align-items: center; justify-content: center; padding-top: 5em; box-sizing: border-box; }
 .ii-game { position: absolute; left: 3em; top: 2.5em; right: 3em; display: flex; align-items: center; gap: 0.9em; }
 .ii-game .ii-cover { width: 3.25em; height: 3.25em; } .ii-game .ii-name { font-size: 1.2em; } .ii-game .ii-sub { font-size: 0.82em; }
 .ii-cover { flex: none; border-radius: 0.4em; overflow: hidden; }

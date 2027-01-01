@@ -68,6 +68,27 @@ def test_every_emulators_saves_are_waited_for():
              retrodeck_rpcs3.data_dir) = was
 
 
+def test_an_emulators_settings_are_for_the_one_that_plays():
+    with tempfile.TemporaryDirectory() as d:
+        ra = retroarch(Path(d))
+        ra.standalone_emulator_status = lambda *a: {
+            'key': 'rpcs3', 'name': 'RPCS3', 'executable': '/x/rpcs3', 'installed': True}
+        asked, was = [], sync_core.title_ids.title_id_from_rom
+        sync_core.title_ids.title_id_from_rom = lambda path, platform=None: \
+            asked.append((path, platform)) or 'BLUS31426'
+        try:
+            ra.launched_emulator = ('rpcs3', 1)
+            s = ra.emulator_settings('PlayStation 3', 'ps3', '', '/roms/a.iso')
+            assert (s.key, s.name, s.game) == ('rpcs3', 'RPCS3', 'BLUS31426')
+            assert asked == [('/roms/a.iso', 'ps3')]
+            assert ra.emulator_settings('PlayStation 3', 'ps3', 'X', '/roms/a.iso').game == 'X'
+            for other in (None, ('', 1), ('dolphin', 1)):   # a core, or another one
+                ra.launched_emulator = other
+                assert ra.emulator_settings('PlayStation 3', 'ps3') is None
+        finally:
+            sync_core.title_ids.title_id_from_rom = was
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_') and callable(fn):

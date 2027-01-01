@@ -11850,6 +11850,22 @@ class RetroArchInterface(_SwitchAddOns):
             quit_twice=self._retroarch_cfg_value('quit_press_twice') != 'false',
             can_save=self._core_saves_states(core_name))
 
+    def emulator_settings(self, platform_name, platform_slug=None, game='', content=''):
+        """The settings of the emulator of its own that plays this platform
+        (emulator_settings.EmulatorSettings), or None. `game`: the id it knows
+        the game by; read from the game, `content`, without one."""
+        from . import emulator_settings
+        if self.launched_emulator is None or not self.launched_emulator[0]:
+            return None
+        status = self.standalone_emulator_status(platform_name, platform_slug)
+        if status.get('key') != self.launched_emulator[0] or not status.get('executable'):
+            return None
+        if not game and content:
+            game = xenia.title_id(content) if status['key'] == 'xenia' else \
+                title_ids.title_id_from_rom(content, platform=platform_slug)
+        return emulator_settings.EmulatorSettings(
+            status['key'], status['name'], status['executable'], game or '', self.settings)
+
     def _core_saves_states(self, core_name):
         """Will RetroArch save states with this core? It goes by the core's
         .info file (the one `_info_dir_override` has it read), and refuses

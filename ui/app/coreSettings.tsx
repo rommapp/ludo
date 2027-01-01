@@ -137,8 +137,8 @@ export function CoreChanges({ options, chosen }: { options: CoreSetting[]; chose
 }
 
 /** `count`: how many differ from what the game runs with. */
-export function CoreSettingsList({ settings, chosen, count, onChoose, onApply, onBack, focusRef }: {
-  settings: CoreSettings; chosen: Record<string, string>; count: number;
+export function CoreSettingsList({ emulator, settings, chosen, count, onChoose, onApply, onBack, focusRef }: {
+  emulator?: boolean; settings: CoreSettings; chosen: Record<string, string>; count: number;
   onChoose: (values: Record<string, string>) => void; onApply: () => void; onBack: () => void; focusRef: (id: string) => (el: any) => void;
 }) {
   const sections = settings.sections ?? [];
@@ -234,7 +234,7 @@ export function CoreSettingsList({ settings, chosen, count, onChoose, onApply, o
   return (
     <div className={`ig-sec cs${values && !values.out ? ' cs-dim' : ''}`} ref={whole}>
       <div className="cs-t">
-        <div className="cs-h">{t('ingame.coreSettings')}<span>{settings.core}</span></div>
+        <div className="cs-h">{t(emulator ? 'ingame.emulatorSettings' : 'ingame.coreSettings')}<span>{settings.core}</span></div>
         {sections.length > 1 && <div className="cs-tabs">
           {mark && <div className="cs-mark" style={mark} />}
           {sections.map((s, si) => (
