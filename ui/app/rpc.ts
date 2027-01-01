@@ -346,6 +346,8 @@ export type CoreSetting = {
   key: string; name: string; info: string; values: { value: string; label: string }[];
   /** What the game runs with, and what is chosen for its next start. */
   was: string; value: string;
+  /** How the core came. */
+  default: string;
 };
 export type CoreSettings = { success: boolean; core?: string; sections?: { name: string; options: CoreSetting[] }[] };
 type Done = { success: boolean };

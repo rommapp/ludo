@@ -332,7 +332,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
 
   function back() {
     if (busy.current) return;
-    if (sec === 'core') { void coreDone(); return; }
+    if (sec === 'core') { coreLeave(); return; }
     if (sec === 'ask') { setSec('core'); later(() => focusOn('coreAt'), 30); return; }
     if (sec) { const s = sec; focusOn(s); setSec(null); return; }
     void toGame();
@@ -364,8 +364,14 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     later(() => focusOn('core0'), 30);
   }
 
-  async function coreDone() {
-    if (edited && count) { setSec('ask'); later(() => focusOn('ask0'), 30); return; }
+  // Left as it was when the list was opened.
+  function coreLeave() {
+    setChosen(Object.fromEntries(options.map((o) => [o.key, o.value])));
+    focusOn('core'); setSec(null);
+  }
+
+  async function coreApply() {
+    if (count) { setSec('ask'); later(() => focusOn('ask0'), 30); return; }
     focusOn('core'); setSec(null);
     // All put back to what the game runs with: nothing is left to wait for.
     if (edited) try { await ingameSetCoreSettings({}, 'later', getLocale()); } catch { /* asked again at the next change */ }
@@ -506,7 +512,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     <Button key={id} id={id} icon={icon} label={label} order={order} cancelHint={quit} focusRef={ref(id)}
       onPress={() => {
         // What was changed in the core's settings is asked about first.
-        if (sec === 'core' && edited) back();
+        if (sec === 'core' && edited) void coreApply();
         else if (sec === 'ask') { if (id === 'core') back(); }
         else onPress();
       }} onBack={back} {...extra} />
@@ -587,8 +593,8 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             </Focusable>
           )}
           {sec === 'core' && core && (
-            <CoreSettingsList settings={core} chosen={chosen} onDone={back} focusRef={ref}
-              onChoose={(key, value) => setChosen((c) => ({ ...c, [key]: value }))} />
+            <CoreSettingsList settings={core} chosen={chosen} count={count} edited={edited} onBack={back} onApply={() => { void coreApply(); }} focusRef={ref}
+              onChoose={(values) => setChosen((c) => ({ ...c, ...values }))} />
           )}
           {sec === 'ask' && (
             <div className="ig-sec cs-ask">
@@ -665,7 +671,7 @@ function Backdrop({ picture, bare, deep, whole }: { picture: string | null; bare
       <div className="ig-fill" style={{
         // Right over the game nothing can be blurred, and Gaming Mode mixes the
         // two in linear light, where the same black dims much less.
-        background: whole ? `rgba(7,7,15,${bare && !picture ? 0.88 : 0.62})` : bare && !picture ? (deep
+        background: whole ? `rgba(7,7,15,${bare && !picture ? 0.88 : 0.76})` : bare && !picture ? (deep
           ? 'linear-gradient(180deg, rgba(7,7,15,0.4) 0%, rgba(7,7,15,0.88) 45%, rgba(7,7,15,0.98) 100%)'
           : 'linear-gradient(180deg, rgba(7,7,15,0.15) 0%, rgba(7,7,15,0.2) 40%, rgba(7,7,15,0.9) 66%, rgba(7,7,15,0.97) 100%)')
           : deep

@@ -82,13 +82,15 @@ export function registerActions(el: HTMLElement, get: () => ActionDescs) {
 // taking the first ancestor that supplies each slot.
 export function computeLegend(target: HTMLElement | null): Legend {
   const out: Legend = {};
-  let anyActivatable = false;
+  let anyActivatable = false, okHidden = false;
   let node: HTMLElement | null = target;
   while (node) {
     const get = actionRegistry.get(node);
     if (get) {
       const d = get();
-      if (out.ok == null && d.ok) out.ok = d.ok;
+      // null, not just left out: pressing it does nothing right now.
+      if (out.ok == null && d.ok === null) okHidden = true;
+      if (!okHidden && out.ok == null && d.ok) out.ok = d.ok;
       if (out.secondary == null && d.secondary) out.secondary = d.secondary;
       if (out.options == null && d.options) out.options = d.options;
       if (out.cancel == null && (d.cancel || d.canCancel)) out.cancel = d.cancel || t("common.back");
@@ -98,7 +100,7 @@ export function computeLegend(target: HTMLElement | null): Legend {
     }
     node = node.parentElement;
   }
-  if (out.ok == null && anyActivatable) out.ok = t("footer.select");
+  if (!okHidden && out.ok == null && anyActivatable) out.ok = t("footer.select");
   return out;
 }
 
