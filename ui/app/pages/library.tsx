@@ -15,7 +15,7 @@ import { FaBookmark, FaCheck, FaChevronRight, FaDownload, FaEllipsisH, FaExclama
 import { LibView, NavId, libBack, libNavigate, navExitPlugin, pushLibView, setLibViewHooks } from "../nav";
 import { _groupsCache, _libGamesCache, libCacheFindGame, getHomeCache, getLibGameHolder, getLibGroupHolder, getLibGroupsHolder, getLibLastTab, libCacheSet, libCacheSetDownloaded, persistGroupsCache, persistHomeCache, setHomeCache, setLibGameHolder, setLibGameOrigin, setLibGroupHolder, setLibGroupsHolder, setLibLastTab, _focusedPlatformSubs, _focusedPlatform, libCacheDelete, getGridDownloadedOnly, setGridDownloadedOnly, GridLangFilter, getGridLanguageFilter, setGridLanguageFilter, getPrefLang, setPrefLang} from "../libcache";
 import { gameLanguage } from "../versionOrder";
-import { useOffline, useServiceStatus, StaleInfo, _STALE_CHECK_MS, _STALE_RANK, _setStale, _staleInfo, _staleSubs, _clearStale, lastStaleCheck, markStaleChecked, askStaleAgain} from "../status";
+import { useOffline, useServiceStatus, StaleInfo, _STALE_CHECK_MS, _STALE_RANK, _setStale, _staleInfo, _staleSubs, _clearStale, lastStaleCheck, markStaleChecked, askStaleAgain, behindGame} from "../status";
 import { _broadcastLibRefresh, _libRefreshListeners } from "../events";
 import { openRecapNext } from "./recap";
 import { GameCover } from "../media";
@@ -106,8 +106,9 @@ function GroupGridSkeleton() {
   );
 }
 
-// Apply what the check found. This is the expensive half, and the only path
-// that reaches it is a person pressing Update.
+// Apply what the check found: on a press of Update, or `quiet`ly by itself with
+// automatic updates on. Quiet leaves the telling to the backend's own notice of
+// what came and went, and a failure to the banner.
 
 // Windowed mount for a long Home row: first ROW_FIRST tiles, growing by
 // ROW_CHUNK whenever focus lands within ROW_AHEAD of the last mounted tile.
@@ -125,9 +126,12 @@ function useRowWindow(len: number) {
   return { n: Math.min(n, len), onFocus, onNearEnd };
 }
 
-export async function _applyStaleUpdate(): Promise<boolean> {
+export async function _applyStaleUpdate(quiet = false): Promise<boolean> {
   try {
     const res = await refreshFromRomm(false);
+    // Another refresh is at it: see afterwards whether anything is left.
+    if (quiet && res?.busy) { askStaleAgain(); return true; }
+    if (quiet && !res?.success) return false;
     if (res?.busy) {
       toaster.toast({ title: t('lib.alreadyRefreshing'), body: t('lib.fetchInProgress') });
       return false;
@@ -146,10 +150,10 @@ export async function _applyStaleUpdate(): Promise<boolean> {
     delete _groupsCache['platform'];
     delete _groupsCache['collection'];
     _broadcastLibRefresh();
-    toaster.toast({ title: t('lib.updated'), body: res.message || t('lib.syncedWithRomm') });
+    if (!quiet) toaster.toast({ title: t('lib.updated'), body: res.message || t('lib.syncedWithRomm') });
     return true;
   } catch (e) {
-    toaster.toast({ title: t('lib.updateFailed'), body: String(e) });
+    if (!quiet) toaster.toast({ title: t('lib.updateFailed'), body: String(e) });
     return false;
   }
 }
@@ -168,6 +172,8 @@ export async function _maybeCheckStale(svcStatus: any) {
   // Already announced and not yet acted on. Re-asking would only redraw the
   // same banner, and the numbers it shows came from the same source.
   if (_staleInfo) return;
+  // Nobody is looking at the library, and an online game wants the network.
+  if (behindGame()) return;
   const now = Date.now();
   // A scan that just finished in RomM is the one reason to look before the
   // throttle comes round: it is when the library is most likely to have moved.
@@ -182,7 +188,7 @@ export async function _maybeCheckStale(svcStatus: any) {
     const res = await checkLibraryStale();
     // The library is being updated right now: not an answer, so the next tick asks.
     if (res?.busy) askStaleAgain();
-    else if (res?.stale) {
+    else if (res?.stale && !(res.auto && await _applyStaleUpdate(true))) {
       _setStale({ added: res.added || 0, removed: res.removed || 0,
         platforms: res.platforms || [] });
     }

@@ -15,6 +15,7 @@ def backend():
     b = LudoBackend.__new__(LudoBackend)
     b._library_busy, b._library_progress = False, None
     b._library_platform_totals = {1: 5}
+    b._library_auto_update, b._defer_library_fetch = lambda: True, False
     b._disabled_platforms = lambda: set()
     b._platform_row_disabled = lambda p, disabled: False
     b.during = lambda: None
@@ -30,6 +31,14 @@ async def test_a_change_is_told(backend):
     res = await backend.check_library_stale()
     assert (res['stale'], res['added'], res['platforms']) == (True, 9, ['Nintendo DS'])
     assert 'busy' not in res
+
+
+async def test_by_itself_only_when_it_may(backend):
+    assert (await backend.check_library_stale())['auto']
+    backend._defer_library_fetch = True         # the wizard isn't done choosing
+    assert not (await backend.check_library_stale())['auto']
+    backend._defer_library_fetch, backend._library_auto_update = False, lambda: False
+    assert not (await backend.check_library_stale())['auto']
 
 
 async def test_not_while_connecting(backend):
