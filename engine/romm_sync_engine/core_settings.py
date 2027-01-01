@@ -252,13 +252,14 @@ def listing(found, current, pending=None):
         known = [v for v, _ in o['values']]
         # RetroArch falls back to the default for a value the core dropped.
         was = current.get(o['key'])
-        was = was if was in known else o['default'] if o['default'] in known else known[0]
+        default = o['default'] if o['default'] in known else known[0]
+        was = was if was in known else default
         now = pending.get(o['key'])
         section = o['category'] if o['category'] in names else ''
         sections.setdefault(section, []).append({
             'key': o['key'], 'name': o['name'] or o['key'], 'info': o['info'],
             'values': [{'value': v, 'label': label} for v, label in o['values']],
-            'was': was, 'value': now if now in known else was})
+            'was': was, 'value': now if now in known else was, 'default': default})
     return [{'name': names.get(k, ''), 'options': v} for k, v in sections.items()]
 
 

@@ -66,6 +66,7 @@ def test_what_is_shown(root):
     got = cs.listing(found, {'a': 'dropped', 'b': '1'}, {'b': '0', 'c': 'bad'})
     assert [(s['name'], [(o['key'], o['was'], o['value']) for o in s['options']]) for s in got] == [
         ('', [('a', '0', '0'), ('c', '0', '0')]), ('Video', [('b', '1', '0')])]
+    assert cs.listing({'options': [option('a', default='gone')]}, {})[0]['options'][0]['default'] == '0'
 
 
 def test_put_off_until_written(root):
