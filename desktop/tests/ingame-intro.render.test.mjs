@@ -19,7 +19,7 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
   after(async () => { await browser?.close(); });
 
   // On the game's page, as a start from its Steam shortcut leaves it.
-  async function onPage({ buttons = ["l3", "r3"], can_save = true, pad = true, tile = false, viewport }, run) {
+  async function onPage({ id, buttons = ["l3", "r3"], can_save = true, pad = true, tile = false, viewport }, run) {
     const srv = await startServer({ fixtures: { ...POPULATED_FIXTURES } });
     const be = { calls: [], seen: false, buttons, launched: 0, asked: 0 };
     const game = { rom_id: 42, name: "Home Alone", platform: "SNES", platform_slug: "snes", is_downloaded: true, has_cover: true, file_name: "a.sfc" };
@@ -34,13 +34,14 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
     };
     const wrapped = { newPage: async (o) => {
       const page = await browser.newPage(viewport ? { ...o, viewport } : o);
-      await page.addInitScript(({ pad, tile }) => {
+      await page.addInitScript(({ pad, tile, id }) => {
+        if (id) window.__rommNativePads = () => [id];
         const off = () => () => {};
         if (pad) localStorage.setItem("romm.lastPadFamily", "xbox"); else localStorage.removeItem("romm.lastPadFamily");
         window.__rommDesktop = { ...(window.__rommDesktop || {}),
           takeLaunch: () => (tile ? null : { romId: 42, closeAfter: false }), onLaunch: off,
           ingame: { onCombo: off, onTick: off, show() {}, hide() {}, back() {}, setButtons() {}, capture: off } };
-      }, { pad, tile });
+      }, { pad, tile, id });
       await page.route("**/api/*", (route) => {
         const rpc = new URL(route.request().url()).pathname.split("/").pop();
         if (!reply[rpc]) return route.fallback();
@@ -111,6 +112,21 @@ describe("how the in-game menu is opened", { skip: SKIP }, () => {
     await page.keyboard.press("Enter");
     await until("the game", () => be.launched === 1);
     assert.equal(be.seen, true);
+  }));
+
+  // X is at the top of the makers' own pads for Linux, which is what is listened to.
+  for (const [kind, id, x, says] of [
+    ["xbox", "Xbox Wireless Controller (Vendor: 045e Product: 0b13)", "w", "L1 + X"],
+    ["ps5", "DualSense Wireless Controller (Vendor: 054c Product: 0ce6)", "n", "L1 + △"],
+    ["ps4", "Sony Interactive Entertainment Wireless Controller (Vendor: 054c Product: 09cc)", "n", "L1 + △"],
+    ["switch", "Nintendo Switch Pro Controller (Vendor: 057e Product: 2009)", "n", "L1 + X"],
+    ["deck", "Valve Software Steam Controller (Vendor: 28de Product: 1205)", "w", "L1 + X"],
+    ["xbox", "Some Gamepad (Vendor: 0810 Product: 0001)", "w", "L1 + X"],
+  ]) test(`the controller in use is drawn: ${id.split(" (")[0]}`, () => onPage({ id, buttons: ["l1", "x"] }, async ({ page, play }) => {
+    await play.click();
+    await title(page, `Hold ${says} to open the menu`).waitFor();
+    assert.equal(await page.locator(".ii-pad").getAttribute("data-pad"), kind);
+    assert.deepEqual(await page.locator("[data-lit]").evaluateAll((e) => e.map((n) => [n.dataset.lit, n.dataset.b]).sort()), [["l1", "l1"], ["x", x]]);
   }));
 
   test("other buttons are lit and named, also when changed there", () => onPage({ buttons: ["l1", "r1", "y"] }, async ({ page, be, until, play }) => {

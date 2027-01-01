@@ -3,8 +3,8 @@
 //
 // Back leaves the game unstarted and the screen for the next time; only Start
 // game is having seen it. A start from Steam doesn't come through here.
-import { useEffect, useRef, useState } from "react";
-import { host, Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { host, Focusable, GamepadButton, ModalRoot, showModal, type HostPad } from "@ludo/host";
 import { FaFolderOpen, FaPlay, FaRedoAlt, FaRegSave, FaSignOutAlt } from "react-icons/fa";
 import { peekDetail, storeDetail } from "./detailcache";
 import { V2_FOCUS_STYLE } from "./focus";
@@ -12,6 +12,7 @@ import { t } from "./i18n";
 import { MenuButtonsModal, STICKS, buttonsText, sameButtons, saveMenuButtons } from "./ingameButtons";
 import { MODAL_SCRIM_INSET } from "./kit";
 import { GameCover, ScreenshotArt } from "./media";
+import type { PadArt } from "./padArt";
 import { getGameDetail, ingameIntro, ingameIntroSeen, type InGameIntro } from "./rpc";
 import { _forceGamepadFocus } from "./shell";
 import { V2 } from "./theme";
@@ -30,8 +31,10 @@ export async function introBeforeLaunch(romId: number, name: string, siblingRomI
     if (host.launcher.available && !await host.launcher.hasTile()) return true;
     const info = await ingameIntro(romId, siblingRomId);
     if (!info?.show) return true;
+    const [pad = { kind: 'xbox', faces: 'sewn' }, { PAD_ART }] = await Promise.all([host.ingame.pad?.(), import('./padArt')]);
+    const drawn: Drawn = { pad, art: PAD_ART[pad.kind] };
     const start = await new Promise<boolean>((resolve) => {
-      showModal(<IntroModal romId={romId} name={name} info={info} onAnswer={resolve} />);
+      showModal(<IntroModal romId={romId} name={name} info={info} drawn={drawn} onAnswer={resolve} />);
     });
     if (start) await ingameIntroSeen();
     return start;
@@ -40,36 +43,37 @@ export async function introBeforeLaunch(romId: number, name: string, siblingRomI
 
 // ── The controller ──────────────────────────────────────────────────────────
 
-const LINE = 'rgba(255,255,255,0.34)', BODY = 'rgba(255,255,255,0.05)';
-const ROUND: Record<string, [number, number, number]> = {
-  l3: [120, 102, 29], r3: [286, 165, 29], y: [340, 76, 12.5], a: [340, 128, 12.5], x: [314, 102, 12.5], b: [366, 102, 12.5],
+// The drawings are a good part of the app's size: only read for this.
+type Drawn = { pad: HostPad; art: PadArt };
+// What is printed on the face buttons, by side.
+const PRINTED: Record<string, Record<string, string>> = {
+  ps: { s: '✕', e: '○', w: '□', n: '△' }, switch: { s: 'B', e: 'A', w: 'Y', n: 'X' }, xbox: { s: 'A', e: 'B', w: 'X', n: 'Y' },
 };
-const SHOULDER: Record<string, [string, number, number]> = {
-  l2: ['M112 24 Q114 2 138 2 L152 2 Q166 3 168 24 Z', 140, 18], r2: ['M348 24 Q346 2 322 2 L308 2 Q294 3 292 24 Z', 320, 18],
-  l1: ['M92 48 Q94 26 122 25 L160 25 Q174 26 177 44 Q134 34 92 48 Z', 136, 38], r1: ['M368 48 Q366 26 338 25 L300 25 Q286 26 283 44 Q326 34 368 48 Z', 324, 38],
-};
+// As wide as they look equally large, in em.
+const WIDE: Record<HostPad['kind'], number> = { xbox: 28, ps5: 29.4, ps4: 29.4, switch: 26, deck: 32 };
+const sideOf = (pad: HostPad, button: string) => pad.faces['abxy'.indexOf(button)];
 
-function Pad({ lit }: { lit: string[] }) {
-  const text = (x: number, y: number, size: number, s: string) =>
-    <text x={x} y={y} textAnchor="middle" fontSize={size} fontWeight={700} fill="#fff">{s}</text>;
-  const part = (id: string, x: number, y: number, shape: any) => (
-    <g key={id} data-lit={lit.includes(id) ? id : undefined} className={lit.includes(id) ? 'ii-lit' : undefined}
-      style={{ transformOrigin: `${x}px ${y}px` }}>{shape}</g>
-  );
+function Pad({ lit, drawn: { pad, art } }: { lit: string[]; drawn: Drawn }) {
+  const html = useMemo(() => art.art.replace(/<[^>]* data-b="(\w+)"[^>]*>/g, (tag, at) => {
+    const name = lit.find((b) => (b.length === 1 ? sideOf(pad, b) : b) === at);
+    return name ? tag.replace(/^<\w+/, `$& data-lit="${name}"`) : tag;
+  }), [art, pad, lit.join()]);
+  const stick = (id: string) => {
+    const [x, y, r, bx = x, by = y, br = r * 1.3] = art.at[id];
+    return (
+      <g key={id} data-lit={id}>
+        <circle className="ii-halo" cx={bx} cy={by} r={br} />
+        <g className="ii-press" style={{ transformOrigin: `${x}px ${y}px` }}>
+          <circle className="ii-cap" cx={x} cy={y} r={r} strokeWidth={r * 0.07} />
+          <text x={x} y={y + r * 0.23} textAnchor="middle" fontSize={r * 0.66} fontWeight={700} fill="#fff">{id.toUpperCase()}</text>
+        </g>
+      </g>
+    );
+  };
   return (
-    <svg className="ii-pad" viewBox="0 0 460 300" fill={BODY} stroke={LINE} strokeWidth={2.2} strokeLinejoin="round" aria-hidden="true">
-      {Object.entries(SHOULDER).map(([id, [d, x, y]]) => part(id, x, y, <>
-        <path className="ii-key" d={d} /><g stroke="none">{lit.includes(id) && text(x, y, 13, id.toUpperCase())}</g></>))}
-      <path d="M120 48 C150 42 172 46 190 52 L270 52 C288 46 310 42 340 48 C384 56 402 88 416 132 C430 178 442 226 432 258 C424 288 392 294 370 272 C350 250 336 226 312 220 L148 220 C124 226 110 250 90 272 C68 294 36 288 28 258 C18 226 30 178 44 132 C58 88 76 56 120 48 Z" />
-      <path d="M164 143 h16 v14 h14 v16 h-14 v14 h-16 v-14 h-14 v-16 h14z" />
-      {Object.entries(ROUND).map(([id, [x, y, r]]) => part(id, x, y, <>
-        {lit.includes(id) && <circle className="ii-halo" cx={x} cy={y} r={r + 7} fill="none" strokeWidth={r > 20 ? 8 : 5} />}
-        <circle className="ii-key" cx={x} cy={y} r={r} />
-        <g stroke="none">{lit.includes(id) && text(x, y + (r > 20 ? 6 : 5), r > 20 ? 17 : 13, id.toUpperCase())}</g></>))}
-      {([['select', 206, 'Select'], ['start', 254, 'Start']] as const).map(([id, x, name]) => part(id, x, 95, <>
-        {lit.includes(id) && <rect className="ii-halo" x={x - 17} y={83} width={34} height={24} rx={12} fill="none" strokeWidth={5} />}
-        <rect className="ii-key" x={x - 11} y={89} width={22} height={12} rx={6} />
-        <g stroke="none">{lit.includes(id) && text(x, 74, 12, name)}</g></>))}
+    <svg className="ii-pad" data-pad={pad.kind} viewBox={art.box.join(' ')} style={{ width: `${WIDE[pad.kind]}em` }} aria-hidden="true">
+      <g dangerouslySetInnerHTML={{ __html: html }} />
+      {lit.filter((b) => b === 'l3' || b === 'r3').map(stick)}
     </svg>
   );
 }
@@ -125,8 +129,8 @@ function Action({ icon, label, main, focusRef, onPress }: { icon?: any; label: s
   );
 }
 
-function IntroModal({ romId, name, info, onAnswer, closeModal }: {
-  romId: number; name: string; info: InGameIntro; onAnswer: (start: boolean) => void; closeModal?: () => void;
+function IntroModal({ romId, name, info, drawn, onAnswer, closeModal }: {
+  romId: number; name: string; info: InGameIntro; drawn: Drawn; onAnswer: (start: boolean) => void; closeModal?: () => void;
 }) {
   const [buttons, setButtons] = useState(info.buttons ?? STICKS);
   const start = useRef<any>(null);
@@ -136,8 +140,11 @@ function IntroModal({ romId, name, info, onAnswer, closeModal }: {
   const change = () => showModal(<MenuButtonsModal chosen={buttons}
     onPick={(b) => { void saveMenuButtons(b, buttons).then(setButtons); }} />);
   const on = buttons.length > 0;
+  // By what is printed on this controller, as the drawing has it.
+  const face = PRINTED[drawn.pad.kind.startsWith('ps') ? 'ps' : drawn.pad.kind] ?? PRINTED.xbox;
+  const printed = Object.fromEntries([...'abxy'].map((b) => [b, face[sideOf(drawn.pad, b)]]));
   const says = !on ? t('ingameIntro.off') : sameButtons(buttons, STICKS) ? t('ingameIntro.sticks')
-    : t('ingameIntro.buttons', { buttons: buttonsText(buttons) });
+    : t('ingameIntro.buttons', { buttons: buttonsText(buttons, printed) });
   return (
     <ModalRoot aria-label={says} bHideCloseIcon onCancel={back} onEscKeypress={back}
       className="romm-modal-collapse" modalClassName="romm-modal-collapse">
@@ -150,7 +157,7 @@ function IntroModal({ romId, name, info, onAnswer, closeModal }: {
           <div className="ii-game"><div className="ii-cover"><GameCover romId={romId} hasCover radius="0px" /></div>
             <div style={{ minWidth: 0 }}><div className="ii-name">{name}</div><div className="ii-sub">{t('ingameIntro.title')}</div></div></div>
           {/* Keyed, so both start over together for other buttons. */}
-          <div className="ii-both" key={buttons.join()}><Pad lit={buttons} /><Preview romId={romId} name={name} info={info} open={on} /></div>
+          <div className="ii-both" key={buttons.join()}><Pad lit={buttons} drawn={drawn} /><Preview romId={romId} name={name} info={info} open={on} /></div>
           <div className="ii-says" role="status">{says}</div>
           <div className="ii-does">{!on ? t('ingameIntro.offHint') : t(info.can_save ? 'ingameIntro.does' : 'ingameIntro.doesNoSave')}</div>
           <Focusable noFocusRing flow-children="horizontal" className="ii-acts">
@@ -182,11 +189,13 @@ const CSS = `
 .ii-name { font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ii-sub { color: ${V2.fg2}; margin-top: 0.15em; }
 .ii-both { display: flex; align-items: center; gap: 4em; }
-.ii-pad { width: 26.9em; height: auto; font-family: ${V2.font}; overflow: visible; }
-.ii-lit { animation: iiPress 5s ease infinite; } .ii-lit .ii-key { animation: iiKey 5s ease infinite; }
-.ii-halo { stroke: ${V2.brand}; stroke-opacity: 0.4; animation: iiShow 5s ease infinite; }
+.ii-pad { flex: none; height: auto; font-family: ${V2.font}; overflow: visible; }
+.ii-press { animation: iiPress 5s ease infinite; } .ii-cap { animation: iiCap 5s ease infinite; }
+.ii-pad [data-lit] .c, .ii-pad .c[data-lit] { animation: iiKey 5s ease infinite; } .ii-pad [data-lit] .s { fill: #fff; }
+.ii-halo { fill: ${V2.brand}; fill-opacity: 0.5; animation: iiShow 5s ease infinite; }
 @keyframes iiPress { 0%, 12% { transform: none; } 19%, 86% { transform: scale(0.93); } 93%, 100% { transform: none; } }
-@keyframes iiKey { 0%, 12% { fill: #3a3552; stroke: #6a5fa0; } 19%, 86% { fill: ${V2.brand}; stroke: #b7a6ff; } 93%, 100% { fill: #3a3552; stroke: #6a5fa0; } }
+@keyframes iiKey { 0%, 12% { fill: #4a4370; } 19%, 86% { fill: ${V2.brand}; } 93%, 100% { fill: #4a4370; } }
+@keyframes iiCap { 0%, 12% { fill: #4a4370; stroke: #6a5fa0; } 19%, 86% { fill: ${V2.brand}; stroke: #b7a6ff; } 93%, 100% { fill: #4a4370; stroke: #6a5fa0; } }
 @keyframes iiShow { 0%, 12% { opacity: 0; } 20%, 86% { opacity: 1; } 93%, 100% { opacity: 0; } }
 .ii-screen { position: relative; width: 33em; aspect-ratio: 16/9; border-radius: 0.75em; overflow: clip; background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,0.16), 0 18px 50px rgba(0,0,0,0.5); }
 .ii-art, .ii-shot { position: absolute; inset: 0; } .ii-shot { transition: opacity 0.3s ease; }
@@ -213,6 +222,7 @@ const CSS = `
 .ii-act.ii-hot { background: rgba(255,255,255,0.2); box-shadow: 0 0 0 2px ${V2.brand}, 0 0 16px rgba(139,116,232,0.45); }
 .ii-act.ii-go { background: #fff; color: #111117; font-weight: 700; padding: 0 1.9em; } .ii-act.ii-go.ii-hot { background: #e6e6e6; }
 @media (prefers-reduced-motion: reduce) {
-  .ii-root, .ii-lit, .ii-halo, .ii-dim, .ii-menu { animation: none; } .ii-lit .ii-key { animation: none; fill: ${V2.brand}; stroke: #b7a6ff; }
+  .ii-root, .ii-press, .ii-halo, .ii-dim, .ii-menu { animation: none; } .ii-cap { animation: none; fill: ${V2.brand}; stroke: #b7a6ff; }
+  .ii-pad [data-lit] .c, .ii-pad .c[data-lit] { animation: none; fill: ${V2.brand}; }
 }
 `;

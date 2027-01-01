@@ -102,7 +102,9 @@ handles, its known limitations, and what's worth reporting.
 
 [GPL-3.0](LICENSE). Ludo bundles third-party binaries — `libsigil.so` (MPL-2.0)
 and `7zz` (7-Zip License) — each documented, with source and hashes, in the
-`bin/README.md` beside it.
+`bin/README.md` beside it. The controller drawings are from
+[Gamepad-Asset-Pack](https://github.com/AL2009man/Gamepad-Asset-Pack) by Al. Lopez
+([MIT](ui/app/padArt.LICENSE)).
 
 ## Trademarks
 

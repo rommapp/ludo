@@ -299,6 +299,14 @@ export type HostEvents = {
   subscribe(fn: (topic: string) => void): () => void;
 };
 
+/** The controller in use, as far as a drawing of it goes. */
+export type HostPad = {
+  kind: 'xbox' | 'ps5' | 'ps4' | 'switch' | 'deck';
+  /** Where the buttons named a, b, x and y by the in-game menu are on it, in
+   *  that order: s, e, w or n. */
+  faces: string;
+};
+
 /**
  * Putting Ludo in front of a running game, for the in-game menu.
  */
@@ -319,6 +327,8 @@ export type HostInGame = {
    *  controller, and nothing they do reaches the UI. Returns stop. Undefined
    *  where the UI's own button events have to do, named by `buttonName`. */
   capture?(cb: (held: string[]) => void): () => void;
+  /** The controller to draw. Undefined when nothing is known of it. */
+  pad?(): HostPad | undefined | Promise<HostPad | undefined>;
   /** The name of a GamepadButton, for those a combination can have. */
   buttonName?(button: number): string | undefined;
   /** Come in front of the game; the controllers are Ludo's until hide/back.

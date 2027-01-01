@@ -23,6 +23,7 @@ import { profileSpan } from "./profiler";
 import { GamepadButtonId } from "./gamepad-buttons";
 import { playSound } from "./sound";
 import { consumeRootBackNoop } from "./router";
+import type { HostPad } from "../../../ui/host/contract";
 
 // ── Focusable registry (button-event routing) ───────────────────────────────
 
@@ -216,6 +217,27 @@ function detectFamily(id: string): ControllerFamily {
   if (/vendor:\s*045e|x[- ]?box|microsoft|xinput/.test(s)) return "xbox";
   if (/vendor:\s*057e|nintendo|switch|joy-con|joycon|pro controller/.test(s)) return "switch";
   return "neutral";
+}
+
+/** The controller to draw, for the one in use or else the last one seen. */
+export function padToDraw(): HostPad | undefined {
+  let id = "";
+  try { for (const p of navigator.getGamepads?.() ?? []) if (p?.connected) { id = p.id || ""; break; } } catch { /* no gamepad API */ }
+  id ||= (window as any).__rommNativePads?.()?.[0] ?? "";
+  return drawingOf(id, id ? detectFamily(id) : rememberedPadFamily());
+}
+
+/** The menu listens for key codes, and only an Xbox pad's X and Y are on the
+ *  sides those codes are named after: Linux has X at the top for the others. */
+export function drawingOf(id: string, family: ControllerFamily | null): HostPad | undefined {
+  const s = id.toLowerCase();
+  if (/vendor:\s*28de product:\s*1205|steam ?deck/.test(s)) return { kind: "deck", faces: "sewn" };
+  if (family === "switch") return { kind: "switch", faces: "senw" };
+  if (family === "ps") {
+    const older = s && !/dualsense|ps5|product:\s*(0ce6|0df2)/.test(s);
+    return { kind: older ? "ps4" : "ps5", faces: "senw" };
+  }
+  return family ? { kind: "xbox", faces: "sewn" } : undefined;
 }
 
 function refreshFamily() {
@@ -1102,6 +1124,7 @@ declare global {
       direction: (dir: DirName | null) => void;
       button: (id: number, pressed: boolean) => void;
       inUse: () => void;
+      drawing: () => HostPad | undefined;
     };
   }
 }
@@ -1595,5 +1618,5 @@ export function startGamepad() {
     else if (!focusIsUseful()) reseedIfStranded();
   });
 
-  window.__rommGamepad = { direction, button, inUse: padInUse };
+  window.__rommGamepad = { direction, button, inUse: padInUse, drawing: padToDraw };
 }

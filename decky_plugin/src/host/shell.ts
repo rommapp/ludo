@@ -16,6 +16,7 @@ import type {
   HostCapabilities,
   HostEvents,
   HostInGame,
+  HostPad,
   HostKeyboard,
   HostShell,
   LaunchSpec,
@@ -172,7 +173,39 @@ const BUTTON_NAMES: Record<number, string> = {
   13: "select", 14: "start", 15: "l3", 16: "r3",
 };
 
+// Steam's controller types, by what they are drawn as. Steam gives the game an
+// Xbox pad whatever is held; a Switch one goes by its letters by default.
+function drawn(type: number): HostPad {
+  if (type === 4) return { kind: "deck", faces: "sewn" };
+  if (type === 45 || type === 48) return { kind: "ps5", faces: "sewn" };
+  if (type === 33 || type === 34) return { kind: "ps4", faces: "sewn" };
+  if ((type >= 38 && type <= 42) || type === 44) return { kind: "switch", faces: "esnw" };
+  return { kind: "xbox", faces: "sewn" };
+}
+
+/** The controller held: one that was connected, before the Deck's own. */
+function pad(): Promise<HostPad | undefined> {
+  return new Promise((resolve) => {
+    let reg: any, done = false;
+    const end = (found?: HostPad) => {
+      if (done) return;
+      done = true;
+      clearTimeout(late);
+      resolve(found);
+      setTimeout(() => { try { reg?.unregister?.(); } catch { /* gone */ } }, 0);
+    };
+    const late = setTimeout(end, 400);
+    try {
+      reg = (window as any).SteamClient.Input.RegisterForControllerListChanges((list: any) => {
+        const types = (Array.isArray(list) ? list : []).map((c: any) => Number(c?.eControllerType)).filter((n: number) => n > 0 && n < 400);
+        if (types.length) end(drawn(types.find((n: number) => n !== 4) ?? 4));
+      });
+    } catch { end(); }
+  });
+}
+
 const ingame: HostInGame = {
+  pad,
   buttonName: (button) => BUTTON_NAMES[button],
   onCombo(cb) {
     const l = addEventListener<[string]>("ludo_changed", (topic) => { if (topic === "ingame") cb(); });
