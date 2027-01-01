@@ -8,14 +8,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { host, Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "./toast";
-import { FaCheck, FaCloudUploadAlt, FaCog, FaCompactDisc, FaFolderOpen, FaPlay, FaRedoAlt, FaRegClock, FaRegSave, FaSignOutAlt } from "react-icons/fa";
+import { FaCheck, FaCloudUploadAlt, FaCog, FaCompactDisc, FaFolderOpen, FaPlay, FaRedoAlt, FaRegClock, FaRegSave, FaSignOutAlt, FaUndoAlt } from "react-icons/fa";
 import { dateLocale, getLocale, t } from "./i18n";
 import {
   getInGameCombo, ingameCoreSettings, ingameDisc, ingameExit, ingameIntroSeen, ingameLoad, ingameOpen, ingameOwnMenu, ingamePause, ingameRestart, ingameResume, ingameRunning,
   ingameSave, ingameSetCoreSettings, ingameStates, type CoreSettings, type InGameInfo, type InGameState,
 } from "./rpc";
 import { beforeMenu } from "./beforeMenu";
-import { CORE_SETTINGS_CSS, CoreSettingsList } from "./coreSettings";
+import { CORE_SETTINGS_CSS, CoreChanges, CoreSettingsList } from "./coreSettings";
 import { runLaunch } from "./launch";
 import { GameCover } from "./media";
 import { pollEvery } from "./poll";
@@ -332,7 +332,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
 
   function back() {
     if (busy.current) return;
-    if (sec === 'core') { coreLeave(); return; }
+    if (sec === 'core') { if (edited) void coreApply(); else coreLeave(); return; }
     if (sec === 'ask') { setSec('core'); later(() => focusOn('coreAt'), 30); return; }
     if (sec) { const s = sec; focusOn(s); setSec(null); return; }
     void toGame();
@@ -364,7 +364,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     later(() => focusOn('core0'), 30);
   }
 
-  // Left as it was when the list was opened.
+  // Left as it was when the list was opened, and nothing written.
   function coreLeave() {
     setChosen(Object.fromEntries(options.map((o) => [o.key, o.value])));
     focusOn('core'); setSec(null);
@@ -524,6 +524,12 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     </Tile>
   );
   const notNow = (order: number) => askTile(order, 'later', <FaRegClock size={20} />, t('ingame.coreLater'), t('ingame.coreLaterHint'));
+  const discard = (order: number) => (
+    <Tile key="discard" order={order} className="ig-choice" label={t('ingame.coreDiscard')} hint={t('ingame.coreDiscard')}
+      onPress={() => { if (!busy.current) coreLeave(); }} onBack={back}>
+      <FaUndoAlt size={19} /><div>{t('ingame.coreDiscard')}<span>{t('ingame.coreDiscardHint')}</span></div>
+    </Tile>
+  );
 
   return (
     <Frame {...(live ? {} : { bHideCloseIcon: true, className: 'ig', closeModal: back }) as any} onCancel={back}>
@@ -593,20 +599,21 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             </Focusable>
           )}
           {sec === 'core' && core && (
-            <CoreSettingsList settings={core} chosen={chosen} count={count} edited={edited} onBack={back} onApply={() => { void coreApply(); }} focusRef={ref}
+            <CoreSettingsList settings={core} chosen={chosen} count={count} onBack={back} onApply={() => { void coreApply(); }} focusRef={ref}
               onChoose={(values) => setChosen((c) => ({ ...c, ...values }))} />
           )}
           {sec === 'ask' && (
             <div className="ig-sec cs-ask">
               <div className="cs-q">{t('ingame.coreAsk', { count })}{!info.can_save && <span>{t('ingame.coreNoStates')}</span>}</div>
+              <CoreChanges options={options} chosen={chosen} />
               <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="cs-tiles">
                 {info.can_save ? <>
                   {askTile(0, 'save', <FaRegSave size={20} />, t('ingame.coreSaveRestart'), t('ingame.coreSaveRestartHint'))}
                   {askTile(1, 'restart', <FaRedoAlt size={19} />, t('ingame.coreNoSave'), t('ingame.coreNoSaveHint'))}
-                  {notNow(2)}
+                  {notNow(2)}{discard(3)}
                 </> : <>
                   {notNow(0)}
-                  {askTile(1, 'restart', <FaRedoAlt size={19} />, t('ingame.coreNow'), t('ingame.coreNoSaveHint'))}
+                  {askTile(1, 'restart', <FaRedoAlt size={19} />, t('ingame.coreNow'), t('ingame.coreNoSaveHint'))}{discard(2)}
                 </>}
               </Focusable>
             </div>

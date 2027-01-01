@@ -105,6 +105,10 @@ test("the list is walked, changed and jumped through", { skip: SKIP }, async () 
     await shot("0-menu");
     await open();
     assert.deepEqual(await hot(), ["Console Region, Auto", "General"]);
+    await settled(page);
+    const [all, buttons] = [await page.locator(".cs").boundingBox(), await page.locator('[data-ig="core"]').boundingBox()];
+    const gap = buttons.y - all.y - all.height;
+    assert.ok(gap > 0 && gap < 40, `the list is ${gap} above the buttons`);
     // The list reaches the top of the screen, where the game has to be blurred too.
     assert.deepEqual(await blurs(page), ["none", "none", "none"]);
     await press("ArrowUp");                       // the first: stays
@@ -154,19 +158,27 @@ const legend = (page) => page.evaluate(() => [...document.querySelectorAll(".des
 const legendIs = (page, want) => page.waitForFunction((w) => [...document.querySelectorAll(".desk-legend-group:last-child .desk-legend-label")].map((e) => e.textContent).join() === w, want.join(), { timeout: 5000 })
   .catch(async () => assert.deepEqual(await legend(page), want));
 
-test("Back discards, and Apply is only there with something to apply", { skip: SKIP }, async () => {
+test("leaving with a change asks, and can discard it", { skip: SKIP }, async () => {
   await menu({}, async ({ page, press, open, hot, calls }) => {
     await open();
-    await legendIs(page, ["Back"]);
-    await press("Enter");                         // nothing to apply: nothing happens
-    assert.equal(await page.locator(".cs-ask").count(), 0);
-    assert.equal((await hot())[0], "Console Region, Auto");
+    await legendIs(page, ["Show values", "Back"]);
     await press("ArrowRight");
-    await legendIs(page, ["Apply", "Reset to default", "Discard changes"]);
+    await legendIs(page, ["Show values", "Reset to default", "Back"]);
     assert.equal(await page.locator(".cs [role=status]").textContent(), "1 change, not used yet");
     await press("Escape");
+    assert.match(await on(page, ".cs-ask .ig-choice"), /Save and restart/);
+    assert.deepEqual(await page.locator(".cs-ch p").allTextContents(), ["Console Region NTSC was Auto"]);
+    await press("Escape");                        // back to the list, as it was
+    await on(page, ".cs-r");
+    assert.equal((await hot())[0], "Console Region, NTSC");
+    await press("Escape");
+    await on(page, ".cs-ask .ig-choice");
+    await page.waitForTimeout(600);               // the four answers are in place
+    await press("ArrowRight", "ArrowRight", "ArrowRight");
+    assert.match(await on(page, ".cs-ask .ig-choice"), /Discard changes/);
+    await press("Enter");
     await on(page, '[data-ig="core"]');
-    assert.equal(await page.locator(".cs").count(), 0);
+    assert.equal(await page.locator(".cs, .cs-ask").count(), 0);
     await press("Enter");
     await on(page, ".cs-r");
     assert.equal((await hot())[0], "Console Region, Auto");
@@ -174,11 +186,81 @@ test("Back discards, and Apply is only there with something to apply", { skip: S
   });
 });
 
+test("the values of a setting open over its row", { skip: SKIP }, async () => {
+  const many = Array.from({ length: 20 }, (_, n) => [`v${n}`, `Value ${n}`]);
+  const list = [option("a", "A", onOff, "enabled"), option("one", "One", [["x"]], "x"), option("many", "Many", many, "v10", "", "v10", "v3")];
+  await menu({ settings: { ...ok, core: "Snes9x", sections: [{ name: "", options: list }] } }, async ({ page, press, open, hot, calls, shot }) => {
+    await open();
+    await press("ArrowDown");
+    await legendIs(page, ["Back"]);               // nothing to choose from
+    await press("Enter");
+    assert.equal(await page.locator(".cs-vals").count(), 0);
+    await press("ArrowDown", "Enter");            // while its row is still opening
+    assert.equal(await on(page, ".cs-val"), "Value 10");
+    await legendIs(page, ["Choose", "Back"]);
+    await page.waitForTimeout(500);
+    await shot("8-values");
+    const inside = async () => {
+      const [v, box, all] = [await page.locator(".cs-val-hot").boundingBox(), await page.locator(".cs-vals").boundingBox(), await page.locator(".cs").boundingBox()];
+      assert.ok(v.y >= box.y && v.y + v.height <= box.y + box.height, `the value is out of sight: ${JSON.stringify({ v, box })}`);
+      assert.ok(box.y >= all.y - 1 && box.y + box.height <= all.y + all.height + 1, `the values leave the list: ${JSON.stringify({ box, all })}`);
+    };
+    await inside();
+    await press("ArrowRight", "ArrowLeft", "e");  // only up and down here
+    assert.equal(await on(page, ".cs-val"), "Value 10");
+    for (let n = 0; n < 7; n++) await press("ArrowUp");
+    assert.match(await on(page, ".cs-val"), /Value 3\s*Default/);
+    await inside();
+    for (let n = 0; n < 20; n++) await press("ArrowDown");
+    assert.equal(await on(page, ".cs-val"), "Value 19");
+    await inside();
+    await press("Escape");                        // as it was
+    await on(page, ".cs-r");
+    assert.equal((await hot())[0], "Many, Value 10");
+    await page.locator(".cs-vals").waitFor({ state: "detached", timeout: 3000 });
+    await press("Enter");
+    await on(page, ".cs-val");
+    await press("ArrowDown", "Enter");
+    await on(page, ".cs-r");
+    assert.equal((await hot())[0], "Many, Value 11");
+    assert.deepEqual(unannounced(await auditControls(page)), []);
+    assert.deepEqual(await calls("ingame_set_core_settings"), []);
+  });
+});
+
+test("values opened while the rows still move end up over their own", { skip: SKIP }, async () => {
+  await menu({}, async ({ page, open }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await open();
+    await settled(page);
+    await page.keyboard.press("ArrowDown");       // the row above closes meanwhile
+    await page.keyboard.press("Enter");
+    await on(page, ".cs-val");
+    await settled(page);
+    await page.waitForTimeout(400);
+    const [row, over] = [await page.locator(".cs-hot").boundingBox(), await page.locator(".cs-vals").boundingBox()];
+    assert.ok(over.y - row.y > 5 && over.y - row.y < 18, `the values are ${over.y - row.y} from the top of their row`);
+  });
+});
+
+test("many changes are listed up to a point", { skip: SKIP }, async () => {
+  await menu({}, async ({ page, press, open, shot }) => {
+    await open();
+    for (let n = 0; n < 6; n++) await press("ArrowRight", "ArrowDown");
+    await press("Escape");
+    await on(page, ".cs-ask .ig-choice");
+    const lines = await page.locator(".cs-ch p").allTextContents();
+    assert.equal(lines.length, 5);
+    assert.equal(lines[4], "and 2 more");
+    await shot("9-many");
+  });
+});
+
 test("one setting or all of them go back to default", { skip: SKIP }, async () => {
   const list = [option("region", "Region", [["auto"], ["pal"], ["ntsc"]], "pal", "Where it is from.", "pal", "auto"), option("a", "A", onOff, "enabled", "", "enabled", "disabled"), option("b", "B", onOff, "enabled")];
   await menu({ settings: { ...ok, core: "Snes9x", sections: [{ name: "", options: list }] }, set: ok }, async ({ page, press, open, hot, calls, shot }) => {
     await open();
-    await legendIs(page, ["Reset to default", "Back"]);
+    await legendIs(page, ["Show values", "Reset to default", "Back"]);
     const about = () => page.evaluate(() => document.activeElement.getAttribute("aria-description"));
     assert.equal(await about(), "Where it is from. Default: auto");
     await settled(page);
@@ -187,22 +269,24 @@ test("one setting or all of them go back to default", { skip: SKIP }, async () =
     await press("Space");
     assert.equal((await hot())[0], "Region, auto");
     assert.equal(await about(), "Where it is from.");
-    await legendIs(page, ["Apply", "Discard changes"]);
+    await legendIs(page, ["Show values", "Back"]);
     await press("ArrowDown", "ArrowDown", "ArrowDown");
     assert.equal((await hot())[0], "Reset all to default");
-    await legendIs(page, ["Reset", "Discard changes"]);
+    await legendIs(page, ["Reset", "Back"]);
     await press("ArrowRight");                    // has no value of its own
     assert.equal(await page.locator(".cs-r i").count(), 1);
     await settled(page);
     await shot("7-reset");
     await press("Enter");
     assert.equal(await page.locator(".cs-r i").count(), 2);
-    await legendIs(page, ["Apply", "Discard changes"]);
-    await press("Enter");
+    await legendIs(page, ["Back"]);
+    await press("Enter");                         // all reset: nothing to do
+    assert.equal((await hot())[0], "Reset all to default");
+    await press("Escape");
     await on(page, ".cs-ask .ig-choice");
-    await page.waitForTimeout(600);               // the three answers are in place
+    await page.waitForTimeout(600);               // the four answers are in place
     await press("ArrowRight", "ArrowRight");
-    assert.match(await on(page, ".cs-ask .ig-choice"), /Not now/);
+    assert.match(await on(page, ".cs-ask .ig-choice"), /Use next time/);
     await press("Enter");
     await on(page, '[data-ig="core"]');
     assert.match((await calls("ingame_set_core_settings"))[0], /"region":"auto","a":"disabled"\}.*"later"/);
@@ -212,14 +296,14 @@ test("one setting or all of them go back to default", { skip: SKIP }, async () =
 test("the buttons at the bottom follow a change at once", { skip: SKIP }, async () => {
   await menu({}, async ({ page, open }) => {
     await open();
-    await legendIs(page, ["Back"]);
-    // Auto, NTSC, PAL and Auto again: what Back does changes with the first and the last.
+    await legendIs(page, ["Show values", "Back"]);
+    // Auto, NTSC, PAL and Auto again: there is something to reset after the first, until the last.
     const took = await page.evaluate(async () => {
       const frame = () => new Promise((r) => requestAnimationFrame(r)), out = [];
       for (const want of [true, true, false, true, true, false]) {
         document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
         let n = 0;
-        while (document.querySelector(".desk-legend").textContent.includes("Discard") !== want && n < 99) { await frame(); n++; }
+        while (document.querySelector(".desk-legend").textContent.includes("Reset to default") !== want && n < 99) { await frame(); n++; }
         out.push(n);
         await frame();
       }
@@ -259,10 +343,13 @@ test("an explanation keeps its width while its row opens and its value changes",
   });
 });
 
-test("the mouse changes a row and applies on the left", { skip: SKIP }, async () => {
+test("the mouse opens the values, changes one and asks on the left", { skip: SKIP }, async () => {
   await menu({}, async ({ page, open }) => {
     await open();
     await page.locator(".cs-r").nth(1).click();
+    await page.locator(".cs-val").nth(1).hover();
+    await page.locator(".cs-val").nth(1).click();
+    await page.locator(".cs-vals").waitFor({ state: "detached", timeout: 3000 });
     assert.equal(await page.locator(".cs-r").nth(1).getAttribute("aria-label"), "Preferred Aspect Ratio, Uncorrected");
     assert.equal(await page.locator(".cs-ask").count(), 0);
     await page.locator(".cs-a").click();
@@ -281,14 +368,14 @@ test("a screen reader is told the section, the setting and its value", { skip: S
 test("save and restart starts the same game again", { skip: SKIP }, async () => {
   await menu({}, async ({ page, press, open, calls, shot, hot }) => {
     await open();
-    await press("ArrowRight", "Enter");
+    await press("ArrowRight", "Escape");
     assert.match(await on(page, ".cs-ask .ig-choice"), /Save and restart/);
     await on(page, ".ig-hot");
     await shot("3-ask");
     await press("Escape");                        // back to the list, as it was
     await on(page, ".cs-r");
     assert.equal((await hot())[0], "Console Region, NTSC");
-    await press("Enter");
+    await press("Escape");
     await on(page, ".cs-ask .ig-choice");
     await press("Enter");
     await page.locator(".ig-ui").waitFor({ state: "detached", timeout: 8000 });
@@ -300,13 +387,13 @@ test("save and restart starts the same game again", { skip: SKIP }, async () => 
   });
 });
 
-test("a game without save states says so, and starts on Not now", { skip: SKIP }, async () => {
+test("a game without save states says so, and starts on Use next time", { skip: SKIP }, async () => {
   await menu({ info: { can_save: false }, set: ok }, async ({ page, press, open, calls, shot }) => {
     await shot("4-no-states-menu");
     await open();
-    await press("ArrowRight", "Enter");
-    assert.match(await on(page, ".cs-ask .ig-choice"), /Not now/);
-    assert.equal(await page.locator(".cs-tiles .ig-choice").count(), 2);
+    await press("ArrowRight", "Escape");
+    assert.match(await on(page, ".cs-ask .ig-choice"), /Use next time/);
+    assert.equal(await page.locator(".cs-tiles .ig-choice").count(), 3);
     await shot("5-no-states");
     await press("Enter");
     await on(page, '[data-ig="core"]');
@@ -322,7 +409,7 @@ test("putting a waiting change back drops it", { skip: SKIP }, async () => {
     await open();
     assert.equal(await page.locator(".cs-c").count(), 0);
     assert.equal(await page.locator(".cs-r i").count(), 1);
-    await press("ArrowRight", "Enter");
+    await press("ArrowRight", "Escape");
     await on(page, '[data-ig="core"]');
     assert.equal(await page.locator(".cs").count(), 0);
     assert.match((await calls("ingame_set_core_settings"))[0], /\{\}.*"later"/);
@@ -332,7 +419,7 @@ test("putting a waiting change back drops it", { skip: SKIP }, async () => {
 test("a save that fails leaves the question open", { skip: SKIP }, async () => {
   await menu({ set: { success: false, saved: false } }, async ({ page, press, open, calls }) => {
     await open();
-    await press("ArrowRight", "Enter");
+    await press("ArrowRight", "Escape");
     await on(page, ".cs-ask .ig-choice");
     await press("Enter");
     await page.locator(".desk-toast-urgent").waitFor({ timeout: 5000 });

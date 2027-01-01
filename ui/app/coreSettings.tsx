@@ -1,8 +1,10 @@
 // The settings of the running game's core, as a list in the in-game menu.
 // Left and right change the one with the focus; the sections on the left follow
-// it, and L1/R1 jump between them. Nothing is used until it is applied.
+// it, and L1/R1 jump between them. A opens the values of the one with the focus.
+// Nothing is used before the question that leaving with a change asks.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Focusable, GamepadButton } from "@ludo/host";
+import { FaCheck } from "react-icons/fa";
 import type { CoreSetting, CoreSettings } from "./rpc";
 import { t } from "./i18n";
 import { Bumper } from "./kit";
@@ -10,7 +12,7 @@ import { Bumper } from "./kit";
 const ON = ['enabled', 'enable', 'on', 'true'], OFF = ['disabled', 'disable', 'off', 'false'];
 
 /** What the core calls a value; its bare on and off, as RetroArch shows them. */
-function shown(o: CoreSetting, value: string): string {
+export function shown(o: CoreSetting, value: string): string {
   const label = o.values.find((v) => v.value === value)?.label ?? value;
   const low = label.toLowerCase();
   return ON.includes(low) ? t('ingame.coreOn') : OFF.includes(low) ? t('ingame.coreOff') : label;
@@ -69,12 +71,74 @@ function follow(list: HTMLElement, row: HTMLElement, head: boolean, toTop: boole
   return () => win.cancelAnimationFrame(frame);
 }
 
-/** A click of the mouse, which changes what it is on; the button and Enter apply. */
-const clicked = (e: any) => e?.type === 'click' && typeof e.detail === 'number' && e.detail > 0;
+// The heights of a value and of the box they are in, and how many fit in it.
+const VALUE = 44, BOX = 8, FIT = 7;
 
-/** `count`: how many differ from what the game runs with; `edited`: any changed since the list was opened. */
-export function CoreSettingsList({ settings, chosen, count, edited, onChoose, onApply, onBack, focusRef }: {
-  settings: CoreSettings; chosen: Record<string, string>; count: number; edited: boolean;
+/** All the values of one setting, over its row. */
+function Values({ o, chosen, place, out, onPick, onClose }: { o: CoreSetting; chosen: string; place: () => number; out: boolean; onPick: (value: string) => void; onClose: () => void }) {
+  const box = useRef<any>(null), els = useRef<any[]>([]);
+  const [at, setAt] = useState(() => Math.max(0, o.values.findIndex((v) => v.value === chosen)));
+  const go = (i: number) => {
+    const el = els.current[i], list = box.current as HTMLElement | null;
+    if (!el || !list) return;
+    el.focus({ preventScroll: true });
+    const y = BOX + i * VALUE;
+    list.scrollTop = Math.max(y + VALUE + BOX - list.clientHeight, Math.min(y - BOX, list.scrollTop));
+  };
+  // In the middle of a long list, where there is more both ways.
+  useLayoutEffect(() => { box.current.scrollTop = BOX + (at + 0.5) * VALUE - box.current.clientHeight / 2; go(at); }, []);
+  // Opened while its row is still moving, it goes along until that rests.
+  useLayoutEffect(() => {
+    const win = box.current.ownerDocument.defaultView ?? window;
+    let frame = 0, last = NaN, rest = 0;
+    const step = () => {
+      const top = place();
+      rest = Math.abs(top - last) < 0.5 ? rest + 1 : 0;
+      last = top;
+      if (box.current) box.current.style.top = `${top}px`;
+      if (rest < 20) frame = win.requestAnimationFrame(step);
+    };
+    step();
+    return () => win.cancelAnimationFrame(frame);
+  }, []);
+  return (
+    <Focusable noFocusRing flow-children="vertical" ref={box} role="group" aria-label={o.name} className={`cs-vals${out ? ' cs-out' : ''}`}
+      onButtonDown={(e: any) => {
+        const b = e?.detail?.button;
+        if (b === GamepadButton.DIR_UP || b === GamepadButton.DIR_DOWN) go(at + (b === GamepadButton.DIR_UP ? -1 : 1));
+        else if (![GamepadButton.DIR_LEFT, GamepadButton.DIR_RIGHT, GamepadButton.BUMPER_LEFT, GamepadButton.BUMPER_RIGHT].includes(b)) return;
+        e.stopPropagation?.();
+      }}>
+      {o.values.map((v, i) => {
+        const normal = v.value === o.default, label = shown(o, v.value);
+        return (
+          <Focusable key={v.value} noFocusRing ref={(el: any) => { els.current[i] = el; }} className={`cs-val${i === at ? ' cs-val-hot' : ''}`}
+            aria-label={normal ? `${label}, ${t('ingame.coreDefaultTag')}` : label} aria-current={v.value === chosen ? 'true' : undefined}
+            onActivate={() => onPick(v.value)} onOKActionDescription={t('ingame.coreChoose')}
+            onCancelButton={(e: any) => { e?.stopPropagation?.(); onClose(); }} onCancelActionDescription={t('common.back')}
+            onFocus={() => setAt(i)} onMouseEnter={() => setAt(i)}>
+            <s>{v.value === chosen && <FaCheck size={13} />}</s><span>{label}</span>{normal && <em>{t('ingame.coreDefaultTag')}</em>}
+          </Focusable>
+        );
+      })}
+    </Focusable>
+  );
+}
+
+/** What leaving the list asks about: each change, and what it was. */
+export function CoreChanges({ options, chosen }: { options: CoreSetting[]; chosen: Record<string, string> }) {
+  const changed = options.filter((o) => chosen[o.key] !== o.was), more = changed.length - 4;
+  return (
+    <div className="cs-ch">
+      {changed.slice(0, 4).map((o) => <p key={o.key}><i />{o.name} <b>{shown(o, chosen[o.key])}</b> <u>{t('ingame.coreWas', { value: shown(o, o.was) })}</u></p>)}
+      {more > 0 && <p className="cs-more">{t('ingame.coreMore', { count: more })}</p>}
+    </div>
+  );
+}
+
+/** `count`: how many differ from what the game runs with. */
+export function CoreSettingsList({ settings, chosen, count, onChoose, onApply, onBack, focusRef }: {
+  settings: CoreSettings; chosen: Record<string, string>; count: number;
   onChoose: (values: Record<string, string>) => void; onApply: () => void; onBack: () => void; focusRef: (id: string) => (el: any) => void;
 }) {
   const sections = settings.sections ?? [];
@@ -89,7 +153,9 @@ export function CoreSettingsList({ settings, chosen, count, edited, onChoose, on
   // Below the last setting: the row that resets them all.
   const onReset = at >= rows.length;
   const odd = rows.filter(({ o }) => chosen[o.key] !== o.default);
-  const apply = count > 0 || edited ? onApply : undefined;
+  // The row whose values are shown; `out` while they fade away.
+  const [values, setValues] = useState<{ at: number; out?: boolean } | null>(null);
+  const whole = useRef<any>(null), fading = useRef<any>(0);
 
   const startsSection = (i: number) => i < rows.length && sections.length > 1 && (!i || rows[i - 1].si !== rows[i].si);
 
@@ -97,7 +163,33 @@ export function CoreSettingsList({ settings, chosen, count, edited, onChoose, on
     const el = tabs.current[here.si];
     if (el) setMark({ top: el.offsetTop, height: el.offsetHeight });
   }, [here.si]);
-  useEffect(() => () => stop.current(), []);
+  useEffect(() => () => { stop.current(); clearTimeout(fading.current); }, []);
+
+  const place = (i: number) => {
+    const row = els.current[i], n = rows[i].o.values.length;
+    if (!row || !whole.current) return 0;
+    // Unscaled: the menu may be zoomed. Kept inside the list's own height.
+    const high = Math.min(n, FIT) * VALUE + 2 * BOX;
+    const y = row.offsetTop - list.current.offsetTop - list.current.scrollTop + 10;
+    return Math.max(0, Math.min(y, whole.current.offsetHeight - high));
+  };
+  const show = (i: number) => {
+    if (rows[i].o.values.length < 2 || !els.current[i] || !whole.current) return;
+    clearTimeout(fading.current);
+    setValues({ at: i });
+  };
+  const hide = () => {
+    if (!values || values.out) return;
+    clearTimeout(fading.current);
+    setValues({ ...values, out: true });
+    fading.current = setTimeout(() => setValues(null), 140);
+    go(values.at);
+  };
+  const pick = (o: CoreSetting, value: string) => {
+    const index = (x: string) => o.values.findIndex((v) => v.value === x);
+    if (value !== chosen[o.key]) { setTurned({ key: o.key, by: index(value) - index(chosen[o.key]) }); onChoose({ [o.key]: value }); }
+    hide();
+  };
 
   const move = (o: CoreSetting, by: number) => {
     const i = o.values.findIndex((v) => v.value === chosen[o.key]);
@@ -136,11 +228,11 @@ export function CoreSettingsList({ settings, chosen, count, edited, onChoose, on
   const resetHint = t(odd.length ? 'ingame.coreResetAllHint' : 'ingame.coreAllDefault', { core: settings.core });
   const leave = {
     onCancelButton: (e: any) => { e?.stopPropagation?.(); onBack(); },
-    onCancelActionDescription: edited ? t('ingame.coreDiscard') : t('common.back'),
+    onCancelActionDescription: t('common.back'),
   };
 
   return (
-    <div className="ig-sec cs">
+    <div className={`ig-sec cs${values && !values.out ? ' cs-dim' : ''}`} ref={whole}>
       <div className="cs-t">
         <div className="cs-h">{t('ingame.coreSettings')}<span>{settings.core}</span></div>
         {sections.length > 1 && <div className="cs-tabs">
@@ -150,7 +242,7 @@ export function CoreSettingsList({ settings, chosen, count, edited, onChoose, on
           ))}
         </div>}
         {sections.length > 1 && <div className="cs-k"><Bumper label="L1" /><Bumper label="R1" />{t('ingame.coreSection')}</div>}
-        <div className={`cs-a${count ? ' cs-up' : ''}`} onClick={count ? apply : undefined} aria-hidden><i />{said.current}</div>
+        <div className={`cs-a${count ? ' cs-up' : ''}`} onClick={count ? onApply : undefined} aria-hidden><i />{said.current}</div>
         <div role="status" className="cs-sr">{unused}</div>
       </div>
       <Focusable noFocusRing flow-children="vertical" ref={list} className="cs-l" onButtonDown={onButton}>
@@ -170,8 +262,8 @@ export function CoreSettingsList({ settings, chosen, count, edited, onChoose, on
                 <Focusable key={o.key} noFocusRing ref={(el: any) => { els.current[i] = el; if (i === 0) focusRef('core0')(el); if (hot) focusRef('coreAt')(el); }}
                   className={`cs-r${hot ? ' cs-hot' : ''}`} aria-label={`${o.name}, ${value}`}
                   aria-description={[o.info, differs && normal].filter(Boolean).join(' ') || undefined}
-                  onActivate={(e: any) => { if (clicked(e)) move(o, 1); else apply?.(); }}
-                  onOKActionDescription={apply ? t('ingame.coreApply') : null as any}
+                  onActivate={() => show(i)}
+                  onOKActionDescription={o.values.length > 1 ? t('ingame.coreValues') : null as any}
                   onSecondaryButton={(e: any) => { e?.stopPropagation?.(); if (differs) reset(o); }}
                   onSecondaryActionDescription={differs ? t('ingame.coreDefault') : undefined} {...leave}
                   onFocus={(e: any) => { setAt(i); watch(e.currentTarget, startsSection(i)); }}
@@ -191,15 +283,17 @@ export function CoreSettingsList({ settings, chosen, count, edited, onChoose, on
           <div className="cs-s" aria-hidden>{t('ingame.coreReset')}</div>
           <Focusable noFocusRing ref={(el: any) => { els.current[rows.length] = el; if (onReset) focusRef('coreAt')(el); }}
             className={`cs-r${onReset ? ' cs-hot' : ''}${odd.length ? '' : ' cs-off'}`} aria-label={t('ingame.coreResetAll')} aria-description={resetHint}
-            // Reset already, it applies like any other row.
-            onActivate={(e: any) => { if (odd.length) resetAll(); else if (!clicked(e)) apply?.(); }}
-            onOKActionDescription={odd.length ? t('ingame.coreReset') : apply ? t('ingame.coreApply') : null as any} {...leave}
+            onActivate={() => { if (odd.length) resetAll(); }}
+            onOKActionDescription={odd.length ? t('ingame.coreReset') : null as any} {...leave}
             onFocus={(e: any) => { setAt(rows.length); watch(e.currentTarget, false); }}
             onMouseEnter={() => setAt(rows.length)}>
             <div className="cs-n">{t('ingame.coreResetAll')}<div className={`cs-i${onReset ? ' cs-open' : ''}`} aria-hidden><div><span>{resetHint}</span></div></div></div>
           </Focusable>
         </div>
       </Focusable>
+      {values && !values.out && <div className="cs-veil" onClick={hide} />}
+      {values && <Values key={values.at} o={rows[values.at].o} chosen={chosen[rows[values.at].o.key]} place={() => place(values.at)} out={!!values.out}
+        onPick={(v) => pick(rows[values.at].o, v)} onClose={hide} />}
     </div>
   );
 }
@@ -226,7 +320,8 @@ export const CORE_SETTINGS_CSS = `
   -webkit-mask-image: linear-gradient(#000 91%, transparent); mask-image: linear-gradient(#000 91%, transparent); }
 .cs-l::-webkit-scrollbar { display: none; }
 .cs-r { min-height: 56px; box-sizing: border-box; padding: 18px 20px; border-radius: 12px; background: rgba(255,255,255,0.11); display: flex; align-items: center; font-size: 16px; font-weight: 600; flex: none; cursor: pointer; outline: none;
-  transition: background 0.2s ease, box-shadow 0.2s ease; }
+  transition: background 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease; }
+.cs-dim .cs-r:not(.cs-hot), .cs-dim .cs-s { opacity: 0.45; } .cs-s { transition: opacity 0.2s ease; }
 .cs-hot { background: rgba(255,255,255,0.2); box-shadow: 0 0 0 2px #8b74e8; }
 .cs-n { flex: 1; min-width: 0; line-height: 20px; padding-right: 20px; }
 .cs-i { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows ${EASE}, opacity 0.15s ease; } .cs-i > div { min-height: 0; overflow: hidden; }
@@ -241,8 +336,20 @@ export const CORE_SETTINGS_CSS = `
 @keyframes csRight { from { opacity: 0; transform: translateX(12px); } } @keyframes csLeft { from { opacity: 0; transform: translateX(-12px); } }
 .cs-hot .cs-v { color: #fff; font-weight: 600; } .cs-v b { width: 0; opacity: 0; pointer-events: none; font-size: 24px; line-height: 1; margin-top: -3px; text-align: right; transition: width 0.24s cubic-bezier(0.22,1,0.36,1), opacity 0.2s ease; }
 .cs-v b:last-child { display: flex; justify-content: flex-end; } .cs-hot .cs-v b { width: 24px; opacity: 0.8; pointer-events: auto; } .cs-hot .cs-v b:first-of-type { text-align: left; }
+.cs-veil { position: absolute; inset: 0; }
+.cs-vals { position: absolute; right: 16px; min-width: 270px; max-width: 60%; max-height: ${FIT * VALUE + 2 * BOX}px; box-sizing: border-box; padding: ${BOX}px; overflow-y: auto; scrollbar-width: none; border-radius: 14px; background: #26262e; outline: none;
+  box-shadow: 0 18px 50px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.12); transform-origin: top right; animation: csVals 0.2s cubic-bezier(0.22,1,0.36,1); }
+.cs-vals::-webkit-scrollbar { display: none; }
+@keyframes csVals { from { opacity: 0; transform: translateY(-6px) scale(0.97); } }
+.cs-out { opacity: 0; transform: translateY(-4px) scale(0.98); pointer-events: none; transition: opacity 0.14s ease, transform 0.14s ease; }
+.cs-val { display: flex; align-items: center; gap: 12px; height: ${VALUE}px; box-sizing: border-box; padding: 0 14px; border-radius: 9px; font-size: 16px; font-weight: 600; color: rgba(255,255,255,0.82); cursor: pointer; outline: none; transition: background 0.15s ease, box-shadow 0.15s ease; }
+.cs-val-hot { background: rgba(255,255,255,0.2); box-shadow: 0 0 0 2px #8b74e8; color: #fff; }
+.cs-val s { flex: none; width: 14px; display: flex; color: #b7a6ff; text-decoration: none; } .cs-val span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-val em { margin-left: auto; padding-left: 14px; font-style: normal; font-size: 13px; color: #cfc3ff; }
 .cs-q { font-size: 22px; font-weight: 700; }
+.cs-ch { display: flex; flex-direction: column; gap: 8px; margin-top: -4px; font-size: 16px; line-height: 20px; color: rgba(255,255,255,0.75); } .cs-ch p { margin: 0; display: flex; align-items: center; gap: 10px; }
+.cs-ch i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #b7a6ff; } .cs-ch b { color: #fff; font-weight: 600; } .cs-ch u { text-decoration: none; color: rgba(255,255,255,0.55); } .cs-more { padding-left: 18px; }
 .cs-ask { flex-direction: column; gap: 18px; } .cs-tiles { display: flex; gap: 14px; }
 .cs-tiles > .ig-tile-in { flex: 1; display: flex; } .cs-tiles .ig-choice { flex: 1; width: auto; }
-@media (prefers-reduced-motion: reduce) { .cs-mark, .cs-r, .cs-i, .cs-open, .cs-a, .cs-v b { transition: none; } .cs-right, .cs-left { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cs-mark, .cs-r, .cs-i, .cs-open, .cs-a, .cs-v b { transition: none; } .cs-right, .cs-left, .cs-vals { animation: none; } .cs-out { transition: none; } }
 `;
