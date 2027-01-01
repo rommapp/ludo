@@ -166,9 +166,10 @@ function IntroModal({ romId, name, info, onAnswer, closeModal }: {
 const EASE = 'cubic-bezier(0.22,1,0.36,1)';
 // In em of a size taken from the screen: the Deck's page is a third smaller
 // than its screen, a TV's far larger.
+// The pictures behind are larger than their boxes: clip, as focus can scroll hidden.
 const CSS = `
 .romm-modal-collapse, .romm-modal-collapse > div { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
-.ii-root { container-type: size; overflow: hidden; background: #07070f; color: ${V2.fg}; font-family: ${V2.font}; animation: iiFade 0.25s ease-out; }
+.ii-root { container-type: size; overflow: clip; background: #07070f; color: ${V2.fg}; font-family: ${V2.font}; animation: iiFade 0.25s ease-out; }
 @keyframes iiFade { from { opacity: 0; } to { opacity: 1; } }
 .ii-behind { position: absolute; inset: -80px; filter: blur(48px) brightness(0.5); }
 .ii-behind::after { content: ''; position: absolute; inset: 0; background: rgba(7,7,15,0.4); }
@@ -187,7 +188,7 @@ const CSS = `
 @keyframes iiPress { 0%, 12% { transform: none; } 19%, 86% { transform: scale(0.93); } 93%, 100% { transform: none; } }
 @keyframes iiKey { 0%, 12% { fill: #3a3552; stroke: #6a5fa0; } 19%, 86% { fill: ${V2.brand}; stroke: #b7a6ff; } 93%, 100% { fill: #3a3552; stroke: #6a5fa0; } }
 @keyframes iiShow { 0%, 12% { opacity: 0; } 20%, 86% { opacity: 1; } 93%, 100% { opacity: 0; } }
-.ii-screen { position: relative; width: 33em; aspect-ratio: 16/9; border-radius: 0.75em; overflow: hidden; background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,0.16), 0 18px 50px rgba(0,0,0,0.5); }
+.ii-screen { position: relative; width: 33em; aspect-ratio: 16/9; border-radius: 0.75em; overflow: clip; background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,0.16), 0 18px 50px rgba(0,0,0,0.5); }
 .ii-art, .ii-shot { position: absolute; inset: 0; } .ii-shot { transition: opacity 0.3s ease; }
 .ii-soft .ii-art { inset: -1.5em; filter: blur(0.3em); }
 .ii-dim { position: absolute; inset: 0; animation: iiDim 5s ease infinite; }
