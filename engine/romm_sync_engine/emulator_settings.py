@@ -22,8 +22,14 @@ from . import (cemu_saves, dolphin_standalone, eden_config, pcsx2_standalone,
 from .emulator_config import files
 from .emulator_config.files import Ini, Json, QtIni, Toml, XmlAnyAttribute, XmlTag, Yaml
 from .emulator_settings_fr import FRENCH
-from .ingame_standalone import processes
 from .retrodeck_xemu import APP_ID, EXECUTABLE as RETRODECK
+
+
+def processes(kind):
+    """Those of a running emulator. Loaded when asked: it is for Linux only."""
+    from . import ingame_standalone
+    return ingame_standalone.processes(kind)
+
 
 # Of a setting chosen here and waiting to be written (core_settings.Pending).
 PREFIX = 'emulator:'
