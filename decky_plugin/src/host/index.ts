@@ -40,7 +40,7 @@ export {
   FileSelectionType,
 } from "@decky/api";
 
-export type { LaunchSpec } from "./contract";
+export type { HostPad, LaunchSpec } from "./contract";
 
 // ── The shell itself ────────────────────────────────────────────────────────
 export { host } from "./shell";

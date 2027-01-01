@@ -126,7 +126,7 @@ export const host: HostShell = {
   events,
   get ingame() {
     const menu = bridge()?.ingame;
-    return menu && { ...menu, capture: (cb: (held: string[]) => void) => menu.capture?.((held) => {
+    return menu && { ...menu, pad: () => window.__rommGamepad?.drawing(), capture: (cb: (held: string[]) => void) => menu.capture?.((held) => {
       if (held.length) window.__rommGamepad?.inUse();
       cb(held);
     }) ?? (() => {}) };

@@ -39,7 +39,7 @@ export {
   FileSelectionType,
 } from "./services";
 
-export type { LaunchSpec } from "../../../ui/host/contract";
+export type { HostPad, LaunchSpec } from "../../../ui/host/contract";
 
 // ── The shell itself ────────────────────────────────────────────────────────
 export { host } from "./shell";

@@ -28,7 +28,7 @@ const SELECT_START = ['select', 'start'];
 
 const inOrder = (b: string[]) => ORDER.filter((n) => b.includes(n));
 export const sameButtons = (a: string[], b: string[]) => inOrder(a).join() === inOrder(b).join();
-export const buttonsText = (b: string[]) => b.map((n) => NAMES[n] ?? n).join(' + ');
+export const buttonsText = (b: string[], names: Record<string, string> = {}) => b.map((n) => names[n] ?? NAMES[n] ?? n).join(' + ');
 
 /** Keep `buttons` as the choice. Returns what is in force: `before` if it failed. */
 export async function saveMenuButtons(buttons: string[], before: string[]): Promise<string[]> {
