@@ -209,6 +209,38 @@ test("one setting or all of them go back to default", { skip: SKIP }, async () =
   });
 });
 
+test("the buttons at the bottom follow a change at once", { skip: SKIP }, async () => {
+  await menu({}, async ({ page, open }) => {
+    await open();
+    await legendIs(page, ["Back"]);
+    // Auto, NTSC, PAL and Auto again: what Back does changes with the first and the last.
+    const took = await page.evaluate(async () => {
+      const frame = () => new Promise((r) => requestAnimationFrame(r)), out = [];
+      for (const want of [true, true, false, true, true, false]) {
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        let n = 0;
+        while (document.querySelector(".desk-legend").textContent.includes("Discard") !== want && n < 99) { await frame(); n++; }
+        out.push(n);
+        await frame();
+      }
+      return out;
+    });
+    assert.ok(took.every((n) => n <= 3), `frames until the buttons were right: ${took}`);
+  });
+});
+
+test("a row opens without its name moving", { skip: SKIP }, async () => {
+  await menu({}, async ({ page, press, open }) => {
+    await open();
+    await settled(page);
+    const inset = () => page.evaluate(() => [...document.querySelectorAll(".cs-r")].map((r) => Math.round(r.querySelector(".cs-n").getBoundingClientRect().top - r.getBoundingClientRect().top)));
+    const all = new Set(await inset());
+    await press("ArrowDown");
+    for (let i = 0; i < 6; i++) { (await inset()).forEach((x) => all.add(x)); await page.waitForTimeout(40); }
+    assert.ok(Math.max(...all) - Math.min(...all) <= 1, `the names are ${[...all]} from the top of their rows`);
+  });
+});
+
 test("the mouse changes a row and applies on the left", { skip: SKIP }, async () => {
   await menu({}, async ({ page, open }) => {
     await open();

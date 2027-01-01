@@ -111,7 +111,7 @@ export function onLegendChange(cb: () => void) {
   legendSubs.add(cb);
   return () => legendSubs.delete(cb);
 }
-function notifyLegend() { legendSubs.forEach((f) => f()); }
+export function notifyLegend() { legendSubs.forEach((f) => f()); }
 
 // `hovered` is only updated by pointer movement, so a page opening under a
 // still cursor (a game's detail page over the cover that was clicked) left it

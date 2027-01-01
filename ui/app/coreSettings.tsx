@@ -20,27 +20,46 @@ const still = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matc
 // Clear of the edges, and of the fade at the bottom.
 const ABOVE = 8, HEAD = 48, BELOW = 44;
 
-/** Keep a row in view while it opens and the one before it closes: both move
- *  what is below them, so where to scroll to is asked at every frame. A section
+// How a row opens and the list scrolls: one movement, so both go by this.
+const MS = 240, CURVE = [0.2, 0.6, 0.35, 1], EASE = `${MS / 1000}s cubic-bezier(${CURVE.join()})`;
+function eased(x: number): number {
+  const [x1, y1, x2, y2] = CURVE;
+  const at = (a: number, b: number, u: number) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
+  let low = 0, high = 1;
+  for (let i = 0; i < 20; i++) { const u = (low + high) / 2; if (at(x1, x2, u) < x) low = u; else high = u; }
+  return x >= 1 ? 1 : at(y1, y2, low);
+}
+
+/** Where the list has to be scrolled to for `row`, once every row has opened or closed. */
+function aim(list: HTMLElement, row: HTMLElement, head: boolean, toTop: boolean): number {
+  let above = 0, own = 0, all = 0;
+  for (const text of Array.from(list.querySelectorAll<HTMLElement>('.cs-i'))) {
+    const grows = (text.classList.contains('cs-open') ? text.firstElementChild!.scrollHeight : 0) - text.offsetHeight;
+    all += grows;
+    if (row.contains(text)) own += grows;
+    else if (row.compareDocumentPosition(text) & 2) above += grows;
+  }
+  const top = row.offsetTop - list.offsetTop + above, high = top - (head ? HEAD : ABOVE);
+  const low = top + row.offsetHeight + own + BELOW - list.clientHeight;
+  // What is in view now moves along with the rows above it.
+  const now = list.scrollTop;
+  const to = toTop || now > high ? high : now < low ? Math.min(low, high) : now;
+  return Math.max(0, Math.min(list.scrollHeight + all - list.clientHeight, to));
+}
+
+/** Keep a row in view while it opens and the one before it closes. A section
  *  that was jumped to goes to the top. */
 function follow(list: HTMLElement, row: HTMLElement, head: boolean, toTop: boolean): () => void {
   const win = list.ownerDocument.defaultView ?? window;
-  const start = win.performance.now();
-  let frame = 0, last = start, calm = start, was = '';
+  let frame = 0, start = 0, from = 0, to = 0, more = 3;
   const step = (now: number) => {
-    const top = row.offsetTop - list.offsetTop, above = head ? HEAD : ABOVE;
-    const low = top + row.offsetHeight + BELOW - list.clientHeight, high = top - above;
-    const most = list.scrollHeight - list.clientHeight;
-    const to = Math.min(most, Math.max(0, toTop || list.scrollTop > high ? high : list.scrollTop < low ? Math.min(low, high) : list.scrollTop));
-    const by = (to - list.scrollTop) * (still() ? 1 : 1 - Math.exp(-(now - last) / 55));
-    last = now;
-    // Whole pixels at least, or the last few are never covered.
-    if (by) list.scrollTop += Math.abs(by) < 1 ? Math.sign(by) * Math.min(1, Math.abs(to - list.scrollTop)) : by;
-    // Until nothing has moved for longer than a row takes to start opening: a busy
-    // computer opens it late. Never for good, if something keeps moving.
-    const at = `${list.scrollTop} ${to} ${row.offsetHeight} ${list.scrollHeight}`;
-    if (at !== was) { was = at; calm = now; }
-    if (now - calm < 300 && now - start < 3000) frame = win.requestAnimationFrame(step);
+    // From the first frame on, when the rows know whether they are open.
+    if (!start) { start = now; from = list.scrollTop; to = aim(list, row, head, toTop); }
+    const p = still() ? 1 : eased((now - start) / MS);
+    if (to !== from) list.scrollTop = from + (to - from) * p;
+    if (p < 1) { frame = win.requestAnimationFrame(step); return; }
+    // A row that was still moving when this began can have ended elsewhere.
+    if (more-- && Math.abs(aim(list, row, head, toTop) - list.scrollTop) > 2) { start = 0; frame = win.requestAnimationFrame(step); }
   };
   frame = win.requestAnimationFrame(step);
   return () => win.cancelAnimationFrame(frame);
@@ -202,12 +221,12 @@ export const CORE_SETTINGS_CSS = `
 .cs-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: none; padding: 4px 4px 40px; margin: -4px;
   -webkit-mask-image: linear-gradient(#000 91%, transparent); mask-image: linear-gradient(#000 91%, transparent); }
 .cs-l::-webkit-scrollbar { display: none; }
-.cs-r { min-height: 56px; box-sizing: border-box; padding: 0 20px; border-radius: 12px; background: rgba(255,255,255,0.11); display: flex; align-items: center; font-size: 16px; font-weight: 600; flex: none; cursor: pointer; outline: none;
-  transition: background 0.2s ease, box-shadow 0.2s ease, min-height 0.24s cubic-bezier(0.22,1,0.36,1), padding 0.24s cubic-bezier(0.22,1,0.36,1); }
-.cs-hot { min-height: 76px; padding: 12px 20px; background: rgba(255,255,255,0.2); box-shadow: 0 0 0 2px #8b74e8; }
-.cs-n { flex: 1; min-width: 0; padding-right: 20px; }
-.cs-i { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.24s cubic-bezier(0.22,1,0.36,1), opacity 0.15s ease; } .cs-i > div { min-height: 0; overflow: hidden; }
-.cs-open { grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.24s cubic-bezier(0.22,1,0.36,1), opacity 0.24s ease 0.06s; }
+.cs-r { min-height: 56px; box-sizing: border-box; padding: 18px 20px; border-radius: 12px; background: rgba(255,255,255,0.11); display: flex; align-items: center; font-size: 16px; font-weight: 600; flex: none; cursor: pointer; outline: none;
+  transition: background 0.2s ease, box-shadow 0.2s ease; }
+.cs-hot { background: rgba(255,255,255,0.2); box-shadow: 0 0 0 2px #8b74e8; }
+.cs-n { flex: 1; min-width: 0; line-height: 20px; padding-right: 20px; }
+.cs-i { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows ${EASE}, opacity 0.15s ease; } .cs-i > div { min-height: 0; overflow: hidden; }
+.cs-open { grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows ${EASE}, opacity 0.24s ease; }
 .cs-n span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; font-size: 13.5px; font-weight: 400; line-height: 1.35; color: rgba(255,255,255,0.75); margin-top: 4px; }
 .cs-d span { color: #cfc3ff; font-weight: 600; } .cs-off .cs-n { opacity: 0.75; }
 .cs-r i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #b7a6ff; margin-right: 14px; }

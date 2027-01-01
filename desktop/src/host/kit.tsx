@@ -14,7 +14,7 @@ import {
   type Ref,
 } from "react";
 import { pushModal, type ModalHandle } from "./overlays";
-import { focusFirstIn, inMouseMode, registerFocusable, registerActions } from "./gamepad";
+import { focusFirstIn, inMouseMode, notifyLegend, registerFocusable, registerActions } from "./gamepad";
 import { GamepadButtonId } from "./gamepad-buttons";
 import { playSound } from "./sound";
 import { t } from "../../../ui/app/i18n";
@@ -114,6 +114,15 @@ export const Focusable = forwardRef(function Focusable(
     select: actionDescriptionMap?.[GamepadButtonId.SELECT],
     start: actionDescriptionMap?.[GamepadButtonId.START],
   };
+
+  // A label that changes under the focus is in the legend at once.
+  const labels = Object.values(descRef.current).map(String).join("\n");
+  const shownLabels = useRef(labels);
+  useEffect(() => {
+    if (shownLabels.current === labels) return;
+    shownLabels.current = labels;
+    notifyLegend();
+  }, [labels]);
 
   // Disabled controls (e.g. GameActionButton with disabled) render as this
   // Focusable WITHOUT a `disabled` prop — the callers gate their own onClick and
