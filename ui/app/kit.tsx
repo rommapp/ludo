@@ -704,7 +704,7 @@ export function GameActionButton({ icon, label, name, spoken, onClick, variant =
 // Steam DialogInput styling and apply the V2 theme. Wrapped in Focusable for
 // gamepad navigation; onActivate focuses the inner input to trigger keyboard.
 export const V2SearchField = forwardRef(function V2SearchField(
-  { value, onChange, onButtonDown }: { value: string; onChange: (v: string) => void; onButtonDown?: (e: any) => void },
+  { value, onChange, onButtonDown, onEnter }: { value: string; onChange: (v: string) => void; onButtonDown?: (e: any) => void; onEnter?: () => void },
   fwdRef: Ref<any>,
 ) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -718,6 +718,7 @@ export const V2SearchField = forwardRef(function V2SearchField(
         else if (fwdRef) (fwdRef as any).current = el;
       }}
       noFocusRing aria-label={t('nav.search')} onButtonDown={onButtonDown}
+      onKeyDownCapture={onEnter ? (e: any) => { if (e.key === 'Enter' && e.target?.tagName === 'INPUT') onEnter(); } : undefined}
       onActivate={() => {
         const input = wrapperRef.current?.querySelector('input');
         if (input) input.focus();

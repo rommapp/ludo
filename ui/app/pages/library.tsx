@@ -2,7 +2,7 @@ import { LibGame, LibGroup } from "../types";
 import { viewerOpen } from "../glass";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from "react";
 import { dateLocale, t, tLanguage, useLocale } from "../i18n";
-import { deleteCollectionRoms, getConfig, getMostPlayed, getRecapDue, dismissRecap, playTimeSyncIfDue, getHomeData, getLibraryGames, getLibraryGroups, getResumeStateEnabled, getServiceStatus, repairEmulatorPaths, searchGames, toggleCollectionSync, checkLibraryStale, refreshFromRomm} from "../rpc";
+import { deleteCollectionRoms, getConfig, getMostPlayed, getRecapDue, dismissRecap, playTimeSyncIfDue, getHomeData, getLibraryGames, getLibraryGroups, getResumeStateEnabled, getServiceStatus, repairEmulatorPaths, searchGames, searchGamesLocal, toggleCollectionSync, checkLibraryStale, refreshFromRomm} from "../rpc";
 import { CardRow, CollectionTile, GameTile, PlatformTile, _resumeStatesPref, _setResumeStatesPref, _stateThumbListeners, _stateThumbs, loadStateThumbs, tileElFor} from "../tiles";
 import { _autoFocusFirstRef, _forceGamepadFocus, _gpFocusEl, playSteamSound, returnFocusRomId, setReturnFocusTarget, useAutoFocus, focusIsInDialogOver } from "../shell";
 import { Bumper, GameActionButton, PickerModal, RowActionPill, V2SearchField, useEtaFromPct, Shimmer} from "../kit";
@@ -41,7 +41,7 @@ import { v2Page, V2Focus } from "../focus";
 import { _dlActive, onProgress, progressOf, runCollectionBatch, useBatchJob, watchProgress } from "../downloads";
 import { EmuStalePath, InstallProgressBar, emulatorAdvice, installSize, loadEmulatorStatus, publishEmulatorStatus, startEmulatorInstall, useEmulatorInstall, useEmulatorStatus } from "../emulator";
 import { useVirtualGrid } from "../virtual-grid";
-import { RecentSearches, downToRecent, recentSearches, rememberSearch } from "../recentSearches";
+import { RecentSearches, downToRecent, recentSearches, useSearchMemory } from "../recentSearches";
 // The library: home, platforms, collections, search, and the grid underneath.
 //
 // The root page keeps all four panels mounted and hides the inactive ones
@@ -265,6 +265,15 @@ function useStaleLibrary(): StaleInfo | null {
   return s;
 }
 
+/** RomM's answer with the matches it left out: it returns 200 at most. What is
+ *  on screen keeps its place when the highlight is already among it. */
+function mergeResults(server: LibGame[], local: LibGame[], shown: LibGame[] | null): LibGame[] {
+  const all = new Map([...local, ...server].map((g) => [g.rom_id, g]));
+  const first = (shown ?? []).flatMap((g) => { const n = all.get(g.rom_id); return n && all.delete(g.rom_id) ? [n] : []; });
+  const key = (g: LibGame) => (g.name || '').toLowerCase();
+  return [...first, ...[...all.values()].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))];
+}
+
 export function SearchPanel({ onOpen, onBg, visible }: { onOpen: (g: LibGame) => void; onBg: (uri: string | null) => void; visible: boolean }) {
   // Minimum characters before we hit the backend. Browsing the whole library
   // (empty query) renders every cover tile, which tanks performance on big
@@ -276,6 +285,8 @@ export function SearchPanel({ onOpen, onBg, visible }: { onOpen: (g: LibGame) =>
   const [loading, setLoading] = useState(false);
   const query = q.trim();
   const tooShort = query.length < MIN_CHARS;
+  const memory = useSearchMemory(query, visible, setRecent);
+  const resultsRef = useRef(results); resultsRef.current = results;
   useEffect(() => {
     // Below the threshold: don't search, clear any prior results.
     if (tooShort) { setResults([]); setLoading(false); return; }
@@ -285,14 +296,38 @@ export function SearchPanel({ onOpen, onBg, visible }: { onOpen: (g: LibGame) =>
     // shown when there's nothing to display yet (see render below).
     setLoading(true);
     let alive = true;
+    // The library in memory answers at once; RomM knows more (alternative
+    // names, games not fetched yet) but takes its time.
+    let local: LibGame[] = [];
+    let answered = false;
+    const full = (r: any) => {
+      const inGrid = !!grid.ref.current?.contains(host.uiDocument().activeElement);
+      const games = mergeResults(r?.success ? (r.games || []) : [], local, inGrid ? resultsRef.current : null);
+      setResults(games);
+      if (games.length) memory.found(query);
+    };
+    const asked = searchGamesLocal(q).then((r) => {
+      if (!alive || !r?.success) return;
+      local = r.games || [];
+      if (!answered && local.length) setResults(local);
+    }).catch(() => {});
     const t = setTimeout(async () => {
-      try { const r = await searchGames(q); if (alive) setResults(r?.success ? (r.games || []) : []); }
-      catch { if (alive) setResults([]); }
-      finally { if (alive) setLoading(false); }
+      if (alive && local.length) memory.found(query);
+      let r: any = null;
+      try { r = await searchGames(q); } catch { /* the local ones stay */ }
+      await asked;
+      if (!alive) return;
+      answered = true;
+      full(r);
+      setLoading(false);
     }, 250);
     // A download or delete elsewhere (the details page) changes what the
     // results say: search again so their tiles don't keep the old state.
-    const again = () => { void searchGames(q).then((r) => { if (alive && r?.success) setResults(r.games || []); }).catch(() => {}); };
+    const again = () => { void Promise.all([searchGamesLocal(q), searchGames(q)]).then(([l, r]) => {
+      if (!alive || !r?.success) return;
+      if (l?.success) local = l.games || [];
+      full(r);
+    }).catch(() => {}); };
     _libRefreshListeners.add(again);
     return () => { alive = false; clearTimeout(t); _libRefreshListeners.delete(again); };
   }, [q]);
@@ -302,7 +337,7 @@ export function SearchPanel({ onOpen, onBg, visible }: { onOpen: (g: LibGame) =>
 
   // Stable callback identity so memo(GameTile) isn't invalidated each render.
   const onOpenRef = useRef(onOpen);
-  onOpenRef.current = (g) => { setRecent(rememberSearch(query)); onOpen(g); };
+  onOpenRef.current = (g) => { memory.opened(); onOpen(g); };
   const openGame = useRef((g: LibGame) => onOpenRef.current(g)).current;
   const onBgRef = useRef(onBg); onBgRef.current = onBg;
   const setBg = useRef((uri: string | null) => onBgRef.current(uri)).current;
@@ -352,7 +387,7 @@ export function SearchPanel({ onOpen, onBg, visible }: { onOpen: (g: LibGame) =>
             on-device; these two were the last phantoms after the tiles got
             focusable={visible}). Remount is cheap — it's one input, and `q`
             lives up here so the text survives. */}
-        {visible ? <V2SearchField ref={searchFieldRef} value={q} onChange={setQ} onButtonDown={downToRecent} />
+        {visible ? <V2SearchField ref={searchFieldRef} value={q} onChange={setQ} onButtonDown={downToRecent} onEnter={memory.enter} />
           : <div style={{ height: '40px' }} />}
       </div>
       {!query && recent.length > 0 ? (

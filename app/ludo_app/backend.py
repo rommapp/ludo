@@ -23,6 +23,10 @@ import re
 import sys
 import threading
 import time
+try:
+    import unicodedata
+except ImportError:        # Decky's Python ships without some modules
+    unicodedata = None
 import subprocess
 import shutil
 import os
@@ -10415,6 +10419,41 @@ class LudoBackend:
             logging.error(f"get_library_games error: {e}", exc_info=True)
             return {'success': False, 'games': [], 'message': str(e)}
 
+    @staticmethod
+    def _search_text(text):
+        """Case and accents don't count: "pokemon" finds "Pokémon"."""
+        if unicodedata:
+            text = ''.join(c for c in unicodedata.normalize('NFKD', text or '')
+                           if not unicodedata.combining(c))
+        return (text or '').casefold()
+
+    def _search_local(self, query):
+        """The games in memory whose title or file name has every word."""
+        words = self._search_text(query).split()
+        offline = self._is_offline()
+        out = []
+        for g in self._visible_games():
+            if offline and not g.get('is_downloaded'):
+                continue
+            names = self._search_text(f"{g.get('display_name') or ''}\n{g.get('name') or ''}")
+            if words and all(w in names for w in words):
+                out.append(g)
+        out.sort(key=lambda g: (g.get('display_name') or g.get('name') or '').lower())
+        games = []
+        for g in out[:500]:
+            sg = self._serialize_game(g)
+            sg['platform'] = self._platform_name_for(g)
+            games.append(sg)
+        return {'success': True, 'games': games}
+
+    async def search_games_local(self, query: str):
+        """What search can show at once, while RomM is still being asked."""
+        try:
+            return await asyncio.to_thread(self._search_local, query)
+        except Exception as e:
+            logging.error(f"search_games_local error: {e}", exc_info=True)
+            return {'success': False, 'games': [], 'message': str(e)}
+
     async def search_games(self, query: str):
         """Search the whole library, mirroring RomM's Search view.
 
@@ -10425,17 +10464,7 @@ class LudoBackend:
         q = (query or '').strip()
         offline = self._is_offline()
         def fallback():
-            out = []
-            offline_now = self._is_offline()
-            for g in self._visible_games():
-                if offline_now and not g.get('is_downloaded'):
-                    continue
-                if q.lower() in (g.get('name') or '').lower():
-                    sg = self._serialize_game(g)
-                    sg['platform'] = self._platform_name_for(g)
-                    out.append(sg)
-            out.sort(key=lambda x: (x.get('name') or '').lower())
-            return {'success': True, 'games': out[:200]}
+            return self._search_local(q)
         if not q:
             # Mirror RomM's Search view: with no term, show the whole library
             # (downloaded-only while offline).

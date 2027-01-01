@@ -1,11 +1,12 @@
 /**
  * The searches that found something, shown while the search field is empty.
  *
- * One is remembered when a game is opened from its results, so the halves of
- * words typed on the way there never are. Kept in localStorage, which each
+ * One is remembered when a game is opened from its results, on Enter, and when
+ * the field is cleared or left with results on screen: see useSearchMemory. The
+ * halves of words typed on the way there never are. Kept in localStorage, which each
  * profile has its own copy of (storage.ts).
  */
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { FaClock, FaTimes } from "react-icons/fa";
 import { Focusable, GamepadButton, host } from "@ludo/host";
 import { V2 } from "./theme";
@@ -33,6 +34,39 @@ function save(list: string[]): string[] {
 const without = (q: string) => recentSearches().filter((s) => s.toLowerCase() !== q.toLowerCase());
 
 export const rememberSearch = (q: string) => save([q, ...without(q)].slice(0, MAX));
+
+/**
+ * Which search to remember once the field is cleared or the page is left.
+ *
+ * Deleting "zelda" letter by letter also finds things for "zel", so a search
+ * counts until something else is typed, not until it gets shorter.
+ */
+export function useSearchMemory(query: string, visible: boolean, onChange: (items: string[]) => void) {
+  const best = useRef('');
+  const last = useRef('');
+  const now = useRef(query);
+  now.current = query;
+  const keep = (s: string) => {
+    best.current = '';
+    if (s) onChange(rememberSearch(s));
+  };
+  const keepRef = useRef(keep); keepRef.current = keep;
+  useEffect(() => { if (!query) keepRef.current(best.current); }, [query]);
+  useEffect(() => { if (!visible) keepRef.current(best.current); }, [visible]);
+  useEffect(() => () => keepRef.current(best.current), []);
+  return {
+    /** This search has results on screen. */
+    found: (q: string) => {
+      if (q !== now.current) return;
+      last.current = q;
+      if (!best.current.startsWith(q)) best.current = q;
+    },
+    /** Enter in the field. */
+    enter: () => { if (query && last.current === query) keep(query); },
+    /** A game was opened from the results. */
+    opened: () => keep(query),
+  };
+}
 
 /** Down goes to the newest search. By position it would be Clear, then the ✕
  *  under that; Up from the first one still reaches Clear. */
