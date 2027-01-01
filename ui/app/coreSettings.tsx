@@ -136,6 +136,13 @@ export function CoreChanges({ options, chosen }: { options: CoreSetting[]; chose
   );
 }
 
+/** The same for a screen reader. */
+export function changesText(options: CoreSetting[], chosen: Record<string, string>): string {
+  const changed = options.filter((o) => chosen[o.key] !== o.was), more = changed.length - 4;
+  return [...changed.slice(0, 4).map((o) => `${o.name}, ${shown(o, chosen[o.key])}, ${t('ingame.coreWas', { value: shown(o, o.was) })}.`),
+    more > 0 && t('ingame.coreMore', { count: more })].filter(Boolean).join(' ');
+}
+
 /** `count`: how many differ from what the game runs with. */
 export function CoreSettingsList({ emulator, settings, chosen, count, onChoose, onApply, onBack, focusRef }: {
   emulator?: boolean; settings: CoreSettings; chosen: Record<string, string>; count: number;

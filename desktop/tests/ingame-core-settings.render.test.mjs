@@ -370,6 +370,39 @@ test("a screen reader is told the section, the setting and its value", { skip: S
   });
 });
 
+test("a screen reader is told what each answer does", { skip: SKIP }, async () => {
+  // What is read: the name, and the small line under it as its description.
+  const told = (page) => page.evaluate(() => [...document.querySelectorAll(".ig-sec .ig-choice, .ig-sec .ig-card")].map((e) =>
+    [e.getAttribute("aria-label"), e.getAttribute("aria-description"), e.querySelector("span:not(.ig-spin)")?.textContent]));
+  const all = async (page, n) => {
+    const tiles = await told(page);
+    assert.equal(tiles.length, n);
+    for (const [name, about, seen] of tiles) assert.ok(name && about && about === seen, JSON.stringify([name, about, seen]));
+  };
+  await menu({}, async ({ page, press }) => {
+    assert.match(await page.getByRole("dialog").getAttribute("aria-label"), /^Home Alone, SNES/);
+    // With the buttons alone: after a click they go on from under the pointer.
+    await press("ArrowRight", "ArrowRight", "Enter");
+    await on(page, ".ig-choice");
+    await all(page, 1);
+    await press("Escape");
+    await on(page, '[data-ig="load"]');
+    await press("ArrowRight", "ArrowRight", "ArrowRight", "Enter");
+    await on(page, ".ig-choice");
+    await all(page, 2);
+    await press("Escape");
+    await on(page, '[data-ig="exit"]');
+    await press("ArrowLeft", "ArrowLeft", "Enter");
+    await on(page, ".cs-r");
+    await press("ArrowRight", "Escape");
+    await on(page, ".cs-ask .ig-choice");
+    await all(page, 4);
+    const ask = page.locator(".cs-ask");
+    assert.equal(await ask.getAttribute("aria-label"), "Restart the game to use 1 new setting?");
+    assert.equal(await ask.getAttribute("aria-description"), "Console Region, NTSC, was Auto.");
+  });
+});
+
 test("save and restart starts the same game again", { skip: SKIP }, async () => {
   await menu({}, async ({ page, press, open, calls, shot, hot }) => {
     await open();
