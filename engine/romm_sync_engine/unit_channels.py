@@ -15,10 +15,8 @@ account and common saves, a Switch title's account and device saves. They go up 
 RomM's channels give a unit any emulator of the platform can be given.
 """
 
-import datetime
 import io
 import re
-import shutil
 import zipfile
 from pathlib import Path
 
@@ -156,8 +154,7 @@ class Ps2Unit(ChannelUnit):
         target = self.path.resolve() if self.path.is_symlink() else self.path
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_file():
-            stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-            shutil.copy2(target, str(target) + (f'.local-{stamp}' if backup else '.backup'))
+            ps2_memcard.backup_card(target, local=backup)
         try:
             sigil_saves.restore(
                 data, game_info, self.m._PS2_LAYOUT, target.name, str(target.parent),

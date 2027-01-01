@@ -8,7 +8,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
+from itertools import permutations
 from pathlib import Path
 from unittest import mock
 
@@ -172,12 +174,76 @@ def eden(d):
         check('baseline only after success', client.confirmed, [(41, 'dev')])
         check('no longer awaited', m._eden_awaiting_restore(), {})
 
+        # Different RomM slots would all unpack into this one title directory.
+        # A successful no-op for the primary save must leave it in place.
+        local = save / 'Autosave.save'
+        local.write_bytes(b'LOCAL')
+        named = dict(op, action='download', slot='checkpoint', save_id=42)
+        current = dict(op, action='no_op', slot='autosave')
+        game = {'rom_id': 7, 'is_downloaded': True, 'platform_slug': 'switch'}
+        m.get_games = lambda: [game]
+        m.retroarch = mock.Mock(save_dirs={})
+        settings = {'device_id': 'dev', 'eden_data_dir': str(data)}
+        m.settings.get = lambda s, k, d='': settings.get(k, d)
+        packed = E.pack_parts({'account': save}, BASE, d / 'local.zip')
+        m.build_sync_inventory = lambda: [dict(current, _path=str(packed))]
+        m._record_synced = m.mark_all_synced = lambda *a, **kw: False
+        m.save_download_blocked = set()
+        client.authenticated = True
+        client.negotiate_sync = lambda *_: (1, [current, named])
+        client.complete_sync_session = mock.Mock()
+        client.confirmed.clear()
+        result = m.run_negotiated_save_sync()
+        check('no named slot downloaded', (result['downloaded'], result['errors']), (0, 0))
+        check('active progress survived', local.read_bytes(), b'LOCAL')
+        check('no baseline for a skipped slot', client.confirmed, [])
+
+        # A first upload can also arrive alongside server-only checkpoints.
+        others = [named, dict(named, slot='manual', save_id=43, emulator=''),
+                  dict(named, slot='backup', save_id=44, emulator='ryujinx')]
+        m._activity_lock = threading.Lock()
+        m._activity_uploads = []
+        client.upload_save = mock.Mock(return_value=True)
+        for order in permutations(others):
+            local.write_bytes(b'LOCAL')
+            client.negotiate_sync = lambda *_: (2, [dict(current, action='upload'), *order])
+            result = m.run_negotiated_save_sync()
+            check('only the primary uploaded',
+                  (result['uploaded'], result['downloaded'], result['errors']), (1, 0, 0))
+            check('uploaded progress survived', local.read_bytes(), b'LOCAL')
+
+        # The primary still restores, regardless of where it appears in the batch.
+        primary = dict(current, action='download')
+        for ops in ([primary, *others], [*others, primary]):
+            client.confirmed.clear()
+            client.negotiate_sync = lambda *_: (3, ops)
+            result = m.run_negotiated_save_sync()
+            check('only the primary restored', (result['downloaded'], result['errors']), (1, 0))
+            check('only the primary confirmed', client.confirmed, [(41, 'dev')])
+
+        # Other platforms keep their named slots. An unloaded Switch game
+        # can still be recognized by its emulator.
+        other_slot = dict(named, rom_id=8, emulator='snes9x')
+        unlabeled = dict(named, rom_id=9, emulator='Ryujinx')
+        legacy = dict(named, slot=None)
+        check('keep other slots and legacy primary saves',
+              m._pick_tile_saves([other_slot, unlabeled, legacy], []), [other_slot, legacy])
+
         # Deleting the server's save must release the hold.
         m._set_eden_awaiting_restore(BASE, op)
         client.user_saves = []
         check('released once the server has none',
               m._eden_restore_still_owed(BASE, m._eden_awaiting_restore()[BASE]), False)
         check('released on disk', m._eden_awaiting_restore(), {})
+
+        # A named save cannot satisfy a pending first-boot autosave restore.
+        m._set_eden_awaiting_restore(BASE, op)
+        client.user_saves = [named, current]
+        check('primary still pending',
+              m._eden_restore_still_owed(BASE, m._eden_awaiting_restore()[BASE]), True)
+        client.user_saves = [named]
+        check('named slots alone do not block new saves',
+              m._eden_restore_still_owed(BASE, m._eden_awaiting_restore()[BASE]), False)
 
         # One real profile and a game never booted: restores right away.
         other = '0100000000010000'

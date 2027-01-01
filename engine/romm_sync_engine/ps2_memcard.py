@@ -29,8 +29,13 @@ import datetime
 import io
 import os
 import re
+import shutil
 import struct
+import time
 import zipfile
+from pathlib import Path
+
+from . import folder_saves
 
 MAGIC = b'Sony PS2 Memory Card Format '
 PAGE = 512
@@ -541,6 +546,22 @@ def _zip_folders(zip_bytes, save_id):
     return out
 
 
+def backup_card(card_path, *, local=False, original=None):
+    """Keep the rolling .backup, retaining rapid replacements as local copies."""
+    card = Path(card_path)
+    saved = folder_saves.backup_path(card.parent, card.name + '.local')
+    # Finish the copy before moving the previous backup out of the way.
+    if original is None:
+        shutil.copyfile(card, saved)
+    else:
+        saved.write_bytes(original)
+    if not local:
+        backup = card.with_name(card.name + '.backup')
+        if backup.is_file() and time.time() - backup.stat().st_mtime < 1:
+            backup.replace(folder_saves.backup_path(card.parent, card.name + '.local'))
+        saved.replace(backup)
+
+
 def restore_zip(card_path, zip_bytes, save_id):
     """Put a game's save from an Argosy-shaped zip into a card image.
 
@@ -586,8 +607,7 @@ def restore_zip(card_path, zip_bytes, save_id):
         f.flush()
         os.fsync(f.fileno())
     if original:
-        with open(f'{card_path}.backup', 'wb') as f:
-            f.write(original)
+        backup_card(card_path, original=original)
     os.replace(tmp, card_path)
     return sorted(folders)
 

@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -81,14 +82,14 @@ def zip_roots(zip_path):
         return {i.filename.split('/', 1)[0] for i in z.infolist() if '/' in i.filename}
 
 
+def backup_path(directory, name, suffix=''):
+    """Give each restore its own backup, even within the same second."""
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    return Path(directory) / f'{name}-{stamp}-{uuid.uuid4().hex}{suffix}'
+
+
 def _back_up(folder, backup_dir):
-    """Move ``folder`` into ``backup_dir`` under a name not taken yet: two
-    restores can come within the same second."""
-    name = f'{folder.name}-{time.strftime("%Y%m%d-%H%M%S")}'
-    dest, n = Path(backup_dir) / name, 1
-    while dest.exists():
-        n += 1
-        dest = Path(backup_dir) / f'{name}-{n}'
+    dest = backup_path(backup_dir, folder.name)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(folder), str(dest))
 

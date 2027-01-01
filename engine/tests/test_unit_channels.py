@@ -29,6 +29,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -575,6 +576,53 @@ def test_older_server():
                   (server.legacy_uploads, server.manifests), (1, []))
 
 
+def test_rapid_restores():
+    """Two different restores in one second must keep both displaced saves."""
+    for cls in KINDS:
+        with world() as (tmp, server):
+            server.server_features = {}
+            a = cls(tmp, 'a', server)
+            a.play(cls.ONE)
+            server.op = {'action': 'download', 'save_id': 1,
+                         'file_name': 'autosave' + ('.gci' if cls is GameCube else '.zip')}
+            with mock.patch('time.time', return_value=1700000000), \
+                    mock.patch('time.strftime', return_value='20231114-221320'):
+                for files in (cls.OTHER, cls.NEWER):
+                    server.legacy = cls.pack(files)
+                    a.sync()
+                    check(f'{cls.slug}: primary restored', a.files() == files, True)
+            kept = set()
+            for path in (a.root / 'cache' / 'save_backups').rglob('*'):
+                if path.is_file() and path.suffix == '.zip':
+                    with zipfile.ZipFile(path) as z:
+                        kept.update(z.read(n) for n in z.namelist())
+                elif path.is_file():
+                    kept.add(path.read_bytes())
+            for old in (cls.ONE, cls.OTHER):
+                check(f'{cls.slug}: prior contents recoverable',
+                      set(old.values()) <= kept, True)
+
+
+def test_named_slots():
+    """A named checkpoint must never replace a game's one active save."""
+    for cls in KINDS:
+        with world() as (tmp, server):
+            server.server_features = {}
+            a = cls(tmp, 'a', server)
+            a.play(cls.NEWER)
+            server.legacy = cls.pack(cls.ONE)
+            op = {'action': 'download', 'rom_id': 7, 'save_id': 1, 'slot': 'checkpoint',
+                  'file_name': 'older' + ('.gci' if cls is GameCube else '.zip')}
+            server.negotiate_sync = lambda d, inv: ('s', [op])
+            a.sync()
+            check(f'{cls.slug}: leave the named checkpoint on the server',
+                  (server.legacy_downloads, a.files() == cls.NEWER), (0, True))
+            check(f'{cls.slug}: a named conflict cannot replace the active save',
+                  a.m._pick_tile_saves([dict(op, action='conflict')], []), [])
+            check(f'{cls.slug}: an explicit restore still works',
+                  a.m._restore_standalone_save(op, 'a', None) and a.files() == cls.ONE, True)
+
+
 def test_legacy_first():
     for cls in KINDS:
         with world() as (tmp, server):
@@ -984,8 +1032,9 @@ def test_at_play():
             server.legacy = cls.pack(cls.ONE)
             row = {'id': 9, 'file_name': 'autosave' + ('.gci' if cls is GameCube else '.zip'),
                    'updated_at': '2026-01-01T00:00:00+00:00', 'content_hash': 'x'}
+            rows = [dict(row, id=10, slot='checkpoint', updated_at='2026-02-01T00:00:00+00:00')]
             details = type('R', (), {'status_code': 200, 'json': staticmethod(
-                lambda: {'user_saves': [row], 'user_states': []})})()
+                lambda: {'user_saves': rows, 'user_states': []})})()
             server.base_url = 'http://romm'
             server.session = type('Http', (), {'get': staticmethod(lambda *a, **k: details)})()
             b.m.parent_window = None
@@ -1000,6 +1049,14 @@ def test_at_play():
             c.m._content_dir_for_game = lambda g: None
             c.here()
             c.m.download_saves_for_specific_game(c.game)
+            check(f'{cls.slug}: Play leaves a named save alone',
+                  (c.files(), server.legacy_downloads), ({}, 0))
+            rows.append(row)  # Legacy primary without a slot still restores.
+            with mock.patch.object(server, 'download_save_by_id',
+                                   wraps=server.download_save_by_id) as fetch:
+                c.m.download_saves_for_specific_game(c.game)
+                if fetch.called:
+                    check(f'{cls.slug}: Play picked the older primary', fetch.call_args[0][0], 9)
             # An older Cemu or Eden row is the background sync's to restore.
             own = cls in (WiiU, WiiUCore, Switch)
             check(f'{cls.slug}: with no channel, Play restores that row',

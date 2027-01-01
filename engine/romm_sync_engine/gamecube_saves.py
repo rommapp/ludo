@@ -24,6 +24,8 @@ import time
 import zipfile
 from pathlib import Path
 
+from . import folder_saves
+
 GCI_SUFFIX = '.gci'
 
 # The GCI header: the directory entry Dolphin keeps per save. The game code at
@@ -204,17 +206,16 @@ def restore(artifact, target_dir, code, backup_dir=None, name=None, only_same=Fa
         raise ValueError('no GCI files in the save')
 
     target_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime('%Y%m%d-%H%M%S')
+    backup = folder_saves.backup_path(backup_dir, code) if backup_dir else None
     identities = {(d[_GAME_CODE], d[_MAKER_CODE], d[_FILE_NAME].split(b'\0')[0])
                   for _m, d in incoming}
     for existing in list(target_dir.iterdir()):
         if (existing.is_file() and existing.suffix.lower() == GCI_SUFFIX
                 and game_code(existing) == code
                 and (not only_same or _identity(existing) in identities)):
-            if backup_dir:
-                dest = Path(backup_dir) / f'{code}-{stamp}'
-                dest.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(existing), dest / existing.name)
+            if backup:
+                backup.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(existing), backup / existing.name)
             else:
                 existing.unlink()
     written = []

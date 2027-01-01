@@ -13,6 +13,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -62,8 +63,16 @@ def main():
         # running Eden, which would make the result depend on the machine.
         E.eden_is_running = lambda: False
 
-        result = E.unpack_save(archive, MK8D, extra_data_dir=data,
-                               backup_dir=backups)
+        # Two restores in the same second must each keep what they replaced.
+        with patch.object(E.time, 'time', return_value=1700000000):
+            result = E.unpack_save(archive, MK8D, extra_data_dir=data,
+                                   backup_dir=backups)
+            second = E.unpack_save(archive, MK8D, extra_data_dir=data,
+                                   backup_dir=backups)
+        check('distinct backups in one second', result['backup'] != second['backup'], True)
+        with zipfile.ZipFile(second['backup']) as z:
+            check('second backup keeps the first restore',
+                  z.read(f'{MK8D}/sg00.dat'), b'NEW')
         check('restored into the discovered save dir', result['path'], save)
         check('file count', result['files'], 2)
         check('contents replaced', (save / 'sg00.dat').read_bytes(), b'NEW')

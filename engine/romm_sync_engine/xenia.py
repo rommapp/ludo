@@ -21,7 +21,6 @@ import os
 import re
 import shutil
 import struct
-import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -309,8 +308,7 @@ def restore(zip_path, saves, title, backup_dir=None):
             target.write_bytes(header or make_header(name, title))
     if saves.exists():
         if backup_dir:
-            kept = Path(backup_dir) / f'{title}-{time.strftime("%Y%m%d-%H%M%S")}'
-            shutil.rmtree(kept, ignore_errors=True)
+            kept = folder_saves.backup_path(backup_dir, title)
             kept.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(saves), str(kept))
         else:

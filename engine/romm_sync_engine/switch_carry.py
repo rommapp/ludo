@@ -16,7 +16,6 @@ import json
 import logging
 import os
 import shutil
-import time
 from pathlib import Path
 
 from . import emulator_saves, switch_emulators
@@ -65,9 +64,8 @@ def _copy(source, target, title_id, part):
     target.mkdir(parents=True, exist_ok=True)
     if any(p.is_file() for p in target.rglob('*')):
         name = title_id if part == 'account' else f'{title_id}-device'
-        emulator_saves.pack_parts(
-            {part: target}, title_id,
-            cache_dir() / 'save_backups' / f'{name}-{int(time.time())}.zip')
+        emulator_saves.backup_parts(
+            {part: target}, title_id, cache_dir() / 'save_backups', name=name)
     staging = target.with_name(target.name + '.incoming')
     shutil.rmtree(staging, ignore_errors=True)
     try:

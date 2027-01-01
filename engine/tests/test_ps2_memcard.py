@@ -18,6 +18,7 @@ import zipfile
 import tempfile
 import zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -229,6 +230,15 @@ def write_side():
               contents(other)['BESLES-50000DATA'], {'data': b'other game'})
         with open(other + '.backup', 'rb') as f:
             check('the previous card is kept as .backup', f.read() == before, True)
+
+        # A second restore in the same second must not discard the first card.
+        prior = Path(other).read_bytes()
+        with mock.patch('time.time', return_value=os.stat(other + '.backup').st_mtime):
+            M.restore_zip(other, zip_of(save), 'SLUS-20152')
+        check('the latest card still uses .backup',
+              Path(other + '.backup').read_bytes() == prior, True)
+        check('the first backup survived',
+              any(p.read_bytes() == before for p in Path(tmp).glob('Shared.ps2.local-*')), True)
 
         # Replacing a save frees the old one's clusters.
         start = used(path)

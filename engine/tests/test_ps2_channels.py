@@ -375,6 +375,24 @@ def test_at_play():
               b.m._save_in_channel(7, 'b'), False)
 
 
+def test_named_slots():
+    with world() as (tmp, server):
+        server.server_features = {}
+        a = Device(tmp, 'a', server)
+        a.play(SAVE)
+        server.legacy = zip_of(NEWER)
+        for name in ('checkpoint.zip', 'checkpoint.ps2'):
+            op = {'action': 'download', 'rom_id': 7, 'save_id': 1,
+                  'file_name': name, 'slot': 'checkpoint'}
+            server.negotiate_sync = lambda d, inv: ('s', [op])
+            a.sync()
+            check(f'{name} leaves the active card alone',
+                  (server.legacy_downloads, a.save() == SAVE[f'{FOLDER}/{FOLDER}']), (0, True))
+        check('an explicitly selected PS2 save still restores',
+              a.m._restore_standalone_save(dict(op, file_name='checkpoint.zip'), 'a', None)
+              and a.save() == NEWER[f'{FOLDER}/{FOLDER}'], True)
+
+
 def test_other_games_on_card():
     with world() as (tmp, server):
         a = pushed(tmp, server)
