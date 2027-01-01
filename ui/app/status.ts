@@ -351,6 +351,7 @@ let _lastStaleCheck = 0;
 /** When the staleness check last ran, and a way to say it just did. */
 export function lastStaleCheck(): number { return _lastStaleCheck; }
 export function markStaleChecked() { _lastStaleCheck = Date.now(); }
+export function askStaleAgain() { _lastStaleCheck = 0; }
 
 export type StaleInfo = { added: number; removed: number; platforms: string[] };
 
