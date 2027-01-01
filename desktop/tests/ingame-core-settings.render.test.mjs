@@ -241,6 +241,24 @@ test("a row opens without its name moving", { skip: SKIP }, async () => {
   });
 });
 
+test("an explanation keeps its width while its row opens and its value changes", { skip: SKIP }, async () => {
+  await menu({}, async ({ page, press, open }) => {
+    await open();
+    await settled(page);
+    const widths = (key) => page.evaluate(() => { const seen = window.__seen = []; const look = () => {
+      const row = [...document.querySelectorAll(".cs-r")].find((e) => e.textContent.includes("Preferred Aspect"));
+      seen.push(row.querySelector(".cs-n").getBoundingClientRect().width); if (window.__seen === seen) requestAnimationFrame(look);
+    }; look(); }).then(async () => {
+      await press(key); await page.waitForTimeout(100); await settled(page);
+      return page.evaluate(() => { const s = window.__seen; window.__seen = null; return s; });
+    });
+    const seen = [...await widths("ArrowDown"), ...await widths("ArrowRight")];
+    assert.match(await on(page, ".cs-hot"), /Uncorrected/);
+    assert.ok(seen.length > 5);
+    assert.equal(new Set(seen.map(Math.round)).size, 1, seen.join());
+  });
+});
+
 test("the mouse changes a row and applies on the left", { skip: SKIP }, async () => {
   await menu({}, async ({ page, open }) => {
     await open();

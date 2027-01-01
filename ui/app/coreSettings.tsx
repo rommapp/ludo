@@ -16,6 +16,10 @@ function shown(o: CoreSetting, value: string): string {
   return ON.includes(low) ? t('ingame.coreOn') : OFF.includes(low) ? t('ingame.coreOff') : label;
 }
 
+/** Its longest values. Their room is kept from the start: an explanation that
+ *  lost width to the arrows or to another value would wrap again and jump. */
+const widest = (o: CoreSetting) => [...new Set(o.values.map((v) => shown(o, v.value)))].sort((a, b) => b.length - a.length).slice(0, 3);
+
 const still = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 // Clear of the edges, and of the fade at the bottom.
 const ABOVE = 8, HEAD = 48, BELOW = 44;
@@ -176,8 +180,8 @@ export function CoreSettingsList({ settings, chosen, count, edited, onChoose, on
                     {o.info && <div className={`cs-i${hot ? ' cs-open' : ''}`} aria-hidden><div><span>{o.info}</span></div></div>}
                     <div className={`cs-i cs-d${hot && differs ? ' cs-open' : ''}`} aria-hidden><div><span>{normal}</span></div></div>
                   </div>
-                  {chosen[o.key] !== o.was && <i />}
-                  <div className="cs-v">{arrow(-1, '‹')}<em key={value} className={turned?.key === o.key ? (turned.by < 0 ? 'cs-left' : 'cs-right') : undefined}>{value}</em>{arrow(1, '›')}</div>
+                  <div className="cs-w"><div className="cs-v">{chosen[o.key] !== o.was && <i />}{arrow(-1, '‹')}<em key={value} className={turned?.key === o.key ? (turned.by < 0 ? 'cs-left' : 'cs-right') : undefined}>{value}</em>{arrow(1, '›')}</div>
+                    <div className="cs-long" aria-hidden>{widest(o).map((v) => <div key={v}>{v}</div>)}</div></div>
                 </Focusable>
               );
             })}
@@ -230,12 +234,13 @@ export const CORE_SETTINGS_CSS = `
 .cs-n span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; font-size: 13.5px; font-weight: 400; line-height: 1.35; color: rgba(255,255,255,0.75); margin-top: 4px; }
 .cs-d span { color: #cfc3ff; font-weight: 600; } .cs-off .cs-n { opacity: 0.75; }
 .cs-r i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #b7a6ff; margin-right: 14px; }
-.cs-v { display: flex; align-items: center; max-width: 45%; transition: color 0.2s ease; color: rgba(255,255,255,0.75); font-weight: 500; }
+.cs-w { flex: none; max-width: 45%; min-width: 0; } .cs-long { height: 0; overflow: hidden; visibility: hidden; padding: 0 24px 0 46px; font-weight: 600; white-space: nowrap; }
+.cs-v { display: flex; align-items: center; justify-content: flex-end; transition: color 0.2s ease; color: rgba(255,255,255,0.75); font-weight: 500; }
 .cs-v em { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-right { animation: csRight 0.2s cubic-bezier(0.22,1,0.36,1); } .cs-left { animation: csLeft 0.2s cubic-bezier(0.22,1,0.36,1); }
 @keyframes csRight { from { opacity: 0; transform: translateX(12px); } } @keyframes csLeft { from { opacity: 0; transform: translateX(-12px); } }
 .cs-hot .cs-v { color: #fff; font-weight: 600; } .cs-v b { width: 0; opacity: 0; pointer-events: none; font-size: 24px; line-height: 1; margin-top: -3px; text-align: right; transition: width 0.24s cubic-bezier(0.22,1,0.36,1), opacity 0.2s ease; }
-.cs-v b:last-child { display: flex; justify-content: flex-end; } .cs-hot .cs-v b { width: 24px; opacity: 0.8; pointer-events: auto; } .cs-hot .cs-v b:first-child { text-align: left; }
+.cs-v b:last-child { display: flex; justify-content: flex-end; } .cs-hot .cs-v b { width: 24px; opacity: 0.8; pointer-events: auto; } .cs-hot .cs-v b:first-of-type { text-align: left; }
 .cs-q { font-size: 22px; font-weight: 700; }
 .cs-ask { flex-direction: column; gap: 18px; } .cs-tiles { display: flex; gap: 14px; }
 .cs-tiles > .ig-tile-in { flex: 1; display: flex; } .cs-tiles .ig-choice { flex: 1; width: auto; }
