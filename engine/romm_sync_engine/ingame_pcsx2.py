@@ -120,6 +120,11 @@ class Pcsx2(StateNotes, Standalone):
         return True
 
     @property
+    def game_id(self):
+        """As its settings for one game are named."""
+        return self._game
+
+    @property
     def can_save(self):
         return self._loads and bool(self._game)
 

@@ -357,7 +357,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     clearTimeout(wait);
     setSlow(false);
     if (busy.current || gone.current) return;
-    if (!r?.success) { toaster.toast({ urgent: true, title: t('ingame.coreFailed'), body: '' }); return; }
+    if (!r?.success) { toaster.toast({ urgent: true, title: t(info?.emulator ? 'ingame.emulatorFailed' : 'ingame.coreFailed'), body: '' }); return; }
     setCore(r);
     setChosen(Object.fromEntries((r.sections ?? []).flatMap((s) => s.options.map((o) => [o.key, o.value]))));
     setSec('core');
@@ -599,7 +599,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             </Focusable>
           )}
           {sec === 'core' && core && (
-            <CoreSettingsList settings={core} chosen={chosen} count={count} onBack={back} onApply={() => { void coreApply(); }} focusRef={ref}
+            <CoreSettingsList emulator={info.emulator} settings={core} chosen={chosen} count={count} onBack={back} onApply={() => { void coreApply(); }} focusRef={ref}
               onChoose={(values) => setChosen((c) => ({ ...c, ...values }))} />
           )}
           {sec === 'ask' && (
@@ -628,7 +628,7 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             {info.can_save && button('load', <FaFolderOpen size={21} />, t('ingame.load'), 3, () => { if (!busy.current) openSec('load'); }, { open: sec === 'load' })}
             {info.discs.length > 1 && button('disc', <FaCompactDisc size={21} />, t('ingame.changeDisc'), 4, () => { if (!busy.current) openSec('disc'); }, { open: sec === 'disc' })}
             {/* An online game doesn't stand still, and can't be left and picked up again. */}
-            {info.core_settings && paused && button('core', slow ? <span className="ig-spin" /> : <FaCog size={21} />, t('ingame.coreSettings'), 5, () => { if (!busy.current) void openCore(); }, { open: sec === 'core' || sec === 'ask' })}
+            {info.core_settings && paused && button('core', slow ? <span className="ig-spin" /> : <FaCog size={21} />, t(info.emulator ? 'ingame.emulatorSettings' : 'ingame.coreSettings'), 5, () => { if (!busy.current) void openCore(); }, { open: sec === 'core' || sec === 'ask' })}
             {info.can_restart && button('restart', <FaRedoAlt size={21} />, armed ? t('ingame.pressAgain') : t('ingame.restart'), 6, () => { void restart(); },
               { onBlur: () => setArmed(false), children: armed ? <span className="ig-arm" /> : null })}
             {button('exit', <FaSignOutAlt size={21} />, t('ingame.exit'), 7, () => { if (!busy.current) openSec('exit'); }, { tone: 'exit', open: sec === 'exit' })}

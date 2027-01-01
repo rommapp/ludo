@@ -180,6 +180,118 @@ class Yaml(_Lines):
         return f'{key[-1]}: {value}'
 
 
+class Ini(QtIni):
+    """``Key = Value`` in sections, as PCSX2 and Dolphin write. Neither minds
+    the case of a name. A section that isn't there is added at the end."""
+
+    @classmethod
+    def _section(cls, lines, path):
+        want, start = f'[{path[0]}]'.lower(), None
+        for i, line in enumerate(lines):
+            line = cls._head(line)
+            if start is None:
+                if line.lower() == want:
+                    start = i + 1
+            elif line.startswith('[') and line.endswith(']'):
+                return start, i
+        return start, len(lines)
+
+    @staticmethod
+    def _head(line):
+        return line.strip()
+
+    @classmethod
+    def _find(cls, text, key):
+        lines = text.splitlines(keepends=True)
+        start, end = cls._section(lines, key[:-1])
+        if start is None:
+            return lines, None, None
+        at = next((i for i in range(start, end) if '=' in lines[i]
+                   and cls._name(lines[i]).lower() == key[-1].lower()), None)
+        return lines, at, start
+
+    @classmethod
+    def put(cls, text, key, value):
+        lines, _, room = cls._find(text, key)
+        if room is None and value is not None:
+            eol = '\r\n' if lines and lines[0].endswith('\r\n') else '\n'
+            if text and not text.endswith('\n'):
+                text += eol
+            text += f'{eol if text else ""}[{".".join(key[:-1])}]{eol}'
+        return super().put(text, key, value)
+
+    @staticmethod
+    def _line(key, value):
+        return f'{key[-1]} = {value}'
+
+
+class Toml(Ini):
+    """The TOML that xemu and Xenia write: one scalar per line, in sections
+    named like ``[display.quality]``. What is quoted stays so, and a comment
+    after the value stays where it is. A new value is given as TOML."""
+
+    _scalar = re.compile(r"""\s*("(?:[^"\\]|\\.)*"|'[^']*'|[^#]*?)\s*(#.*)?$""")
+
+    @classmethod
+    def _section(cls, lines, path):
+        return super()._section(lines, ('.'.join(path),))
+
+    @staticmethod
+    def _head(line):
+        line = line.strip()
+        return line if not line.startswith('[') else line.partition('#')[0].strip()
+
+    @classmethod
+    def _parts(cls, line):
+        m = cls._scalar.match(line.rstrip('\r\n').partition('=')[2])
+        if not m:
+            raise LayoutError('not a plain TOML value')
+        return m.group(1)
+
+    @classmethod
+    def _value(cls, line):
+        value = cls._parts(line)
+        return value[1:-1] if value[:1] in ('"', "'") and len(value) > 1 else value
+
+    @classmethod
+    def put(cls, text, key, value):
+        lines, at, _ = cls._find(text, key)
+        if at is None or value is None:
+            return super().put(text, key, value)
+        old = cls._parts(lines[at])
+        if old[:1] in ('"', "'") and value[:1] not in ('"', "'"):
+            value = f'{old[0]}{value}{old[0]}'
+        head, eq, rest = lines[at].partition('=')
+        room = len(rest) - len(rest.lstrip(' \t'))
+        # The comments stand in a column of their own.
+        after = rest[room + len(old):]
+        pad = len(after) - len(after.lstrip(' '))
+        if after.lstrip(' ').startswith('#'):
+            after = ' ' * max(1, pad + len(old) - len(value)) + after.lstrip(' ')
+        lines[at] = f'{head}{eq}{rest[:room]}{value}{after}'
+        return ''.join(lines)
+
+
+class XmlAnyAttribute:
+    """An attribute known by its name alone: ``('v-sync',)``. Not added."""
+
+    @staticmethod
+    def _match(text, key):
+        return re.search(rf'<[A-Za-z][^<>]*?\s{re.escape(key[-1])}="([^"]*)"', text)
+
+    @classmethod
+    def get(cls, text, key):
+        m = cls._match(text, key)
+        return m.group(1) if m else None
+
+    @classmethod
+    def put(cls, text, key, value):
+        m = cls._match(text, key)
+        if value is None or not m:
+            raise LayoutError(f'no {key[-1]} attribute')
+        return f'{text[:m.start(1)]}{value}{text[m.end(1):]}'
+
+
 class XmlTag:
     """The text of an element whose name the file has once, added at the end of
     the root when it's missing: ``('content', 'console_language')``."""

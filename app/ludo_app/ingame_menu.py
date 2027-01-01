@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from romm_sync_engine import core_settings
+from romm_sync_engine import core_settings, emulator_settings
 
 
 class InGameMenu:
@@ -29,6 +29,7 @@ class InGameMenu:
         self._buttons = []      # which open it when held, for this game
         self._by_steam = False
         self._again = None      # the launch, to start the same game again
+        self._plays = ('', None, '')    # platform, its slug, the game's own id
         self._pending = core_settings.Pending(self._folder / 'core-settings.json')
 
     # ── Around a launch ─────────────────────────────────────────────────────
@@ -38,13 +39,13 @@ class InGameMenu:
         failed: the game before it may still be there. `again`: the launch, as
         the page asked for it."""
         before = (self._session, self._start, self._game, self._thumbs,
-                  self._buttons, self._by_steam, self._again)
+                  self._buttons, self._by_steam, self._again, self._plays)
         ra = self._plugin._retroarch
         emulator = getattr(ra, 'launched_emulator', None)
 
         def undo():
             (self._session, self._start, self._game, self._thumbs,
-             self._buttons, self._by_steam, self._again) = before
+             self._buttons, self._by_steam, self._again, self._plays) = before
             if ra:
                 ra.launched_emulator = emulator
         if ra:
@@ -58,6 +59,9 @@ class InGameMenu:
         self._game = {'rom_id': game.get('rom_id'),
                       'name': game.get('display_name') or game.get('name') or '',
                       'platform': platform_name or ''}
+        slug_for = getattr(self._plugin, '_platform_slug_for', None)
+        self._plays = (platform_name, slug_for(game) if slug_for else None,
+                       game.get('title_id') or '')
         return undo
 
     def steam_starts(self, key):
@@ -209,6 +213,7 @@ class InGameMenu:
                 'can_restart': s.can_restart, 'synced': s.synced,
                 'own_menu': hasattr(s, 'own_menu'),
                 'core_settings': self._has_core_settings(s),
+                'emulator': not s.port,
                 'port': s.port, 'discs': s.discs, 'disc': s.disc}
 
     def _states(self, s):
@@ -262,47 +267,81 @@ class InGameMenu:
 
     # ── The core's own settings (romm_sync_engine.core_settings) ────────────
 
+    def _emulator(self, s):
+        """The settings of the emulator of its own that plays the game, or None
+        when RetroArch does."""
+        ra = self._plugin._retroarch
+        platform, slug, title_id = self._plays
+        if getattr(s, 'core', '') or not hasattr(ra, 'emulator_settings'):
+            return None
+        return ra.emulator_settings(platform, slug, getattr(s, 'game_id', '') or title_id,
+                                    self._start[0])
+
     def _has_core_settings(self, s):
-        """Only a core has them here, and only with the launch at hand can its
-        game be started again to use them."""
+        """Only with the launch at hand can the game be started again to use
+        them."""
         core = getattr(s, 'core', '')
         ra = self._plugin._retroarch
-        return bool(self._again and core and s.port and core in ra.get_available_cores())
+        if not self._again:
+            return False
+        if core:
+            return bool(s.port and core in ra.get_available_cores())
+        try:
+            emulator = self._emulator(s)
+            return bool(emulator and emulator.listing()['options'])
+        except Exception as e:      # the menu opens all the same
+            logging.warning(f"could not read the emulator's settings: {e}")
+            return False
+
+    def _settings_of(self, s, language):
+        """(the settings there are, their files, what they are kept under)."""
+        ra = self._plugin._retroarch
+        emulator = self._emulator(s)
+        if emulator:
+            return emulator.listing(language), emulator, emulator.pending_key
+        found = ra.read_core_settings(s.core, language)
+        return found, ra.core_settings_files(found['core'], s.content), found['core']
 
     def _core_settings(self, s, language):
-        ra = self._plugin._retroarch
         try:
-            found = ra.read_core_settings(s.core, language)
+            found, files, name = self._settings_of(s, language)
         except core_settings.Unreadable as e:
             logging.warning(f"could not read the settings of {s.core}: {e}")
-            found = None
-        files = found and ra.core_settings_files(found['core'], s.content)
+            files = None
         if not files:
             return {'success': False}
-        sections = core_settings.listing(found, files.current(), self._pending.get(found['core']))
+        sections = core_settings.listing(found, files.current(), self._pending.get(name))
         return {'success': bool(sections), 'core': found['core'], 'sections': sections}
 
-    def _write_pending(self):
+    def _write_pending(self, cores=True):
+        """Not into the files of an emulator that is open: it would write over
+        them. `cores`: RetroArch isn't."""
         ra = self._plugin._retroarch
-        self._pending.write(ra.core_settings_files)
+
+        def files_of(name, game):
+            if not name.startswith(emulator_settings.PREFIX):
+                return ra.core_settings_files(name, game) if cores else None
+            files = emulator_settings.EmulatorSettings.from_pending(
+                name, game, getattr(ra, 'settings', None))
+            return None if files.running() else files
+        self._pending.write(files_of)
 
     def before_launch(self):
-        """What was put off is used from this start on. A RetroArch that is
-        still there would write over it."""
+        """What was put off is used from this start on."""
         try:
-            if self._pending and self._plugin._retroarch \
-                    and not self._plugin._retroarch.emulator_process_running():
-                self._write_pending()
+            if self._pending and self._plugin._retroarch:
+                self._write_pending(
+                    cores=not self._plugin._retroarch.emulator_process_running())
         except Exception as e:
-            logging.warning(f"could not write the core settings: {e}")
+            logging.warning(f"could not write the settings: {e}")
 
     def _write_once_gone(self, s):
         def wait():
             try:
                 if s.watch_end():
-                    self._write_pending()
+                    self._write_pending(cores=bool(getattr(s, 'core', '')))
             except Exception as e:      # before_launch tries again
-                logging.warning(f"could not write the core settings: {e}")
+                logging.warning(f"could not write the settings: {e}")
         if not getattr(s, 'awaited', False):
             s.awaited = True
             threading.Thread(target=wait, daemon=True, name='ludo-menu-settings').start()
@@ -310,8 +349,7 @@ class InGameMenu:
     def _set_core_settings(self, s, new, how, language):
         """`how`: 'save' or 'restart' close the game, for the page to start it
         again as `start` says; 'later' waits for its end."""
-        ra = self._plugin._retroarch
-        found = ra.read_core_settings(s.core, language)
+        found, files, name = self._settings_of(s, language)
         known = {o['key']: o for o in found['options']}
         new = {k: v for k, v in new.items() if k not in core_settings.KEPT
                and v in [x for x, _ in known.get(k, {}).get('values', ())]}
@@ -321,8 +359,8 @@ class InGameMenu:
             if path is None:
                 return {'success': False, 'saved': False}
         # First, so that nothing is lost should the rest go wrong.
-        self._pending.keep(found['core'], new,
-                           {k: known[k]['default'] for k in new}, s.content)
+        self._pending.keep(name, new, {k: known[k]['default'] for k in new},
+                           getattr(files, 'game', None) or getattr(s, 'content', ''))
         if how == 'later':
             if new:
                 self._write_once_gone(s)
@@ -332,7 +370,7 @@ class InGameMenu:
         if not s.quit() or not s.wait_gone():
             self._write_once_gone(s)
             return {'success': False, 'saved': path is not None}
-        self._write_pending()
+        self._write_pending(cores=bool(getattr(s, 'core', '')))
         if path is not None:
             self._set_resume(self._game['rom_id'], True)
         return {'success': True, 'saved': path is not None, 'start': self._again}

@@ -374,3 +374,25 @@ class Standalone:
             if not wait_quiet(self.save_roots):
                 logging.warning(f"[ingame] {self.kind} never stopped writing its saves")
             return close(self.pids, self.kind)
+
+    def wait_gone(self, timeout=10.0):
+        """After quit: True once none of it is left."""
+        end = time.monotonic() + timeout
+        while self.pids():
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def watch_end(self):
+        """However long it is played: True once it is gone, False at once when
+        it isn't there."""
+        pids = self.pids()
+        while any(_still(pid) for pid in pids):
+            time.sleep(0.5)
+        return bool(pids)
+
+
+def _still(pid):
+    stat = proc_watch._read_stat(pid)
+    return bool(stat) and not proc_watch._dead(stat[1])

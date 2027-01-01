@@ -306,4 +306,4 @@ class Pending:
                 continue
             files.write(kept.get('new') or {}, kept.get('defaults') or {})
             self.keep(core, {})
-            logging.info(f"core settings written for {core}: {', '.join(kept.get('new') or ())}")
+            logging.info(f"settings written for {core}: {', '.join(kept.get('new') or ())}")

@@ -1421,6 +1421,8 @@
   "ingame.exit": "Exit",
   "ingame.ownMenu": "RetroArch menu",
   "ingame.coreSettings": "Core settings",
+  "ingame.emulatorSettings": "Emulator settings",
+  "ingame.emulatorFailed": "Couldn't read the emulator's settings",
   "ingame.coreSection": "Change section",
   "ingame.coreGeneral": "General",
   "ingame.coreValues": "Show values",

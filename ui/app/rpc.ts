@@ -336,8 +336,10 @@ export type InGameInfo = {
   last_saved: number | null; can_save: boolean; can_restart: boolean; synced: boolean; port: number | null; discs: string[]; disc: number;
   /** RetroArch plays it, which has a menu of its own. */
   own_menu?: boolean;
-  /** Its core's own settings can be changed from here. */
+  /** The settings of its core, or emulator, can be changed from here. */
   core_settings?: boolean;
+  /** An emulator of its own plays it, not a core. */
+  emulator?: boolean;
 };
 export type InGameState = {
   slot: number; time: number; before_loading: boolean; other_core: boolean; picture: string | null;

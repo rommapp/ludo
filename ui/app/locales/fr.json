@@ -1421,6 +1421,8 @@
   "ingame.exit": "Quitter",
   "ingame.ownMenu": "Menu RetroArch",
   "ingame.coreSettings": "Réglages du cœur",
+  "ingame.emulatorSettings": "Réglages de l'émulateur",
+  "ingame.emulatorFailed": "Impossible de lire les réglages de l'émulateur",
   "ingame.coreSection": "Changer de section",
   "ingame.coreGeneral": "Général",
   "ingame.coreValues": "Voir les valeurs",
