@@ -62,6 +62,7 @@ ASYNC_INFO = ('Fewer stutters when something new appears. It may be missing from
 CACHE = 'Shader cache'
 CACHE_INFO = 'Keeps what was prepared for the next time, so that the game stutters less.'
 FPS = 'Show frame rate'
+TV, TV_INFO = 'TV effect', 'Makes the picture look like an old television.'
 FPS_INFO = 'Shows the frames per second on the screen.'
 
 
@@ -128,7 +129,7 @@ PCSX2 = (
     _s(PICTURE, 'FXAA', AA_INFO, _gs('fxaa'), YES_NO, 'false'),
     _s(PICTURE, 'Sharpening', 'Makes the picture crisper (FidelityFX CAS).', _gs('CASMode'),
        (('0', 'Off'), ('1', 'Sharpen'), ('2', 'Sharpen and resize')), '0'),
-    _s(PICTURE, 'TV effect', 'Makes the picture look like an old television.', _gs('TVShader'),
+    _s(PICTURE, TV, TV_INFO, _gs('TVShader'),
        (('0', 'Off'), ('1', 'Scanlines'), ('2', 'Diagonal'), ('3', 'Triangular'), ('4', 'Wave'),
         ('5', 'Lottes CRT'), ('6', '4xRGSS'), ('7', 'NxAGSS')), '0'),
     _s(SPEED, 'EE cycle rate',
@@ -229,6 +230,8 @@ DOLPHIN = (
     _s(SCREEN, SCALING, SCALING_INFO, ('Enhancements', 'OutputResampling'),
        (('0', 'Automatic'), ('1', 'Bilinear'), ('2', 'B-Spline'), ('3', 'Mitchell-Netravali'),
         ('4', 'Catmull-Rom'), ('5', 'Sharp bilinear'), ('6', 'Area')), '0'),
+    _s(PICTURE, TV, TV_INFO, ('Enhancements', 'PostProcessingShader'),
+       (('', 'Off'), ('crt_pi', 'CRT Pi'), ('crt_lottes_fast', 'Lottes CRT')), ''),
     _s(SCREEN, VSYNC, VSYNC_INFO, ('Hardware', 'VSync'), TRUE_FALSE, 'False'),
     _s(SCREEN, FPS, FPS_INFO, ('Settings', 'ShowFPS'), TRUE_FALSE, 'False'),
     _s(SPEED, 'Shader compilation', 'What to do when something new appears: wait for it, or '
@@ -376,7 +379,7 @@ class Place:
     """An emulator's own settings file, and that of one of its games."""
 
     def __init__(self, form, path, own_dir=None, own_form=None, own_key=None, sparse=False,
-                 starts_empty=False):
+                 starts_empty=False, lacks=None):
         self.form, self.path = form, Path(path)
         self.own_dir, self.own_form = own_dir and Path(own_dir), own_form or form
         # The name a setting has in a game's file, or None when it has none.
@@ -385,6 +388,8 @@ class Place:
         self.sparse = sparse
         # It makes this file only once something is changed.
         self.starts_empty = starts_empty
+        # The values of a setting (by its id) this version doesn't have.
+        self.lacks = lacks or (lambda _id: ())
 
     def own_file(self, game):
         """The game's own settings, None when it has none."""
@@ -425,8 +430,15 @@ def _cemu(exe, _settings):
 
 def _dolphin(exe, _settings):
     data, config = dolphin_standalone.own_folders(exe)
+
+    def lacks(setting):
+        # The television ones came with version 2612.
+        if setting != 'Enhancements/PostProcessingShader':
+            return ()
+        have = dolphin_standalone.shaders(exe, [p.pid for p in processes('dolphin')])
+        return {'crt_pi', 'crt_lottes_fast'} - have
     return Place(Ini, config / 'GFX.ini', data / 'GameSettings', sparse=True,
-                 starts_empty=config.is_dir(),
+                 starts_empty=config.is_dir(), lacks=lacks,
                  own_key=lambda key, _text: (f'Video_{key[0]}', key[1]))
 
 
@@ -599,9 +611,12 @@ class EmulatorSettings:
             return FRENCH.get(text, text) if str(language).lower().startswith('fr') else text
         current, options, sections = self.current(), [], {}
         for spec, _ in self._settings():
-            values = [[v, say(label)] for v, label in spec['values']]
+            lacks = self.place.lacks(spec['id'])
+            values = [[v, say(label)] for v, label in spec['values'] if v not in lacks]
+            if len(values) < 2:
+                continue
             now = current.get(spec['id'], spec['default'])
-            if now not in [v for v, _ in spec['values']]:
+            if now not in [v for v, _ in values]:
                 values.insert(0, [now, now or '-'])     # chosen in the emulator
             sections[spec['section']] = say(spec['section'])
             options.append({'key': spec['id'], 'name': say(spec['name']),

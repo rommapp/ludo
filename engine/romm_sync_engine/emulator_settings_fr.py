@@ -25,7 +25,7 @@ FRENCH = {
     'Adaptive, bottom first': 'Adaptatif, bas en premier', 'Adaptive': 'Adaptative',
     'Smooth': 'Doux', 'Sharp': 'Net', 'Sharpen': 'Accentuer',
     'Sharpen and resize': 'Accentuer et agrandir', 'Scanlines': 'Lignes de balayage',
-    'Diagonal': 'Diagonal', 'Triangular': 'Triangulaire', 'Wave': 'Ondes', 'Lottes CRT': 'CRT Lottes',
+    'Diagonal': 'Diagonal', 'Triangular': 'Triangulaire', 'Wave': 'Ondes', 'Lottes CRT': 'CRT Lottes', 'CRT Pi': 'CRT Pi',
     'Mild': 'Léger', 'Moderate': 'Modéré', 'Maximum': 'Maximal',
     'Wait for each shader': 'Attendre chaque shader', 'Asynchronous': 'Asynchrone',
     'Asynchronous, with interpreter': 'Asynchrone, avec interpréteur',

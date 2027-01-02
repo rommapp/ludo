@@ -117,6 +117,41 @@ def own_folders(executable, home=None):
             xdg('XDG_CONFIG_HOME', '.config') / 'dolphin-emu')
 
 
+def shaders(executable, pids=(), home=None):
+    """The names of the picture effects the Dolphin at ``executable`` has: its
+    own, and those the user added. ``pids``: its processes, when it is open; an
+    AppImage's files are only there to see then."""
+    home = Path(home or Path.home())
+    exe = str(executable)
+    dirs = [own_folders(exe, home)[0] / 'Shaders']
+    if exe == EXECUTABLE:
+        found = component('dolphin', home, 'dolphin-emu')
+        prefixes = [found] if found else []
+    elif exe.startswith('flatpak:'):
+        rel = Path('app', exe.split(':', 1)[1], 'current/active/files')
+        prefixes = [root / rel for root in (home / '.local/share/flatpak',
+                                            Path('/var/lib/flatpak'),
+                                            Path('/run/host/var/lib/flatpak'))]
+    else:
+        programs = [os.path.realpath(exe)]
+        for pid in pids:
+            try:
+                programs.append(os.readlink(f'/proc/{pid}/exe'))
+            except OSError:
+                pass
+        prefixes = [Path(p).parent.parent for p in programs]
+        dirs += [Path(p).parent / 'Sys/Shaders' for p in programs]
+    dirs += [p / 'share/dolphin-emu' / name / 'Shaders'
+             for p in prefixes for name in ('sys', 'Sys')]
+    names = set()
+    for d in dirs:
+        try:
+            names |= {f.stem for f in d.glob('*.glsl')}
+        except OSError:
+            pass
+    return names
+
+
 def _own_wii(executable, home=None):
     """The Wii storage the user's own Dolphin has, which its settings may name."""
     data, config = own_folders(executable, home)
