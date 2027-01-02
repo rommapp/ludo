@@ -48,10 +48,13 @@ PKG_MESSAGE = Msg('engine.ps4NeedsUnpacked',
 ZAR_MESSAGE = Msg('engine.ps4ZarOnCore',
                   "The shadPS4 core can't open a .zar file. It needs the unpacked game, "
                   "or shadPS4 itself.")
+NO_VERSION = Msg('engine.ps4NoVersion',
+                 'No shadPS4 version selected. Open shadPS4 and pick 0.16 or newer.')
 OLD_SAVES = 'shadPS4 has saves in its old place. Open it once to move them'
 
 # Older ones keep saves elsewhere: savedata/1, with no users.
 _FIRST_WITH_USERS = (0, 16)
+_said_old = set()
 _BACKUP = 'sce_bu_'
 _MARKER = 'corrupted'
 _SFO = ('sce_sys', 'param.sfo')
@@ -187,15 +190,26 @@ def from_launcher():
     The launcher, which EmuDeck installs, is a window that downloads versions
     of the emulator and starts one. Ludo starts that one itself.
     """
+    return _launcher()[0]
+
+
+def launcher_problem():
+    """What keeps Ludo from using the one picked in its launcher, as a message
+    for the player, or None: also when the launcher was never opened."""
+    return _launcher()[1]
+
+
+def _launcher():
+    """(what from_launcher() gives, what launcher_problem() gives)."""
     folder = _data_home() / 'shadPS4QtLauncher'
     try:
         ini = (folder / 'qt_ui.ini').read_text(encoding='utf-8', errors='replace')
     except OSError:
-        return None
+        return None, None
     section = re.search(r'^\[version_manager\]$(.*?)(?=^\[|\Z)', ini, re.M | re.S)
     picked = section and re.search(r'^versionSelected=(.+)$', section.group(1), re.M)
     if not picked:
-        return None
+        return None, NO_VERSION
     path = picked.group(1).strip().strip('"')
     try:
         known = [v for v in json.loads((folder / 'versions.json').read_text(encoding='utf-8'))
@@ -205,14 +219,18 @@ def from_launcher():
     if not Path(path).is_file() and len(known) == 1:
         path = str(known[0]['path'])    # Qt writes a name that isn't ASCII in its own way
     if not Path(path).is_file():
-        return None
+        return None, NO_VERSION
     name = next((str(v.get('name') or '') for v in known if v['path'] == path), '')
     number = re.search(r'(\d+)\.(\d+)\.\d+', name) or re.search(
         r'(\d+)\.(\d+)\.\d+', Path(path).parent.name)
     if number and tuple(map(int, number.groups())) < _FIRST_WITH_USERS:
-        logging.warning(f'shadPS4: {path} is too old for Ludo, which needs 0.16 or newer')
-        return None
-    return path, f'shadPS4 ({name})' if name else 'shadPS4'
+        if path not in _said_old:       # the UI asks again and again
+            _said_old.add(path)
+            logging.warning(f'shadPS4: {path} is too old for Ludo, which needs 0.16 or newer')
+        version = '.'.join(number.groups())
+        return None, Msg('engine.ps4TooOld', f'shadPS4 {version} is too old. Open shadPS4 '
+                         'and pick 0.16 or newer.', version=version)
+    return (path, f'shadPS4 ({name})' if name else 'shadPS4'), None
 
 
 def core_data_dir(system_dir):

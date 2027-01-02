@@ -83,7 +83,13 @@ export type EmuStandalone = {
   optional?: boolean; active?: boolean;
   // The console it is for when it isn't here and Ludo can install it.
   installable?: string;
+  // Not installed as far as Ludo can use it, though something of it is here:
+  // what the player has to do about it.
+  problem?: string; problem_key?: string; problem_vars?: Record<string, string | number>;
 };
+
+export const emulatorProblem = (e?: EmuStandalone | null) =>
+  e?.problem && !e.installed ? tMsg(e.problem_key, e.problem_vars, e.problem) : '';
 
 // ── Emulator status ─────────────────────────────────────────────────────────
 // Whether RetroArch/RetroDECK is actually installed, and whether any saved
@@ -160,7 +166,11 @@ export function useEmulatorStatus(): EmuStatus | null {
     const f = () => force((n) => n + 1);
     _emuSubs.add(f);
     if (!_emuStatus) loadEmulatorStatus();
-    return () => { _emuSubs.delete(f); };
+    // The player puts a `problem` right outside Ludo, so look again.
+    const again = setInterval(() => {
+      if (_emuStatus?.standalone?.some(emulatorProblem)) void loadEmulatorStatus();
+    }, 5000);
+    return () => { _emuSubs.delete(f); clearInterval(again); };
   }, []);
   return _emuStatus;
 }

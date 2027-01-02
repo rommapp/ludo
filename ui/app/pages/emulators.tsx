@@ -10,7 +10,7 @@ import { V2_FOCUS_STYLE, v2Page } from "../focus";
 import { libBack, libNavigate } from "../nav";
 import { GameActionButton, spokenPct, MODAL_SCRIM_INSET, RowActionPill, UserMenuRow, wrapMenu, V2CardRow, V2SettingsSection } from "../kit";
 import { _forceGamepadFocus } from "../shell";
-import { EmuStandalone, activeSwitchEmulator, emulatorAdvice, loadEmulatorStatus, resumeInstall, startStandaloneInstall, switchEmulators, useAnyInstall, useEmulatorStatus } from "../emulator";
+import { EmuStandalone, activeSwitchEmulator, emulatorAdvice, emulatorProblem, loadEmulatorStatus, resumeInstall, startStandaloneInstall, switchEmulators, useAnyInstall, useEmulatorStatus } from "../emulator";
 import { WithGear, reloadEmulatorSettings, useEmulatorSettings } from "../emulatorSettings";
 import { EmulatorUpdates, EmulatorUpdatesSection, failures, runProgress, useEmulatorUpdates, useFocusKept, withDates } from "../emulatorUpdates";
 // Settings ▸ Emulators — every emulator Ludo drives, one row each in the same
@@ -135,6 +135,12 @@ export function EmulatorsPage() {
             onClick={set ? () => pickBuild(e.key) : undefined}
             right={<FaChevronRight size={12} style={{ color: V2.fgFaint }} />} />
         </WithGear>
+      );
+    }
+    for (const e of (status.standalone || []).filter(emulatorProblem)) {
+      rows.push(
+        <V2CardRow key={e.key} focusable icon={<FaGamepad size={15} />} title={e.name}
+          subtitle={<span style={{ color: V2.warning }}>{emulatorProblem(e)}</span>} />
       );
     }
   }
