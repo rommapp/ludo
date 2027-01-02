@@ -253,7 +253,10 @@ export const deleteCollectionRoms = callable<[string, string], any>("delete_coll
 export const getDownloadProgress = callable<[number], any>("get_download_progress");
 export const getDownloads = callable<[], Record<string, any>>("get_downloads");
 export const cancelDownloadRpc = callable<[number], any>("cancel_download");
-export const deleteGame = callable<[number], any>("delete_game");
+// Answers { ask } instead of deleting when saves aren't confirmed on RomM; go
+// through deleteGameAsking (deleteGame.tsx), which puts that to the player.
+export const deleteGame = callable<[number, ("keep" | "delete")?], any>("delete_game");
+export const countLocalSaves = callable<[number], number>("count_local_saves");
 export const launchGame = callable<[number, (string | null)?, (number | null)?, (boolean)?], any>("launch_game");
 // Steam Deck session-host launch: resolves argv + writes a launch-spec; the tile
 // is then RunGame'd so the emulator is a child of a Steam-tracked game (overlay).

@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dateLocale, t, tLanguage } from "../i18n";
 import { V2Focus, V2_FOCUS_STYLE, v2Page } from "../focus";
 import { peekDetail, storeDetail } from "../detailcache";
-import { deleteGame, downloadGame, getGameDetail, refreshGameMetadata, getLocalDiscs, getRaEarned, getSaveHistory, getSaveScreenshot, restoreSaveVersion, getLocalSiblings, getRegionOrder, getDefaultVersion, setDefaultVersion, getSwitchAddOns, setSwitchAddOnEnabled, setSwitchDlc, setSwitchUpdate, fetchSwitchAddOn, getGamePlayTime } from "../rpc";
+import { downloadGame, getGameDetail, refreshGameMetadata, getLocalDiscs, getRaEarned, getSaveHistory, getSaveScreenshot, restoreSaveVersion, getLocalSiblings, getRegionOrder, getDefaultVersion, setDefaultVersion, getSwitchAddOns, setSwitchAddOnEnabled, setSwitchDlc, setSwitchUpdate, fetchSwitchAddOn, getGamePlayTime } from "../rpc";
 import { _libRefreshListeners, _switchModsChangedListeners } from "../events";
 import { _forceGamepadFocus, _gpFocusEl, playSteamSound, useAutoFocus } from "../shell";
 import { Bumper, GameActionButton, spokenPct, PlatformIcon, V2Button, V2CardRow, V2SettingsRow, V2Switch, MODAL_SCRIM_INSET, SectionHeading, ToastCover, useRommImage, useArmedPress} from "../kit";
@@ -32,6 +32,7 @@ import { usePlayRequest, waitForServer } from "../steamPlay";
 import { gameLanguage, openingVersion, regionRanks, sortByRank, speaks, versionRank as rankVersion } from "../versionOrder";
 import { MDI, Mdi, VersionPill, type Version } from "../versionPill";
 import { openGameMenu } from "../gameMenu";
+import { deleteGameAsking, useHasLocalSaves } from "../deleteGame";
 // One game, in full: the hero art, the actions, and the four metadata tabs.
 //
 // The tabs are where most of this lives — overview, files, save data,
@@ -1773,6 +1774,7 @@ function GamePage() {
   // Removed from RomM but kept because it is on disk. The server has nothing to
   // serve for it, so anything that would re-fetch it is a guaranteed failure.
   const orphan = !!game?.is_orphan;
+  const takesSaves = useHasLocalSaves(game?.rom_id, confirmDelete && !orphan);
   const noEmulator = cannotLaunch(emu, game?.platform, game?.platform_slug);
   const [ctaFocused, setCtaFocused] = useState(false);
   // The game's own Steam shortcut (#105). Not downloaded is fine: starting it
@@ -2120,8 +2122,9 @@ function GamePage() {
     if (!game) return;
     setBusy('delete');
     try {
-      const res = await deleteGame(game.rom_id);
-      if (res?.success) {
+      const res = await deleteGameAsking(game.rom_id, detail?.name || game.name);
+      if (!res) return;
+      if (res.success) {
         setIsDownloaded(false);
         // Deleting takes every version with it, and with versions the buttons
         // follow this list rather than isDownloaded.
@@ -2491,6 +2494,11 @@ function GamePage() {
                 {orphan && (
                   <span style={{ fontSize: '12px', color: V2.warning, maxWidth: '260px', lineHeight: 1.35 }}>
                     {t('game.orphanDeleteWarning')}
+                  </span>
+                )}
+                {takesSaves && (
+                  <span style={{ fontSize: '12px', color: V2.fg2, maxWidth: '260px', lineHeight: 1.35 }}>
+                    {t('deleteGame.takesSaves')}
                   </span>
                 )}
               </>

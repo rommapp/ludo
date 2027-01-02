@@ -15831,6 +15831,91 @@ class AutoSyncManager(_SwitchAddOns):
                     continue
         return paths
 
+    def saves_secured(self, rom_ids):
+        """Put these games' local saves and states on RomM, before a delete.
+
+        'ok' when every one of them is there (or there are none), 'unsynced'
+        when one could not be put there, 'unknown' when RomM can't be asked.
+        last_uploaded is not proof: the watcher marks a save before its sync
+        ran, and a first sync marks what it never sent. So the server is asked.
+        """
+        paths = {}
+        for rom_id in rom_ids:
+            found = [p for p in self.save_paths_for_rom(rom_id)
+                     if p.is_file() and not _is_blank_save(p)]
+            if found:
+                paths[rom_id] = found
+        if not paths:
+            return 'ok'
+        if not (self.enabled and self.romm_client and self.romm_client.authenticated):
+            return 'unknown'
+        if not self._session_sync_lock.acquire(timeout=15):
+            return 'unknown'
+        try:
+            for rom_id, found in paths.items():
+                summary = self.run_negotiated_save_sync(trigger='delete', only_rom_id=rom_id)
+                if summary.get('session_id') is None:
+                    return 'unknown'
+                if any(summary.get(k) for k in ('errors', 'conflicts', 'rejected',
+                                                'channel_held', 'rom_gone')):
+                    return 'unsynced'
+                found = [p for p in found if p.is_file()]
+                states = [p for p in found if '.state' in p.name.lower()]
+                if not (self._saves_reported(rom_id, [p for p in found if p not in states],
+                                             summary)
+                        and self._states_secured(rom_id, states)):
+                    return 'unsynced'
+            return 'ok'
+        except Exception as e:
+            logging.warning(f"could not secure saves before a delete: {e}")
+            return 'unsynced'
+        finally:
+            self._session_sync_lock.release()
+
+    def _saves_reported(self, rom_id, paths, summary):
+        """Did the sync just run settle each of these files? One it leaves out
+        (an older copy in another folder) is on RomM only if it is the same."""
+        if not paths:
+            return True
+        covered = set()
+        entries = self.build_sync_inventory(self._tile_scope(rom_id))
+        # A save the server never mentioned, or that was put off, counts nowhere.
+        if sum(summary.get(k) or 0 for k in ('no_op', 'uploaded', 'downloaded')) < len(entries):
+            return False
+        for e in entries:
+            covered.update((str(e['_path']), *map(str, e.get('_unit_paths') or ())))
+        left = [p for p in paths if str(p) not in covered]
+        if not left:
+            return True
+        known = {self._file_md5(p) for p in covered if Path(p).is_file()}
+        return all(self._file_md5(p) in known for p in left)
+
+    def _states_secured(self, rom_id, paths):
+        """Are these states on RomM, after sending the ones that aren't?"""
+        # Those of a channel went with the sync just run.
+        paths = [p for p in paths if not self._state_in_channel(rom_id, p)]
+        if not paths:
+            return True
+        resp = self.romm_client.session.get(
+            urljoin(self.romm_client.base_url, '/api/states'),
+            params={'rom_id': rom_id}, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        rows = data.get('items') or [] if isinstance(data, dict) else data
+        there = {(Path(r.get('file_name') or '').suffix.lower(), r.get('file_size_bytes'))
+                 for r in rows}
+        for p in paths:
+            st = p.stat()
+            fp = (st.st_size, st.st_mtime)
+            if (self.last_uploaded.get(str(p)) == fp
+                    and (p.suffix.lower(), st.st_size) in there):
+                continue
+            self.last_uploaded.pop(str(p), None)
+            self.process_save_upload(p)
+            if self.last_uploaded.get(str(p)) != fp:
+                return False
+        return True
+
     def start_auto_sync(self):
         """Start all auto-sync components"""
         with self._sync_lifecycle:

@@ -13332,7 +13332,8 @@ class LudoBackend:
         purpose — a game deleted on the server still owns its saves here.
 
         Anything already synced is still on RomM and restorable from the
-        game's save history; a save that never reached the server is gone.
+        game's save history; a save that never reached the server is gone,
+        which is why delete_game checks first.
         Returns the number of files removed.
         """
         if self._auto_sync is None:
@@ -13388,8 +13389,44 @@ class LudoBackend:
         except Exception as e:
             logging.warning(f"could not delete Vita3K's copy of {target.name}: {e}")
 
-    async def delete_game(self, rom_id: int):
-        """Delete a single game's local files."""
+    async def count_local_saves(self, rom_id: int):
+        """How many save files and states deleting this game would take along."""
+        if self._auto_sync is None:
+            return 0
+        try:
+            ids = [rom_id]
+            if rom_id not in self._games_index():
+                ids += [p for p in (self._variant_parent_index().get(rom_id),) if p]
+            return await asyncio.to_thread(
+                lambda: sum(len(self._auto_sync.save_paths_for_rom(i)) for i in ids))
+        except Exception as e:
+            logging.debug(f"count_local_saves failed: {e}")
+            return 0
+
+    # How long a delete waits for the saves to reach RomM before asking.
+    _SECURE_SAVES_TIMEOUT = 20
+
+    async def _saves_secured(self, ids):
+        """'ok', 'unsynced' or 'unknown': see AutoSyncManager.saves_secured."""
+        if self._auto_sync is None:
+            return 'ok'
+        try:
+            if self._is_offline():
+                n = await asyncio.to_thread(
+                    lambda: sum(len(self._auto_sync.save_paths_for_rom(i)) for i in ids))
+                return 'unknown' if n else 'ok'
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._auto_sync.saves_secured, ids),
+                self._SECURE_SAVES_TIMEOUT)
+        except Exception as e:
+            logging.warning(f"saves not confirmed on RomM before a delete: {e!r}")
+            return 'unknown'
+
+    async def delete_game(self, rom_id: int, saves: str = ''):
+        """Delete a single game's local files, and its saves once they are on
+        RomM. If that can't be confirmed nothing is deleted and the answer
+        carries `ask`; the player's choice comes back as `saves`: 'keep' or
+        'delete'."""
         try:
             import shutil
             idx = self._games_index()
@@ -13401,6 +13438,13 @@ class LudoBackend:
                 g = idx.get(parent)
                 if g:
                     ids.append(parent)
+            # A game gone from RomM has nowhere to send them; its own warning
+            # says they go for good.
+            if saves not in ('keep', 'delete') and not (g or {}).get('is_orphan'):
+                secured = await self._saves_secured(ids)
+                if secured != 'ok':
+                    return {'success': False, 'ask': secured,
+                            'message': 'Saves not confirmed on RomM'}
             download_dir = Path(self._settings.get('Download', 'rom_directory',
                                                    _default_roms_dir())).expanduser()
             # Regional/disc variants of this game are on disk under the parent's
@@ -13435,7 +13479,8 @@ class LudoBackend:
             # Before the early return below: a game whose ROM file is already
             # gone can still have saves on disk, and those are exactly the
             # strays a re-download would inherit.
-            removed_saves = sum(self._delete_saves_for_rom(i) for i in ids)
+            removed_saves = (0 if saves == 'keep'
+                             else sum(self._delete_saves_for_rom(i) for i in ids))
             self._delete_vita_install(g, target)
             await asyncio.to_thread(self._ps3_add_ons.forget, g or {})
             # Deleting a game also takes it out of Steam. A shortcut may point
