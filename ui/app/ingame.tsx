@@ -8,20 +8,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { host, Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "./toast";
-import { FaCheck, FaCloudUploadAlt, FaCog, FaCompactDisc, FaFolderOpen, FaPlay, FaRedoAlt, FaRegClock, FaRegSave, FaSignOutAlt, FaUndoAlt } from "react-icons/fa";
+import { FaCheck, FaCloudUploadAlt, FaCog, FaCompactDisc, FaFolderOpen, FaPlay, FaRedoAlt, FaRegClock, FaRegSave, FaSignOutAlt, FaTv, FaUndoAlt } from "react-icons/fa";
 import { dateLocale, getLocale, t } from "./i18n";
 import {
   getInGameCombo, ingameCoreSettings, ingameDisc, ingameExit, ingameIntroSeen, ingameLoad, ingameOpen, ingameOwnMenu, ingamePause, ingameRestart, ingameResume, ingameRunning,
-  ingameSave, ingameSetCoreSettings, ingameStates, type CoreSettings, type InGameInfo, type InGameState,
+  ingameSave, ingameSetCoreSettings, ingameShaders, ingameStates, ingameUseShader, type CoreSettings, type InGameInfo, type InGameState,
+  type ShaderPicture, type Shaders,
 } from "./rpc";
 import { beforeMenu } from "./beforeMenu";
 import { CORE_SETTINGS_CSS, CoreChanges, changesText, CoreSettingsList } from "./coreSettings";
 import { runLaunch } from "./launch";
 import { GameCover } from "./media";
 import { pollEvery } from "./poll";
+import { ShaderRow, SHADERS_CSS } from "./shaders";
 import { V2 } from "./theme";
 
-type Section = 'load' | 'disc' | 'exit' | 'core' | 'ask';
+type Section = 'load' | 'disc' | 'exit' | 'core' | 'ask' | 'shader';
 
 const LEAVE_MS = 170;
 const ARM_MS = 3000;
@@ -204,8 +206,14 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   const [fly, setFly] = useState<{ img: string; from: any; to: any } | null>(null);
   const [black, setBlack] = useState(false);
   const [core, setCore] = useState<CoreSettings | null>(null);
-  const [slow, setSlow] = useState(false);              // reading the core's settings
+  const [slow, setSlow] = useState<'' | 'core' | 'shader'>('');   // what is being read
   const reading = useRef(false);
+  const [shaders, setShaders] = useState<Shaders | null>(null);
+  const [shots, setShots] = useState<Record<string, ShaderPicture>>({});
+  const [looked, setLook] = useState<string | null>(null);  // the one the focus is on
+  const [used, setUsed] = useState<string | null>(null);    // chosen since the menu opened
+  const look = looked ?? (used && shots[used] ? used : null);   // shown behind the menu
+  const [peek, setPeek] = useState(false);
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [how, setHow] = useState<'' | 'save' | 'restart' | 'later'>('');
   const root = useRef<HTMLDivElement | null>(null);
@@ -274,22 +282,38 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   // whole multiples of the console's pixels, or inside a bezel, it doesn't.
   const [fit, setFit] = useState<any>(null);
   useLayoutEffect(() => {
-    const size = info.game_size;
-    if (!size) return;
+    const size = look ? shots[look]?.size : info.game_size;
+    if (!size) { setFit(null); return; }
+    // The window it is drawn in: Steam runs this in another, which has no size.
+    const win = root.current?.ownerDocument.defaultView ?? window;
     const measure = () => {
-      const px = window.devicePixelRatio || 1, z = (root.current as any)?.currentCSSZoom || 1;
+      const px = win.devicePixelRatio || 1, z = (root.current as any)?.currentCSSZoom || 1;
+      // A shader's picture is the game alone. Gaming Mode's first one was all of
+      // the game's window, shown as large as fits: the game keeps its part of it.
+      const whole = look && !info.game_size ? info.picture_size : null;
+      if (whole) {
+        const r = inPage(root.current?.getBoundingClientRect())!, k = Math.min(r.width / whole[0], r.height / whole[1]);
+        const width = size[0] * k, height = size[1] * k;
+        setFit({ width, height, margin: 0, left: (r.width - width) / 2, top: (r.height - height) / 2 });
+        return;
+      }
       // One much smaller than the screen is the console's bare picture, which
       // RetroArch gives when it can't read the screen's: that says nothing.
-      const real = size[1] * 2 >= window.innerHeight * px || size[0] * 2 >= window.innerWidth * px;
+      const real = size[1] * 2 >= win.innerHeight * px || size[0] * 2 >= win.innerWidth * px;
       // An odd pixel left over goes to the right and below, as RetroArch has it.
       const at = (screen: number, own: number) => Math.max(0, Math.floor((Math.round(screen * px) - own) / 2)) / px / z;
       setFit(real ? { width: size[0] / px / z, height: size[1] / px / z, margin: 0,
-        left: at(window.innerWidth, size[0]), top: at(window.innerHeight, size[1]) } : null);
+        left: at(win.innerWidth, size[0]), top: at(win.innerHeight, size[1]) } : null);
     };
     measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, []);
+    win.addEventListener('resize', measure);
+    return () => win.removeEventListener('resize', measure);
+  }, [look]);
+
+  useEffect(() => {
+    document.body.classList.toggle('ig-peeking', peek);
+    return () => document.body.classList.remove('ig-peeking');
+  }, [peek]);
 
   const refresh = async () => {
     try { const r = await ingameStates(); if (r?.success) setStates(r.states ?? []); } catch { /* keeps the old list */ }
@@ -349,6 +373,43 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     void toGame();
   }
 
+  // ── Shaders ──
+  async function openShaders() {
+    if (sec === 'shader') { setSec(null); return; }
+    if (reading.current) return;
+    let r: Shaders | null = shaders;
+    if (!r) {
+      reading.current = true;
+      const wait = setTimeout(() => setSlow('shader'), 300);
+      timers.current.push(wait);
+      try { r = await ingameShaders(); } catch { /* reported below */ }
+      reading.current = false;
+      clearTimeout(wait);
+      setSlow('');
+      if (busy.current || gone.current) return;
+      if (!r?.success) { toaster.toast({ urgent: true, title: t('ingame.shadersFailed'), body: '' }); return; }
+      setShaders(r);
+      setShots(r.pictures ?? {});
+    }
+    setSec('shader');
+    const at = Math.max(0, (r.shaders ?? []).findIndex((x) => x.id === r!.in_use));
+    later(() => focusOn(`shader${at}`), 30);
+  }
+
+  async function useShader(id: string) {
+    if (busy.current || !shaders) return;
+    const was = shaders.in_use;
+    setShaders({ ...shaders, in_use: id });
+    const before = used;
+    setUsed(id);
+    let ok = false;
+    try { ok = !!(await ingameUseShader(id))?.success; } catch { /* reported below */ }
+    if (ok) return;
+    setUsed(before);
+    setShaders((s) => s && { ...s, in_use: was });
+    toaster.toast({ urgent: true, title: t('ingame.shaderFailed'), body: '' });
+  }
+
   // ── The core's settings ──
   const options = (core?.sections ?? []).flatMap((s) => s.options);
   const changed = Object.fromEntries(options.filter((o) => chosen[o.key] !== o.was).map((o) => [o.key, chosen[o.key]]));
@@ -360,13 +421,13 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     if (reading.current) return;
     reading.current = true;
     // Mostly read at once: a spinner for that long is only a flicker.
-    const wait = setTimeout(() => setSlow(true), 500);
+    const wait = setTimeout(() => setSlow('core'), 500);
     timers.current.push(wait);
     let r: CoreSettings | null = null;
     try { r = await ingameCoreSettings(getLocale()); } catch { /* reported below */ }
     reading.current = false;
     clearTimeout(wait);
-    setSlow(false);
+    setSlow('');
     if (busy.current || gone.current) return;
     if (!r?.success) { toaster.toast({ urgent: true, title: t(info?.emulator ? 'ingame.emulatorFailed' : 'ingame.coreFailed'), body: '' }); return; }
     setCore(r);
@@ -548,8 +609,8 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   return (
     <Frame {...(live ? {} : { bHideCloseIcon: true, className: 'ig', closeModal: back, 'aria-label': title }) as any} onCancel={back}>
       <style>{CSS}</style>
-      <div ref={root} {...(live ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})} className={`ig-root${live && !info.picture ? ' ig-live' : ''}${up ? ' ig-shown' : ''}${sec ? ` ig-sec-${sec}` : ''}${leaving ? ' ig-leaving' : ''}`}>
-        {info.picture ? <img ref={picture} className="ig-game" style={fit ?? undefined} src={info.picture} alt="" />
+      <div ref={root} {...(live ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})} className={`ig-root${live && !info.picture ? ' ig-live' : ''}${up ? ' ig-shown' : ''}${sec ? ` ig-sec-${sec}` : ''}${leaving ? ' ig-leaving' : ''}${peek ? ' ig-peek' : ''}`}>
+        {info.picture || look ? <img ref={picture} className={`ig-game${look ? ' ig-look' : ''}`} style={fit ?? undefined} src={(look && shots[look]?.picture) || info.picture!} alt="" />
           : live ? null : <div className="ig-art" aria-hidden><GameCover romId={info.rom_id} hasCover radius="0px" /></div>}
         <Backdrop picture={info.picture} bare={live} deep={false} />
         <Backdrop picture={info.picture} bare={live} deep whole={whole.current} />
@@ -579,6 +640,11 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
                 </Tile>
               )}
             </Focusable>
+          )}
+          {sec === 'shader' && shaders && (
+            <ShaderRow found={shaders} inUse={shaders.in_use ?? 'off'} pictures={shots} focusRef={ref}
+              onPicture={(id, p) => setShots((s) => ({ ...s, [id]: p }))} onShow={setLook} onPeek={setPeek}
+              onUse={(id) => { void useShader(id); }} onButtonDown={stay} onBack={back} />
           )}
           {sec === 'disc' && (
             <Focusable noFocusRing flow-children="horizontal" onButtonDown={stay} className="ig-sec ig-right">
@@ -642,8 +708,9 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
             {info.can_save && button('save', saveFace[0], saveFace[1], 2, () => { void save(); })}
             {info.can_save && button('load', <FaFolderOpen size={21} />, t('ingame.load'), 3, () => { if (!busy.current) openSec('load'); }, { open: sec === 'load' })}
             {info.discs.length > 1 && button('disc', <FaCompactDisc size={21} />, t('ingame.changeDisc'), 4, () => { if (!busy.current) openSec('disc'); }, { open: sec === 'disc' })}
+            {info.shaders && paused && button('shader', slow === 'shader' ? <span className="ig-spin" /> : <FaTv size={21} />, t('ingame.shaders'), 5, () => { if (!busy.current) void openShaders(); }, { open: sec === 'shader' })}
             {/* An online game doesn't stand still, and can't be left and picked up again. */}
-            {info.core_settings && paused && button('core', slow ? <span className="ig-spin" /> : <FaCog size={21} />, t(info.emulator ? 'ingame.emulatorSettings' : 'ingame.coreSettings'), 5, () => { if (!busy.current) void openCore(); }, { open: sec === 'core' || sec === 'ask' })}
+            {info.core_settings && paused && button('core', slow === 'core' ? <span className="ig-spin" /> : <FaCog size={21} />, t(info.emulator ? 'ingame.emulatorSettings' : 'ingame.coreSettings'), 5, () => { if (!busy.current) void openCore(); }, { open: sec === 'core' || sec === 'ask' })}
             {info.can_restart && button('restart', <FaRedoAlt size={21} />, armed ? t('ingame.pressAgain') : t('ingame.restart'), 6, () => { void restart(); },
               { onBlur: () => setArmed(false), children: armed ? <span className="ig-arm" /> : null })}
             {button('exit', <FaSignOutAlt size={21} />, t('ingame.exit'), 7, () => { if (!busy.current) openSec('exit'); }, { tone: 'exit', open: sec === 'exit' })}
@@ -743,6 +810,7 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
 .ig-sec-exit .ig-title { --ig-cut: 870px; }
 .ig-sec-exit .ig-title:has(~ .ig-one) { --ig-cut: 435px; }
 .ig-sec-disc .ig-title { --ig-cut: 60%; }
+.ig-sec-shader .ig-title { opacity: 0; }
 .ig-cover { width: 72px; height: 72px; flex: none; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .ig-cover img { width: 100% !important; height: 100% !important; object-fit: contain !important; }
 .ig-name { font-size: 26px; font-weight: 700; line-height: 1.2; }
@@ -792,4 +860,4 @@ body.ig-up.ig-legend .desk-legend { opacity: 1; transition: opacity 0.3s ease-ou
 @media (prefers-reduced-motion: reduce) {
   .cs, .ig-in, .ig-shown .ig-in, .ig-tile-in, .ig-face { transform: none; animation: none; transition: opacity 0.12s; }
 }
-${CORE_SETTINGS_CSS}`;
+${CORE_SETTINGS_CSS}${SHADERS_CSS}`;

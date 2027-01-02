@@ -195,11 +195,15 @@ function pad(): Promise<HostPad | undefined> {
       setTimeout(() => { try { reg?.unregister?.(); } catch { /* gone */ } }, 0);
     };
     const late = setTimeout(end, 400);
+    const held = (list: any) => {
+      const types = (Array.isArray(list) ? list : []).map((c: any) => Number(c?.eControllerType)).filter((n: number) => n > 0 && n < 400);
+      if (types.length) end(drawn(types.find((n: number) => n !== 4) ?? 4));
+    };
     try {
-      reg = (window as any).SteamClient.Input.RegisterForControllerListChanges((list: any) => {
-        const types = (Array.isArray(list) ? list : []).map((c: any) => Number(c?.eControllerType)).filter((n: number) => n > 0 && n < 400);
-        if (types.length) end(drawn(types.find((n: number) => n !== 4) ?? 4));
-      });
+      const input = (window as any).SteamClient.Input;
+      if (input.RegisterForControllerListChanges) reg = input.RegisterForControllerListChanges(held);
+      // Steam dropped that one in December 2026, and keeps a list of its own.
+      else { held((window as any).ControllerStore?.GetControllers?.()); end(); }
     } catch { end(); }
   });
 }

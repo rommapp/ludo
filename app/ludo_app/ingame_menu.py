@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from romm_sync_engine import core_settings, emulator_settings
+from romm_sync_engine import core_settings, emulator_settings, shaders
 
 
 class InGameMenu:
@@ -31,6 +31,7 @@ class InGameMenu:
         self._again = None      # the launch, to start the same game again
         self._plays = ('', None, '')    # platform, its slug, the game's own id
         self._pending = core_settings.Pending(self._folder / 'core-settings.json')
+        self._shaders_chosen = shaders.Chosen(self._folder / 'shaders.json')
 
     # ── Around a launch ─────────────────────────────────────────────────────
 
@@ -176,6 +177,14 @@ class InGameMenu:
             mime = 'image/png'
         return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
 
+    @staticmethod
+    def _size(raw):
+        try:
+            from PIL import Image
+            return list(Image.open(io.BytesIO(raw)).size)
+        except Exception:
+            return None
+
     def _thumb(self, path, read, shape=None):
         try:
             p = Path(path)
@@ -209,10 +218,12 @@ class InGameMenu:
         return {'success': True, **self._game,
                 'picture': self._picture(raw, 1920) if raw else None,
                 'game_size': getattr(s, 'game_size', None),
+                'picture_size': self._size(raw) if raw else None,
                 'last_saved': saved, 'can_save': s.can_save,
                 'can_restart': s.can_restart, 'synced': s.synced,
                 'own_menu': hasattr(s, 'own_menu'),
                 'core_settings': self._has_core_settings(s),
+                'shaders': self._has_shaders(s),
                 'emulator': not s.port,
                 'port': s.port, 'discs': s.discs, 'disc': s.disc}
 
@@ -375,6 +386,88 @@ class InGameMenu:
             self._set_resume(self._game['rom_id'], True)
         return {'success': True, 'saved': path is not None, 'start': self._again}
 
+    # ── Shaders (romm_sync_engine.shaders) ──────────────────────────────────
+
+    def chosen_shader(self, platform):
+        """What its games start with: a preset, '' for none at all, or None to
+        leave it to RetroArch."""
+        chosen = self._shaders_chosen.get(platform)
+        return chosen['path'] if chosen else None
+
+    @staticmethod
+    def _has_shaders(s):
+        found = getattr(s, 'shaders', None)
+        return bool(found and any(len(found.available(k)) > 2 for k in shaders.KINDS))
+
+    def _shader_in_use(self, s):
+        chosen = self._shaders_chosen.get(self._plays[0])
+        if chosen:
+            return chosen['look'], chosen['path']
+        own = s.shaders.own()
+        return (shaders.OWN, own) if own else (shaders.OFF, '')
+
+    def _shaders(self, s):
+        """The ones there are, and the pictures it took to find out which kind
+        the video driver takes: RetroArch doesn't say, and a core can have it
+        use another driver than the one it is set to. Given the wrong kind, it
+        keeps what it has."""
+        if not self._has_shaders(s):
+            return {'success': False}
+        look, path = self._shader_in_use(s)
+        s.shader_in_use(path)
+        shown = {}
+        if s.shader_kind is None:
+            bare = s.show_shader('')
+            for kind in shaders.KINDS:
+                probe = s.shaders.path('tv', kind)
+                raw = s.show_shader(probe) if bare and probe else None
+                if raw and not shaders.same_picture(bare[0], raw[0]):
+                    s.shader_kind = kind
+                    shown = {shaders.OFF: bare, 'tv': raw}
+                    s.shader_spot = shaders.busiest(bare[0])
+                    break
+            if s.shader_kind is None:
+                s.put_shader_back()
+                logging.warning("RetroArch showed none of its shaders")
+                return {'success': False}
+        now = s.shaders.path(look, s.shader_kind) if look != shaders.OWN else path
+        if look in shaders.LOOKS and now and now != path:
+            # Chosen with a core that has RetroArch use the other kind.
+            self._shaders_chosen.set(self._plays[0], look, now)
+        return {'success': True, 'in_use': look, 'spot': getattr(s, 'shader_spot', None), 'console': self._plays[0] or '',
+                'shaders': [{'id': k, 'heavy': k in shaders.HEAVY}
+                            for k in s.shaders.available(s.shader_kind)],
+                'pictures': {k: self._shader_picture(v) for k, v in shown.items()}}
+
+    def _shader_picture(self, shown):
+        raw, size = shown
+        # As large as the screen had it: a screen's lines don't survive less.
+        return {'picture': self._picture(raw, 3840), 'size': size}
+
+    def _show_shader(self, s, look):
+        path = s.shaders.path(look, s.shader_kind) if s.shader_kind else None
+        shown = s.show_shader(path) if path is not None else None
+        return {'success': True, **self._shader_picture(shown)} if shown else {'success': False}
+
+    def _use_shader(self, s, look):
+        path = s.shaders.path(look, s.shader_kind) if s.shader_kind else None
+        if path is None:
+            return {'success': False}
+        # Nothing to remember where RetroArch would do the same by itself.
+        by_itself = look == shaders.OWN or look == shaders.OFF and not s.shaders.own()
+        self._shaders_chosen.set(self._plays[0], None if by_itself else look, path)
+        s.use_shader(path)
+        return {'success': True}
+
+    async def shaders(self):
+        return await self._run(self._shaders)
+
+    async def show_shader(self, look):
+        return await self._run(self._show_shader, str(look))
+
+    async def use_shader(self, look):
+        return await self._run(self._use_shader, str(look))
+
     async def core_settings(self, language='en'):
         return await self._run(self._core_settings, str(language or 'en'))
 
@@ -434,7 +527,12 @@ class InGameMenu:
         Waited for here: the page is hidden by then and its timers crawl."""
         if settled:
             await asyncio.sleep(0.12)
-        return await self._run(lambda s: {'success': s.resume(covered=not settled)})
+
+        def go(s):
+            if not settled and hasattr(s, 'put_shader_back'):
+                s.put_shader_back()
+            return {'success': s.resume(covered=not settled)}
+        return await self._run(go)
 
     async def exit(self, save):
         return await self._run(self._exit, bool(save))

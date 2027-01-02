@@ -4155,6 +4155,15 @@ class LudoBackend:
     async def ingame_exit(self, save: bool):
         return await self._ingame.exit(save)
 
+    async def ingame_shaders(self):
+        return await self._ingame.shaders()
+
+    async def ingame_show_shader(self, look: str):
+        return await self._ingame.show_shader(look)
+
+    async def ingame_use_shader(self, look: str):
+        return await self._ingame.use_shader(look)
+
     async def ingame_core_settings(self, language: str = 'en'):
         return await self._ingame.core_settings(language)
 
@@ -14023,6 +14032,7 @@ class LudoBackend:
                 self._host.ingame_menu and not self._host.in_steam
                 and not self._retroarch._gamescope_running())
             self._retroarch.ingame_combo = self._ingame_combo_pref()
+            self._retroarch.shader_source = self._ingame.chosen_shader
             menu_core = core
             if self._retroarch.ingame_menu and not core:
                 menu_core, _ = self._retroarch.suggest_core_for_platform(
@@ -15170,6 +15180,7 @@ class LudoBackend:
             entry_slot = self._resume_slot_for_launch(g, core, resume)
             self._retroarch.ingame_menu = self._host.ingame_menu and self._host.in_steam
             self._retroarch.ingame_combo = self._ingame_combo_pref()
+            self._retroarch.shader_source = self._ingame.chosen_shader
             menu_core = core
             if self._retroarch.ingame_menu and not core:
                 menu_core, _ = self._retroarch.suggest_core_for_platform(
