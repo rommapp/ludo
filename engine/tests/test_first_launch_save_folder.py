@@ -141,6 +141,30 @@ def main():
             check(f'{slug}: a save is not restored into another game\'s folder',
                   files(saves), {f'Another Game/{other}': b'x', f'Game (USA)/{path}': b'server'})
 
+        # RetroDECK's own settings for PPSSPP turn the sorting by content off.
+        m, game = device(tmp / 'psp-own', 'psp', CASES['psp'][0], folder='Game (USA)')
+        saves = Path(m.retroarch.save_dirs['saves'])
+        m.retroarch.mode = 'content'
+        cfg = tmp / 'psp-own' / 'var/app/x/config/retroarch'
+        wii.write(cfg / 'config/PPSSPP/PPSSPP.cfg', b'sort_savefiles_by_content_enable = "false"')
+
+        class Ra:
+            find_retroarch_config_dir = staticmethod(lambda: cfg)
+            _retroarch_cfg_value = staticmethod(lambda key: '/var/config/retroarch/config')
+            _host_path = staticmethod(lambda p: p)
+            _seen_from_here = sync_core.RetroArchInterface._seen_from_here
+            _core_config_dir = sync_core.RetroArchInterface._core_config_dir
+            core_save_sorting = sync_core.RetroArchInterface.core_save_sorting
+        check("a core without settings of its own sorts as the others",
+              [Ra().core_save_sorting('Citra', k) for k in ('core', 'content', 'flat')],
+              ['core', 'content', 'flat'])
+        check("PPSSPP's own settings count", Ra().core_save_sorting('PPSSPP', 'content'), 'flat')
+        m.retroarch.core_save_sorting = Ra().core_save_sorting
+        wii.write(saves / 'Game (USA)' / PSP, b'progress')
+        m.settle_folder_save(game)
+        check("psp: a save put in the game's folder comes back to where PPSSPP reads",
+              files(saves), {PSP: b'progress'})
+
         # A card outside the cores' folders is a standalone emulator's.
         m, game = device(tmp / 'standalone', '3ds', CASES['3ds'][0])
         saves = Path(m.retroarch.save_dirs['saves'])

@@ -257,6 +257,24 @@ def comes_to(pid, stopped, within=3.0):
         time.sleep(0.01)
 
 
+def test_a_core_that_renames_retroarch_is_still_it():
+    import subprocess
+    from romm_sync_engine import sync_core
+    _, s, _ = setup()
+    game = subprocess.Popen(['/x/bin/retroarch', '-c', 'import time; time.sleep(30)', '--appendconfig',
+                             '/x/romm-sync-launch.cfg', str(s.content)], executable=sys.executable)
+    try:
+        end = time.monotonic() + 3
+        while s._find_pid() is None and time.monotonic() < end:
+            time.sleep(0.02)
+        assert s._find_pid() == game.pid
+        ra = sync_core.RetroArchInterface.__new__(sync_core.RetroArchInterface)
+        assert ra.emulator_process_running()
+    finally:
+        game.kill()
+        game.wait()
+
+
 def test_a_frozen_game_is_let_go():
     import subprocess
     _, s, _ = setup()

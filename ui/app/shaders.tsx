@@ -28,6 +28,14 @@ function piece(size: [number, number] | null, spot: [number, number], el: HTMLEl
     left: at(size[0], WIDTH, spot[0]), top: at(size[1], HEIGHT, spot[1]) };
 }
 
+/** RetroArch draws its pause sign in the corner of the picture, a square of
+ *  about a ninth of its height: cut out, the game as it was shows there. */
+export function withoutPause(size: [number, number] | null): string | undefined {
+  if (!size) return undefined;
+  const h = 12.5, w = h * size[1] / size[0];
+  return `polygon(0 0, ${100 - w}% 0, ${100 - w}% ${h}%, 100% ${h}%, 100% 100%, 0 100%)`;
+}
+
 export function ShaderRow({ found, inUse, pictures, onPicture, onShow, onUse, onPeek, onBack, onButtonDown, focusRef }: {
   found: Shaders; inUse: string;
   /** Kept by the menu: the game stands still, so they hold until it goes on. */

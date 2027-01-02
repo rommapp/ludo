@@ -11946,6 +11946,17 @@ class RetroArchInterface(_SwitchAddOns):
             logging.warning(f"could not read the chosen shader: {e}")
             return None
 
+    def _seen_from_here(self, path, cfg_dir):
+        # /var/config is the app's own folder, as RetroDECK writes it.
+        if path.startswith('/var/config/') and not os.path.isdir(path):
+            return Path(cfg_dir).parent / path[len('/var/config/'):]
+        return self._host_path(Path(path))
+
+    def _core_config_dir(self, cfg_dir):
+        """Where RetroArch keeps what is set for one core only."""
+        folder = self._retroarch_cfg_value('rgui_config_directory')
+        return self._seen_from_here(folder, cfg_dir) if folder else Path(cfg_dir) / 'config'
+
     def shaders_for(self, core_name, content=''):
         """The shaders RetroArch has (shaders.Shaders), or None."""
         from . import shaders
@@ -11954,15 +11965,8 @@ class RetroArchInterface(_SwitchAddOns):
         if not folder or not cfg_dir:
             return None
 
-        def seen(path):
-            # /var/config is the app's own folder, as RetroDECK writes it.
-            if path.startswith('/var/config/') and not os.path.isdir(path):
-                return Path(cfg_dir).parent / path[len('/var/config/'):]
-            return self._host_path(Path(path))
-        on_host = seen(folder)
-        presets = self._retroarch_cfg_value('rgui_config_directory')
-        presets = seen(presets) if presets else Path(cfg_dir) / 'config'
-        own = [on_host / 'presets', presets]
+        on_host = self._seen_from_here(folder, cfg_dir)
+        own = [on_host / 'presets', self._core_config_dir(cfg_dir)]
         if 'false' in (self._retroarch_cfg_value('auto_shaders_enable'),
                        self._retroarch_cfg_value('video_shader_enable') or 'false'):
             own = []        # it loads none by itself
@@ -12419,6 +12423,8 @@ class RetroArchInterface(_SwitchAddOns):
         calling a method that does not exist here — every OSD message waited,
         logged an AttributeError twice a second, and was dropped.
         """
+        if proc_watch.available():
+            return proc_watch.retroarch_is_running(app_id())
         try:
             import psutil
         except ImportError:
@@ -12604,6 +12610,30 @@ class RetroArchInterface(_SwitchAddOns):
         except OSError as e:
             print(f"⚠️  Could not set save sorting: {e}")
             return False
+
+    def core_save_sorting(self, core_dir, mode):
+        """`mode` ('core', 'content' or 'flat', as RetroArch sorts saves), or
+        what the settings of this core alone make of it.
+
+        RetroDECK ships such a file for PPSSPP, which turns the sorting by
+        content off: a save put in the game's own folder was never found.
+        """
+        on = {'core': mode == 'core', 'content': mode == 'content'}
+        cfg_dir = self.find_retroarch_config_dir()
+        if not cfg_dir or not core_dir:
+            return mode
+        try:
+            lines = (self._core_config_dir(cfg_dir) / core_dir / f'{core_dir}.cfg'
+                     ).read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError:
+            return mode
+        for line in lines:
+            key, _, value = line.partition('=')
+            which = {'sort_savefiles_enable': 'core',
+                     'sort_savefiles_by_content_enable': 'content'}.get(key.strip())
+            if which:
+                on[which] = value.strip().strip('"').lower() == 'true'
+        return 'core' if on['core'] else 'content' if on['content'] else 'flat'
 
     def get_save_subdir_mode(self, save_type='saves'):
         """Return the folder-sorting mode RetroArch uses for saves or states.
@@ -19065,6 +19095,9 @@ class AutoSyncManager(_SwitchAddOns):
             return None
         base = Path(base)
         mode = self.retroarch.get_save_subdir_mode('saves')
+        own = getattr(self.retroarch, 'core_save_sorting', None)
+        if own:
+            mode = own(core_dir, mode)
         if mode == 'core':
             return base / core_dir
         if mode == 'content':

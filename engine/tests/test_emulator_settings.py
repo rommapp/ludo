@@ -127,6 +127,29 @@ def test_dolphin(home):
     assert own.read_text() == '[Video_Settings]\nInternalResolution = 4\n'
 
 
+def test_dolphin_only_has_the_tv_effects_it_came_with(home):
+    (home / CONFIG / 'dolphin-emu').mkdir(parents=True)
+    tv = 'Enhancements/PostProcessingShader'
+    shown = lambda s: next(([v for v, _ in o['values']] for o in s.listing()['options']
+                            if o['key'] == tv), None)
+    s = at('dolphin')
+    assert shown(s) is None                     # before version 2612
+    lay(home, '.var/app/net.retrodeck.retrodeck/data/dolphin-emu/Shaders/crt_pi.glsl', 'x')
+    assert shown(s) == ['', 'crt_pi']           # put there by the user
+    s.write({tv: 'crt_pi'})
+    assert 'PostProcessingShader = crt_pi' in s.place.path.read_text()
+    assert value(at('dolphin'), tv) == 'crt_pi'
+    s.write({tv: ''})
+    assert value(at('dolphin'), tv) == ''
+    s.write({tv: 'sepia'})                      # chosen in Dolphin: stays to be seen
+    assert shown(at('dolphin')) == ['sepia', '', 'crt_pi']
+    app = 'org.DolphinEmu.dolphin-emu'
+    (home / f'.var/app/{app}/config/dolphin-emu').mkdir(parents=True)
+    for name in ('crt_pi', 'crt_lottes_fast'):
+        lay(home, f'.local/share/flatpak/app/{app}/current/active/files/share/dolphin-emu/sys/Shaders/{name}.glsl', 'x')
+    assert shown(at('dolphin', exe=f'flatpak:{app}')) == ['', 'crt_pi', 'crt_lottes_fast']
+
+
 def test_json_keeps_its_types(home):
     path = lay(home, f'{CONFIG}/Ryujinx/Config.json', json.dumps(
         {'res_scale': 1, 'max_anisotropy': -1, 'docked_mode': True, 'aspect_ratio': 'Fixed16x9'}))
