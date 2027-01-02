@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -148,6 +150,20 @@ def test_dolphin_only_has_the_tv_effects_it_came_with(home):
     for name in ('crt_pi', 'crt_lottes_fast'):
         lay(home, f'.local/share/flatpak/app/{app}/current/active/files/share/dolphin-emu/sys/Shaders/{name}.glsl', 'x')
     assert shown(at('dolphin', exe=f'flatpak:{app}')) == ['', 'crt_pi', 'crt_lottes_fast']
+    # An AppImage's are only there while it runs: here, a copy of sleep does.
+    (home / '.config/dolphin-emu').mkdir(parents=True)
+    lay(home, 'mnt/usr/share/dolphin-emu/sys/Shaders/crt_pi.glsl', 'x')
+    program = home / 'mnt/usr/bin/dolphin-emu'
+    program.parent.mkdir(parents=True)
+    shutil.copy(shutil.which('sleep'), program)
+    image = str(lay(home, 'Apps/dolphin-emu.AppImage', 'x'))
+    assert shown(at('dolphin', exe=image)) is None
+    running = subprocess.Popen([str(program), '30'])
+    try:
+        assert shown(at('dolphin', exe=image)) == ['', 'crt_pi']
+    finally:
+        running.kill()
+        running.wait()
 
 
 def test_json_keeps_its_types(home):
