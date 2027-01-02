@@ -172,6 +172,10 @@ def its_launcher(tmp):
             mock.patch.object(shadps4, 'is_running', lambda: False):
         check('the launcher with no version yet is no emulator',
               sync_core.find_standalone_executable('shadps4', spec), '')
+        check('...and nothing to say', shadps4.launcher_problem(), None)
+        folder.mkdir(parents=True)
+        (folder / 'qt_ui.ini').write_text('[main_window]\ngeometry=x\n')
+        check('opened, with none picked', shadps4.launcher_problem(), shadps4.NO_VERSION)
         check('the version picked in it', pick(core, ('v0.22.0', core), ('v0.12.5', old)), str(core))
         builds = sync_core.find_standalone_builds('shadps4', spec)
         check('...as the picker shows it', [(b['label'], b['kind'], b['current']) for b in builds],
@@ -179,7 +183,20 @@ def its_launcher(tmp):
         check('a pre-release', pick(nightly, ('Pre-release', nightly)), str(nightly))
         check('one from before it had users is left alone', (
             pick(old, ('v0.12.5', old)), pick(old)), ('', ''))
+        ra = sync_core.RetroArchInterface.__new__(sync_core.RetroArchInterface)
+        ra.settings = None
+        with mock.patch.object(ra, 'on_core', lambda *_a: False), \
+                mock.patch.object(ra, 'core_download_support', lambda: {'available': False}), \
+                mock.patch.object(ra, '_only_standalone', lambda _s: (None, None)), \
+                mock.patch.object(ra, '_optional_standalone_pinned', lambda _k: False):
+            row = lambda: next(e for e in ra.standalone_emulators_status() if e['key'] == 'shadps4')
+            check('...and the player is told', (
+                row()['installed'], row()['problem_key'], row()['problem_vars'],
+                row()['platforms'] != []), (False, 'engine.ps4TooOld', {'version': '0.12'}, True))
+            pick(core, ('v0.22.0', core))
+            check('nothing to say once it is right', 'problem' in row(), False)
         check('one that is gone', pick(home / 'gone', ('a', core), ('b', nightly)), '')
+        check('...is none', shadps4.launcher_problem(), shadps4.NO_VERSION)
         check('a name Qt wrote in its own way', pick('/x/\\xe9', ('v0.22.0', core)), str(core))
         ra = sync_core.RetroArchInterface.__new__(sync_core.RetroArchInterface)
         ra.settings, base = None, home / '.local/share/shadPS4'

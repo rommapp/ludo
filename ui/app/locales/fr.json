@@ -775,6 +775,8 @@
   "launch.downloadedBiosFirst_other": "{{count}} fichiers BIOS manquants téléchargés d'abord : {{files}}",
   "launch.gameStillRunning": "Un jeu tourne encore",
   "engine.ps4NeedsUnpacked": "shadPS4 ne peut pas lancer un fichier .pkg. Il lui faut le jeu décompressé.",
+  "engine.ps4NoVersion": "Aucune version de shadPS4 sélectionnée. Ouvrez shadPS4 et choisissez la 0.16 ou plus récente.",
+  "engine.ps4TooOld": "shadPS4 {{version}} est trop ancien. Ouvrez shadPS4 et choisissez la 0.16 ou plus récente.",
   "engine.ps4ZarOnCore": "Le cœur shadPS4 ne peut pas ouvrir un fichier .zar. Il lui faut le jeu décompressé, ou shadPS4 lui-même.",
   "launch.quitFirst": "Quittez-le avant d'en lancer un autre.",
   "profiles.notSignedIn": "Pas encore connecté",

@@ -21,7 +21,7 @@ import { viewerOpen } from "../glass";
 import { MdVerified } from "react-icons/md";
 import { getLibGameHolder, getLibGameOrigin, getPrefLang, libCacheSetDownloaded, openGameById} from "../libcache";
 import { cannotLaunch, runLaunch, useResumable } from "../launch";
-import { standaloneFor, useEmulatorStatus } from "../emulator";
+import { emulatorProblem, standaloneFor, useEmulatorStatus } from "../emulator";
 import { LocalDisc, discDisplayLabel, openDiscPicker, openRegionPicker, versionParts } from "../tiles";
 import { useSaveActivityFor } from "../status";
 import { usePs3AddOns } from "../ps3AddOns";
@@ -2454,9 +2454,9 @@ function GamePage() {
               <span key="play-extras" style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', animation: ctaSwitched.current ? 'ctaExtrasIn 0.3s cubic-bezier(0.22,1,0.36,1)' : undefined }}>
                 {noEmulator && ctaFocused && (
                   <span style={{ fontSize: '12px', color: V2.warning, maxWidth: '260px', lineHeight: 1.35 }}>
-                    {gameStandalone
+                    {emulatorProblem(gameStandalone) || (gameStandalone
                       ? t('game.standaloneMissing', { emulator: gameStandalone.name, platform: game?.platform || t('tile.thisPlatform') })
-                      : t('game.noEmulatorInstalled')}
+                      : t('game.noEmulatorInstalled'))}
                   </span>
                 )}
                 <GameActionButton variant="surface" accent="danger" onClick={() => setConfirmDelete(true)} okHint={t('menu.delete')}

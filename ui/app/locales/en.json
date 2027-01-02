@@ -775,6 +775,8 @@
   "launch.downloadedBiosFirst_other": "Downloaded {{count}} missing BIOS files first: {{files}}",
   "launch.gameStillRunning": "A game is still running",
   "engine.ps4NeedsUnpacked": "shadPS4 can't start a .pkg file. It needs the unpacked game.",
+  "engine.ps4NoVersion": "No shadPS4 version selected. Open shadPS4 and pick 0.16 or newer.",
+  "engine.ps4TooOld": "shadPS4 {{version}} is too old. Open shadPS4 and pick 0.16 or newer.",
   "engine.ps4ZarOnCore": "The shadPS4 core can't open a .zar file. It needs the unpacked game, or shadPS4 itself.",
   "launch.quitFirst": "Quit it before starting another one.",
   "profiles.notSignedIn": "Not signed in yet",

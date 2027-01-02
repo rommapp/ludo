@@ -1410,6 +1410,8 @@ STANDALONE_EMULATORS = {
         # is no emulator itself.
         'binaries': (),
         'bundled': shadps4.from_launcher,
+        # Why it can't be used although it is here.
+        'problem': shadps4.launcher_problem,
         'args': ('--fullscreen', 'true', '-g', '{rom}'),
         'resolve_rom': 'ps4',
         # It logs without end.
@@ -10681,13 +10683,16 @@ class RetroArchInterface(_SwitchAddOns):
                     if (key in _CORE_BESIDE_STANDALONE and not self.standalone_emulator_status(
                             '', _CORE_BESIDE_STANDALONE[key][1][0])):
                         active = False      # its platform runs on the core
+                problem = None if exe or 'problem' not in spec else spec['problem']()
                 out.append({'key': key, 'name': spec['name'],
                             'installed': bool(exe), 'executable': exe,
                             'platforms': platforms if active else [],
                             'optional': optional, 'active': active,
                             # The console it is for when Ludo can install it.
                             'installable': ('' if exe or self._cannot_install_standalone(key)
-                                            else INSTALLABLE_STANDALONES[key])})
+                                            else INSTALLABLE_STANDALONES[key]),
+                            **({'problem': str(problem), **msg_fields('problem', problem)}
+                               if problem else {})})
         return out
 
     @staticmethod
@@ -11074,7 +11079,8 @@ class RetroArchInterface(_SwitchAddOns):
         standalone = self.standalone_emulator_status(platform_name, platform_slug)
         if standalone:
             if not standalone['installed']:
-                return None, (f"{standalone['name']} is not installed — "
+                problem = STANDALONE_EMULATORS.get(standalone['key'], {}).get('problem')
+                return None, (problem and problem()) or (f"{standalone['name']} is not installed — "
                               f"{platform_name} needs it, no core can run it")
             key = standalone['key']
             if key == 'xemu':

@@ -24,7 +24,7 @@ import { launchGameSmart, offerCoreInstall, cannotLaunch, runLaunch} from "./lau
 import { askSaveConflict } from "./saveConflict";
 import { askPs3Link } from "./ps3Link";
 import { introBeforeLaunch } from "./ingameIntro";
-import { _emuStatus, standaloneFor } from "./emulator";
+import { _emuStatus, emulatorProblem, loadEmulatorStatus, standaloneFor } from "./emulator";
 import { _lsAvail } from "./storage";
 import { NAV_MAINTAIN_X, _tileFocusScrub } from "./scrub";
 // The things a grid is made of.
@@ -611,12 +611,13 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
   const doLaunch = async () => {
     if (busy) return;
     // A on a tile has no dimmed state to read, so say it out loud instead.
+    if (emulatorProblem(standaloneFor(_emuStatus, game.platform, game.platform_slug))) await loadEmulatorStatus();
     if (cannotLaunch(_emuStatus, game.platform, game.platform_slug)) {
       const alt = standaloneFor(_emuStatus, game.platform, game.platform_slug);
       toaster.toast({
         title: t('tile.noEmulator'),
-        body: alt ? t('tile.emulatorMissing', { emulator: alt.name, platform: game.platform || t('tile.thisPlatform') })
-                  : t('tile.installFromHome'),
+        body: emulatorProblem(alt) || (alt ? t('tile.emulatorMissing', { emulator: alt.name, platform: game.platform || t('tile.thisPlatform') })
+                  : t('tile.installFromHome')),
       });
       return;
     }
