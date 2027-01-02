@@ -87,6 +87,13 @@ let _rommLaunchPending = false;
 // Steam-tracked child). When that session ends we want to return to the Game
 // Browser, not leave the user dropped on the Steam/Big-Picture library.
 let _rommSessionActive = false;
+// Counts the games Ludo starts, so that what was planned for the end of one
+// doesn't reach the next: a restart from the in-game menu is there within a
+// second.
+let _launches = 0;
+// The next game was started while Steam still had the last one: the end it
+// reports next is the last one's.
+let _rommOldEnding = false;
 // Set when the session-end watch navigates back to the Game Browser: the route
 // comes back without gamepad focus (Steam parks it on its own chrome after a
 // game exits), leaving the user unable to see or move a selection. The library
@@ -493,7 +500,6 @@ function registerRommSessionEndWatch() {
     if (!gs?.RegisterForAppLifetimeNotifications) return;
     _rommLifetimeReg = gs.RegisterForAppLifetimeNotifications((data: any) => {
       try {
-        if (data?.bRunning) return;            // only care about stop events
         if (!_rommSessionActive) return;       // not our emulator session
         // Like the launch intercept, the notification may carry the 64-bit
         // gameID rather than the bare 32-bit appid — the appid is its high
@@ -505,7 +511,13 @@ function registerRommSessionEndWatch() {
         if (!mine) { try { const ids = _rommAppIds(); mine = candidates.some((a) => ids.includes(a)); } catch { /* ignore */ } }
         if (!mine) { try { mine = candidates.some((a) => _isRommName(_appName(a))); } catch { /* ignore */ } }
         if (!mine) return;
-        _rommSessionActive = false;
+        if (data?.bRunning) {
+          _launches++;
+          _rommOldEnding = false;
+          return;
+        }
+        if (_rommOldEnding) _rommOldEnding = false;
+        else _rommSessionActive = false;
         if (_rommNavTimer != null) { try { clearTimeout(_rommNavTimer); } catch { /* ignore */ } }
         // Navigate back almost immediately. Steam runs its own post-exit
         // navigation to Big Picture home on its own schedule — a single early
@@ -518,8 +530,10 @@ function registerRommSessionEndWatch() {
           armReturnFocus();
           try { _hooks?.openLibrary(); } catch (e) { console.error('[RomM] nav', e); }
         };
+        const ended = _launches;
         _rommNavTimer = setTimeout(() => {
           _rommNavTimer = null;
+          if (_launches !== ended) return;
           // Usually already done: the window-gone watch routed here while the
           // session host was still lingering. Navigating again would only
           // re-push the route under the user.
@@ -527,6 +541,7 @@ function registerRommSessionEndWatch() {
           if (!(_rommWindowGone && here && _hooks?.isOwnRoute(here))) nav();
           [500, 1100, 1900].forEach((d) => setTimeout(() => {
             try {
+              if (_launches !== ended) return;
               const p = _currentPath();
               // Only reclaim the screen from STEAM's post-exit navigation. A
               // route of ours means the user is already navigating inside the
@@ -894,6 +909,7 @@ function _takeGameLaunchTarget(romId?: number): number | null {
 
 async function _runGameShortcut(appid: number): Promise<boolean> {
   _gameLaunchPending = appid;
+  _launches++;
   try {
     await _sc()?.Apps?.RunGame?.(_gid(appid), "", -1, 100);
     return true;
@@ -953,6 +969,8 @@ export const launcher: HostLauncher = {
     const target = _takeGameLaunchTarget(romId);
     if (target != null) return _runGameShortcut(target);
     if (_rommAppId == null) return false;
+    _launches++;
+    _rommOldEnding = _appRunning();
     _rommLaunchPending = true;
     _rommWindowGone = false;
     _rommWindowSeen = false;
