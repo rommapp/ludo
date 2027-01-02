@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FaBackspace, FaArrowUp } from "react-icons/fa";
 import { t, useLocale } from "../../../ui/app/i18n";
-import { onOsk, oskPoint, oskPress, oskState, pageRows, rowKeys, type OskKey } from "./osk";
+import { onOsk, oskCapitals, oskPoint, oskPress, oskState, pageRows, rowKeys, type OskKey } from "./osk";
 import "./osk.css";
 
 const KEY = 60, GAP = 8, ROW = 46;
@@ -67,6 +67,7 @@ export function OnScreenKeyboard() {
 
   if (!s.open && !there) return null;
   const at = rowKeys(s.row)[s.col];
+  const caps = oskCapitals(s);
   const label = (k: OskKey) => k.act === "shift" ? <><FaArrowUp size={12} />{t("osk.shift")}{s.shift === 2 && <u />}</>
     : k.act === "page" ? (s.symbols ? "abc" : "#+=")
     : k.act === "space" ? t("osk.space") : k.act === "delete" ? <><FaBackspace size={15} />{t("osk.delete")}</> : t("osk.done");
@@ -78,13 +79,13 @@ export function OnScreenKeyboard() {
         <div className="osk-keys" ref={keys} style={{ width: 10 * KEY + 9 * GAP, height: 5 * ROW + 4 * GAP }}>
           {[0, 1, 2, 3, 4].map((row) => rowKeys(row).map((k, col) => (
             <div key={k.id} data-key={k.id}
-              className={`osk-key${row === 0 ? " osk-num" : ""}${k.act ? " osk-act" : ""}${k.act === "shift" && s.shift ? " osk-lit" : ""}${at?.id === k.id ? " osk-at" : ""}`}
+              className={`osk-key${row === 0 ? " osk-num" : ""}${k.act ? " osk-act" : ""}${k.act === "shift" && caps ? " osk-lit" : ""}${at?.id === k.id ? " osk-at" : ""}`}
               style={{ left: left(row, col), top: row * (ROW + GAP), width: width(k), height: ROW }}
               onMouseMove={() => oskPoint(row, col)}
               onClick={() => oskPress(k)}>
               {k.act ? <span className="osk-l">{label(k)}</span>
                 // All three are there, and fade into each other in place.
-                : [[pageRows(false)[row][col], !s.symbols && !s.shift], [pageRows(false)[row][col].toUpperCase(), !s.symbols && !!s.shift],
+                : [[pageRows(false)[row][col], !s.symbols && !caps], [pageRows(false)[row][col].toUpperCase(), !s.symbols && caps],
                     [pageRows(true)[row][col], s.symbols]].map(([c, on], i) => (
                   <span key={i} className={`osk-l osk-c${on ? " osk-on" : ""}`}>{c}</span>))}
             </div>

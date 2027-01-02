@@ -18,7 +18,7 @@
 // focused subtree; focus *targets* are found by DOM query so native buttons and
 // inputs participate too.
 
-import { padCapture, setPadDriving, showOsk } from "./osk";
+import { isTrigger, padCapture, setPadDriving, showOsk } from "./osk";
 import { t } from "../../../ui/app/i18n";
 import { profileSpan } from "./profiler";
 import { GamepadButtonId } from "./gamepad-buttons";
@@ -1445,7 +1445,7 @@ export function startGamepad() {
     if (pressed && padCapture.active()) {
       noteInput("gamepad");
       typed.add(id);
-      playSound(id === GamepadButtonId.CANCEL ? "back" : "activate");
+      if (!isTrigger(id)) playSound(id === GamepadButtonId.CANCEL ? "back" : "activate");
       padCapture.button(id, true);
       return;
     }

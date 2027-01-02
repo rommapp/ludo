@@ -62,6 +62,13 @@ const GAMEPAD_SLOTS: Record<Exclude<GlyphSet, "kbm">, Record<string, Binding>> =
   },
 };
 
+// Either trigger, for the on-screen keyboard. Drawn as text: the icon pack has none.
+const trigger = (l: string, r: string): Binding[] =>
+  [{ name: l, title: l, cap: l }, { name: r, title: r, cap: r, or: true }];
+const TRIGGERS: Record<Exclude<GlyphSet, "kbm">, Binding[]> = {
+  neutral: trigger("L2", "R2"), xbox: trigger("LT", "RT"), ps: trigger("L2", "R2"), switch: trigger("ZL", "ZR"),
+};
+
 // Keyboard/mouse bindings, matching what Focusable actually listens for in
 // ui.tsx. Slots with no desktop equivalent (select/start are pad-only system
 // buttons) are absent, and the legend simply omits them rather than showing a
@@ -79,7 +86,7 @@ const KBM_SLOTS: Record<string, Binding[]> = {
 // keyboard+mouse) — a label with no button attached would be noise.
 function Hint({ set, slot, label }: { set: GlyphSet; slot: string; label?: string }) {
   if (!label) return null;
-  const binds = set === "kbm" ? KBM_SLOTS[slot] : [GAMEPAD_SLOTS[set][slot]];
+  const binds = set === "kbm" ? KBM_SLOTS[slot] : slot === "triggers" ? TRIGGERS[set] : [GAMEPAD_SLOTS[set][slot]];
   if (!binds || binds.some((b) => !b)) return null;
   return (
     <span className="desk-legend-hint">
@@ -154,6 +161,7 @@ export function FooterLegend() {
         <Hint set={set} slot="navigate" label={t("footer.navigate")} />
         <Hint set={set} slot="select" label={shown.select} />
         <Hint set={set} slot="start" label={shown.start} />
+        {typing && <Hint set={set} slot="triggers" label={t("osk.shift")} />}
       </div>
       <div className="desk-legend-group">
         <Hint set={set} slot="ok" label={shown.ok} />
