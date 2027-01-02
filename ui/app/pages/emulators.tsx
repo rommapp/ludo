@@ -8,7 +8,7 @@ import { toaster } from "../toast";
 import { V2, fmtBytes } from "../theme";
 import { V2_FOCUS_STYLE, v2Page } from "../focus";
 import { libBack, libNavigate } from "../nav";
-import { GameActionButton, spokenPct, MODAL_SCRIM_INSET, RowActionPill, UserMenuRow, V2CardRow, V2SettingsSection } from "../kit";
+import { GameActionButton, spokenPct, MODAL_SCRIM_INSET, RowActionPill, UserMenuRow, wrapMenu, V2CardRow, V2SettingsSection } from "../kit";
 import { _forceGamepadFocus } from "../shell";
 import { EmuStandalone, activeSwitchEmulator, emulatorAdvice, loadEmulatorStatus, resumeInstall, startStandaloneInstall, switchEmulators, useAnyInstall, useEmulatorStatus } from "../emulator";
 import { WithGear, reloadEmulatorSettings, useEmulatorSettings } from "../emulatorSettings";
@@ -277,7 +277,7 @@ export function ChoiceModal({ title, explains, footer, closeModal, children }: {
           @keyframes umIn { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
         `}</style>
         <div onClick={() => closeModal?.()} style={{ position: 'absolute', inset: 0 }} />
-        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           position: 'relative', width: '380px', maxWidth: '92vw', boxSizing: 'border-box',
           fontFamily: V2.font, color: V2.fg, padding: '8px',
           display: 'flex', flexDirection: 'column',

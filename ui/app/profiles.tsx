@@ -11,7 +11,7 @@ import { Focusable, GamepadButton, ModalRoot, host, showModal } from "@ludo/host
 import { FaCheck, FaPen, FaPlus, FaSteam, FaTrash, FaUnlink, FaUsers } from "react-icons/fa";
 import { V2 } from "./theme";
 import { V2Focus, V2_FOCUS_STYLE } from "./focus";
-import { MODAL_SCRIM_INSET, UserMenuRow, V2TextField, useArmedPress } from "./kit";
+import { MODAL_SCRIM_INSET, UserMenuRow, wrapMenu, V2TextField, useArmedPress } from "./kit";
 import { _forceGamepadFocus } from "./shell";
 import { holdToasts, toaster } from "./toast";
 import { dropProfileStorage, storageProfile, swapProfileStorage } from "./storage";
@@ -505,7 +505,7 @@ function ProfileManageModal({ profile, accounts, profiles, onChanged, onPick, on
           background: 'rgba(7,7,15,0.5)', WebkitBackdropFilter: 'blur(6px)', backdropFilter: 'blur(6px)',
         }}>
         <div onClick={() => closeModal?.()} style={{ position: 'absolute', inset: 0 }} />
-        <Focusable noFocusRing ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           position: 'relative', width: '300px', padding: '8px', boxSizing: 'border-box',
           fontFamily: V2.font, color: V2.fg, display: 'flex', flexDirection: 'column',
           background: 'linear-gradient(180deg, rgba(20,20,30,0.85) 0%, rgba(10,10,18,0.9) 100%)',

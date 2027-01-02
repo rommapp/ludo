@@ -76,8 +76,8 @@ export type HostCapabilities = {
 /**
  * The on-screen keyboard, where the shell provides one.
  *
- * On a Deck this drives Steam's VirtualKeyboardManager; on a PC with a physical
- * keyboard there is nothing to summon and both calls are no-ops. Callers must
+ * On a Deck this drives Steam's VirtualKeyboardManager; on a PC it is Ludo's
+ * own, and raising it is a no-op unless a controller is in use. Callers must
  * not care which — that was the point of `_summonVirtualKeyboard()`'s silent
  * `try/catch` in the shared UI, expressed as an interface instead.
  */

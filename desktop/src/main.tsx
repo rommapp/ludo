@@ -5,6 +5,7 @@ import { callable } from "./host/services";
 import { seedFocus, startGamepad } from "./host/gamepad";
 import { ModalHost, ToastHost } from "./host/overlays";
 import { FooterLegend } from "./host/footer";
+import { OnScreenKeyboard } from "./host/osk-view";
 import { Navigation, matchRoute, useRoutePath, useRouteRegistry } from "./host/router";
 import { startSound } from "./host/sound";
 import { startProfiler } from "./host/profiler";
@@ -98,6 +99,7 @@ function App() {
       {route ? route.component() : null}
       <ModalHost />
       <ToastHost />
+      <OnScreenKeyboard />
       <FooterLegend />
     </div>
   );

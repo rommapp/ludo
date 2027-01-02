@@ -6,7 +6,7 @@ import { Focusable, ModalRoot, showModal } from "@ludo/host";
 import { toaster } from "../toast";
 import { V2_FOCUS_STYLE, v2Page } from "../focus";
 import { libBack } from "../nav";
-import { GameActionButton, PlatformIcon, UserMenuRow, V2Segment, V2SettingsRow, V2SettingsSection, MODAL_SCRIM_INSET} from "../kit";
+import { GameActionButton, PlatformIcon, UserMenuRow, wrapMenu, V2Segment, V2SettingsRow, V2SettingsSection, MODAL_SCRIM_INSET} from "../kit";
 import { FaCheckCircle, FaChevronLeft, FaDownload, FaExchangeAlt, FaHistory, FaMicrochip, FaSync, FaTimesCircle, FaTrash, FaChevronRight} from "react-icons/fa";
 import { _forceGamepadFocus } from "../shell";
 import { V2, fmtBytes } from "../theme";
@@ -313,7 +313,7 @@ export function BiosDetailModal({ slug, platformName, seed, onChanged, closeModa
         <style>{`${V2_FOCUS_STYLE}
           @keyframes umIn { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }`}</style>
         <div onClick={() => closeModal?.()} style={{ position: 'absolute', inset: 0 }} />
-        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           position: 'relative', width: '340px', maxWidth: '92vw', boxSizing: 'border-box',
           fontFamily: V2.font, color: V2.fg, padding: '8px',
           display: 'flex', flexDirection: 'column',

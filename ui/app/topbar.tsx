@@ -6,7 +6,7 @@ import { V2 } from "./theme";
 import { FaBookmark, FaChartBar, FaClock, FaCheck, FaChevronDown, FaCog, FaDownload, FaExternalLinkAlt, FaFilter, FaGamepad, FaHome, FaLanguage, FaMicrochip, FaPlay, FaPowerOff, FaPuzzlePiece, FaRegClock, FaSearch, FaSync, FaTrash } from "react-icons/fa";
 import { getAccountUsername, getAvatar, getImage, getRetrodeckButtonEnabled, getRetrodeckLogo, refreshFromRomm } from "./rpc";
 import { NavId, libNavigate } from "./nav";
-import { Bumper, PickerModal, ProgressRing, UserMenuRow, MODAL_SCRIM_INSET} from "./kit";
+import { Bumper, PickerModal, ProgressRing, UserMenuRow, wrapMenu, MODAL_SCRIM_INSET} from "./kit";
 import { useDownloadGlimpse, _clearStale} from "./status";
 import { _forceGamepadFocus } from "./shell";
 import { _broadcastLibRefresh } from "./events";
@@ -513,7 +513,7 @@ export function UserMenuModal({ username, role, avatar, closeModal }:
         {picker && <ProfilePickerModal embedded closeModal={closeModal} onLeaving={() => setFading(true)} />}
         {/* Click-away scrim */}
         {!picker && <div onClick={() => closeModal?.()} style={{ position: 'absolute', inset: 0 }} />}
-        <Focusable noFocusRing autoFocus={!picker} ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing autoFocus={!picker} ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           position: 'relative', width: '260px', maxWidth: '90vw', boxSizing: 'border-box',
           fontFamily: V2.font, color: V2.fg, padding: '8px',
           display: 'flex', flexDirection: 'column',
@@ -609,7 +609,7 @@ export function CollectionActionsModal({ title, isCollection, isVirtual, isLocal
           @keyframes umIn { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
         `}</style>
         <div onClick={() => closeModal?.()} style={{ position: 'absolute', inset: 0 }} />
-        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           position: 'relative', width: '270px', maxWidth: '90vw', boxSizing: 'border-box',
           fontFamily: V2.font, color: V2.fg, padding: '8px',
           display: 'flex', flexDirection: 'column',

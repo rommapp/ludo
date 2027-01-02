@@ -126,11 +126,11 @@ test("desktop: the bridge turns capabilities on, and calls reach it", async () =
   assert.deepEqual(calls, ["quit", "restart"]);
 });
 
-test("desktop: a PC has a real keyboard, so there is none to summon", async () => {
+test("desktop: the on-screen keyboard only opens for a controller", async () => {
   globalThis.window = {};
   globalThis.document = {};
   const { host } = await loadShell(DESKTOP);
-  assert.equal(host.keyboard.available, false);
+  assert.equal(host.keyboard.available, true);
   assert.equal(host.keyboard.isOpen(), false);
   assert.doesNotThrow(() => host.keyboard.show());
   assert.doesNotThrow(() => host.keyboard.hide());

@@ -1,12 +1,13 @@
 /**
  * This shell's answers to Ludo's host contract: what it can do, its on-screen
- * keyboard (there isn't one), and its application-lifetime controls.
+ * keyboard (osk.ts), and its application-lifetime controls.
  *
  * Deliberately free of React and of the widget kit, so it can be exercised on
  * its own with nothing but a stub `window` — see tests/host-shell.test.mjs.
  */
 import { launcher } from "./launcher";
 import { focus } from "./focus";
+import { hideOsk, oskState, showOsk } from "./osk";
 import { subscribeEvents } from "./rpc";
 import type {
   HostApp,
@@ -42,15 +43,13 @@ function bridge(): DesktopBridge | undefined {
 
 // ── On-screen keyboard ──────────────────────────────────────────────────────
 //
-// A desktop has a real keyboard. There is nothing to summon and nothing to
-// dismiss, so these are honest no-ops rather than failed attempts at Steam's.
+// Our own, and only for a controller: with a real keyboard or a mouse in use
+// show() does nothing (osk.ts).
 const keyboard: HostKeyboard = {
-  available: false,
-  show() {},
-  hide() {},
-  isOpen() {
-    return false;
-  },
+  available: true,
+  show: showOsk,
+  hide: hideOsk,
+  isOpen: () => oskState().open,
 };
 
 // ── Application lifetime ────────────────────────────────────────────────────
