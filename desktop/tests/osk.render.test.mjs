@@ -135,7 +135,10 @@ describe("on-screen keyboard", { skip: SKIP }, () => {
 
   test("a field in a window: it is raised above the keyboard, and goes back", () => ludo("/romm-sync-library", async (t) => {
     await t.pad("down", PAD.START);
-    await t.page.locator("[data-menu-row]").first().waitFor();
+    // The menu takes the focus a moment after it opens; before that, Enter would
+    // go to another row.
+    await t.page.waitForFunction(() => { const a = document.activeElement; return a !== document.body && !!(a?.matches("[data-menu-row]") || a?.querySelector("[data-menu-row]")); });
+    await t.page.getByText("Switch profile").waitFor();
     await t.r.activateText("Switch profile", { settleMs: 1000 });
     await t.page.focus('[data-pid="default"]');
     await t.r.pressPad(PAD.SECONDARY, { settleMs: 800 });
@@ -143,14 +146,27 @@ describe("on-screen keyboard", { skip: SKIP }, () => {
     const field = t.page.locator(".wiz-field:visible").first();
     // A small window, where the field would be behind it.
     await t.page.setViewportSize({ width: 1280, height: 620 });
-    const bottom = async () => { const b = await field.boundingBox(); return Math.round(b.y + b.height); };
+    // Once it has stopped moving, however long that takes a busy machine.
+    const still = async (read) => {
+      let was = await read();
+      for (let same = 0; same < 4;) {
+        await t.page.waitForTimeout(100);
+        const now = await read();
+        same = now === was ? same + 1 : 0;
+        was = now;
+      }
+      return was;
+    };
+    const bottom = () => still(async () => { const b = await field.boundingBox(); return Math.round(b.y + b.height); });
+    await t.page.waitForFunction(() => window.innerHeight === 620);
     const before = await bottom();
     await field.focus();
     await t.pad(PAD.OK);
     await t.page.waitForTimeout(500);
-    const top = (await t.page.locator(".osk-panel").boundingBox()).y;
-    assert.ok(before > top, "it would have been covered");
-    assert.ok(await bottom() < top, `${await bottom()} above ${top}`);
+    const top = await still(async () => (await t.page.locator(".osk-panel").boundingBox()).y);
+    assert.ok(before > top, `it would have been covered: ${before} below ${top}`);
+    const raised = await bottom();
+    assert.ok(raised < top, `${raised} above ${top}`);
     if (process.env.OSK_SHOT) await t.page.screenshot({ path: process.env.OSK_SHOT });
     await t.pad(PAD.CANCEL);
     await t.page.waitForTimeout(500);
