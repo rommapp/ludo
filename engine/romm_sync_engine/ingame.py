@@ -208,6 +208,9 @@ class InGame(StateNotes):
         self._closing = None        # its pid, once told to quit
         self._toggled = False       # paused by us, not for want of the focus
         self._shape = self._size = None
+        self.shaders = None         # shaders.Shaders, where RetroArch has any
+        self.shader_kind = None     # which of its kinds the video driver takes
+        self._shader = self._shader_on = None   # the one in use, and on now
         # Of a picture with only the game in it: its size on the screen.
         self.game_size = None
         self.discs = playlist_discs(self.content)
@@ -406,6 +409,42 @@ class InGame(StateNotes):
         if self._shape is None:
             self._own_picture()
         return self._shape
+
+    # ── Shaders ─────────────────────────────────────────────────────────────
+
+    def shader_in_use(self, path):
+        """Told what it was started with; '' for none."""
+        if self._shader is None:
+            self._shader = self._shader_on = path
+
+    def show_shader(self, path, timeout=12.0):
+        """Put it on behind the menu: (PNG bytes, (width, height)) of the game
+        with it, or None. RetroArch answers to nothing while it builds one,
+        which a big one takes seconds for, and takes the picture after."""
+        end = time.monotonic() + 2
+        while self._stopped and time.monotonic() < end:     # until it is paused
+            time.sleep(0.05)
+        with self._lock:
+            self._send(f'SET_SHADER {path}')
+            self._shader_on = path
+            was, size = self._shape, self._size
+            try:
+                raw = self._own_picture(timeout)
+                return (raw, self._size) if raw else None
+            finally:
+                self._shape, self._size = was or self._shape, size
+
+    def use_shader(self, path):
+        with self._lock:
+            self._shader = path
+            self.put_shader_back()
+
+    def put_shader_back(self):
+        """The one in use, after others were looked at."""
+        with self._lock:
+            if self._shader is not None and self._shader_on != self._shader:
+                self._send(f'SET_SHADER {self._shader}')
+                self._shader_on = self._shader
 
     def _own_picture(self, timeout=1.2, then=None):
         if not self.screenshot_dir:

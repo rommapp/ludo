@@ -335,6 +335,8 @@ export type InGameInfo = {
   picture: string | null;
   /** The picture is of the game alone, which had this many pixels of the screen. */
   game_size?: [number, number] | null;
+  /** The picture's own, before it was made smaller to be sent. */
+  picture_size?: [number, number] | null;
   last_saved: number | null; can_save: boolean; can_restart: boolean; synced: boolean; port: number | null; discs: string[]; disc: number;
   /** RetroArch plays it, which has a menu of its own. */
   own_menu?: boolean;
@@ -342,6 +344,8 @@ export type InGameInfo = {
   core_settings?: boolean;
   /** An emulator of its own plays it, not a core. */
   emulator?: boolean;
+  /** RetroArch has shaders to choose from. */
+  shaders?: boolean;
 };
 export type InGameState = {
   slot: number; time: number; before_loading: boolean; other_core: boolean; picture: string | null;
@@ -354,6 +358,15 @@ export type CoreSetting = {
   default: string;
 };
 export type CoreSettings = { success: boolean; core?: string; sections?: { name: string; options: CoreSetting[] }[] };
+/** The paused game with a shader on. */
+export type ShaderPicture = { picture: string; size: [number, number] | null };
+/** `heavy`: takes seconds to load, so only shown when asked for. */
+export type Shaders = {
+  success: boolean; in_use?: string; console?: string;
+  /** Where in the picture there is most to see, in parts of its size. */
+  spot?: [number, number] | null;
+  shaders?: { id: string; heavy: boolean }[]; pictures?: Record<string, ShaderPicture>;
+};
 type Done = { success: boolean };
 /** What the menu of a game about to start will have; `show` once, ever. */
 export type InGameIntro = { show: boolean; buttons?: string[]; can_save?: boolean; can_restart?: boolean };
@@ -369,6 +382,9 @@ export const ingameOwnMenu = callable<[], Done>("ingame_own_menu");
 export const ingameDisc = callable<[number], Done>("ingame_disc");
 export const ingamePause = callable<[], Done>("ingame_pause");
 export const ingameResume = callable<[settled?: boolean], Done>("ingame_resume");
+export const ingameShaders = callable<[], Shaders>("ingame_shaders");
+export const ingameShowShader = callable<[id: string], Done & Partial<ShaderPicture>>("ingame_show_shader");
+export const ingameUseShader = callable<[id: string], Done>("ingame_use_shader");
 export const ingameCoreSettings = callable<[language: string], CoreSettings>("ingame_core_settings");
 /** 'save' and 'restart' close the game, to be started again as `start` says. */
 export const ingameSetCoreSettings = callable<[values: Record<string, string>, how: 'save' | 'restart' | 'later', language: string],

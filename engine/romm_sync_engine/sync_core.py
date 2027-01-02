@@ -11203,11 +11203,15 @@ class RetroArchInterface(_SwitchAddOns):
         # RetroArch has run once — so the FIRST session after an install always
         # went without them. --appendconfig layers a small file over the
         # config for this run, which needs no config to already exist.
+        shader = self._shader_for(platform_name)
         overlay = self._launch_overlay_config(
             None if 'retrodeck' in self.retroarch_executable.lower() else core_path,
-            load_auto_state=entry_slot == self.AUTO_STATE_SLOT)
+            load_auto_state=entry_slot == self.AUTO_STATE_SLOT, shader=bool(shader))
         if overlay:
             cmd.extend(['--appendconfig', overlay])
+            if shader is not None:
+                # '' is none at all, not even one set up in RetroArch.
+                cmd.append(f'--set-shader={shader}')
 
         # Saves land in a per-game folder for EVERY core, which is what lets a
         # save be matched to its game when the core names the file something
@@ -11845,10 +11849,15 @@ class RetroArchInterface(_SwitchAddOns):
         if not shots.is_absolute():
             cfg_dir = self.find_retroarch_config_dir()
             shots = Path(cfg_dir or '.') / str(shots).lstrip(':').lstrip('/\\')
-        return ingame.InGame(
+        game = ingame.InGame(
             self.port, content, folder, core_name or '', log_file, shots,
             quit_twice=self._retroarch_cfg_value('quit_press_twice') != 'false',
             can_save=self._core_saves_states(core_name))
+        try:
+            game.shaders = self.shaders_for(core_name, content)
+        except Exception as e:      # the menu goes without them
+            logging.warning(f"could not look for RetroArch's shaders: {e}")
+        return game
 
     def emulator_settings(self, platform_name, platform_slug=None, game='', content=''):
         """The settings of the emulator of its own that plays this platform
@@ -11924,7 +11933,43 @@ class RetroArchInterface(_SwitchAddOns):
         """RetroArch's (or RetroDECK's) own savestate_auto_save, off if unset."""
         return self._retroarch_cfg_value('savestate_auto_save').lower() == 'true'
 
-    def _launch_overlay_config(self, core_path=None, load_auto_state=False):
+    # Set by the host app: platform name -> the shader preset chosen for its
+    # games, '' for none, None to leave it to RetroArch.
+    shader_source = None
+
+    def _shader_for(self, platform_name):
+        if not self.shader_source:
+            return None
+        try:
+            return self.shader_source(platform_name)
+        except Exception as e:      # the game starts all the same
+            logging.warning(f"could not read the chosen shader: {e}")
+            return None
+
+    def shaders_for(self, core_name, content=''):
+        """The shaders RetroArch has (shaders.Shaders), or None."""
+        from . import shaders
+        folder = self._retroarch_cfg_value('video_shader_dir')
+        cfg_dir = self.find_retroarch_config_dir()
+        if not folder or not cfg_dir:
+            return None
+
+        def seen(path):
+            # /var/config is the app's own folder, as RetroDECK writes it.
+            if path.startswith('/var/config/') and not os.path.isdir(path):
+                return Path(cfg_dir).parent / path[len('/var/config/'):]
+            return self._host_path(Path(path))
+        on_host = seen(folder)
+        presets = self._retroarch_cfg_value('rgui_config_directory')
+        presets = seen(presets) if presets else Path(cfg_dir) / 'config'
+        own = [on_host / 'presets', presets]
+        if 'false' in (self._retroarch_cfg_value('auto_shaders_enable'),
+                       self._retroarch_cfg_value('video_shader_enable') or 'false'):
+            own = []        # it loads none by itself
+        return shaders.Shaders(folder, on_host, own,
+                               self.get_retroarch_directory_name(core_name) or '', content)
+
+    def _launch_overlay_config(self, core_path=None, load_auto_state=False, shader=False):
         """Write the per-launch config overlay and return its path, or ''.
 
         `load_auto_state` boots into the state saved on quit, for a launch
@@ -11979,6 +12024,8 @@ class RetroArchInterface(_SwitchAddOns):
                 lines.append(f'savestate_auto_save = "{on}"')
             if load_auto_state:
                 lines.append('savestate_auto_load = "true"')
+            if shader:      # off by default, and --set-shader does nothing then
+                lines.append('video_shader_enable = "true"')
             if core_path and Path(core_path).name.split('_libretro')[0] \
                     in self._CATEGORY_OVERFLOW_CORES:
                 lines.append('core_option_category_enable = "false"')
@@ -12021,7 +12068,8 @@ class RetroArchInterface(_SwitchAddOns):
                             'notification_show_screenshot',
                             'notification_show_screenshot_flash',
                             'input_quit_gamepad_combo',
-                            'input_exit_emulator_btn')
+                            'input_exit_emulator_btn',
+                            'video_shader_enable')
     OVERLAY_RESTORE_FILE = 'ludo-launch.restore.json'
 
     @staticmethod
