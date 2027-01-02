@@ -14,7 +14,7 @@ import { Focusable, GamepadButton, ModalRoot, showModal } from "@ludo/host";
 import { FaBan, FaCheck, FaCompactDisc, FaDownload, FaGlobe, FaInfoCircle, FaPlay, FaSteam, FaSync, FaTrash } from "react-icons/fa";
 import { V2 } from "./theme";
 import { V2_FOCUS_STYLE } from "./focus";
-import { MODAL_SCRIM_INSET, ToastCover, UserMenuRow } from "./kit";
+import { MODAL_SCRIM_INSET, ToastCover, UserMenuRow, wrapMenu } from "./kit";
 import { _forceGamepadFocus } from "./shell";
 import { useGameSteamShortcut } from "./steamShortcut";
 
@@ -73,7 +73,7 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
           @keyframes umIn { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
         `}</style>
         <div onClick={close} style={{ position: 'absolute', inset: 0 }} />
-        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           position: 'relative', width: '290px', maxWidth: '90vw', boxSizing: 'border-box',
           fontFamily: V2.font, color: V2.fg, padding: '8px',
           display: 'flex', flexDirection: 'column',

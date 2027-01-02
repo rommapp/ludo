@@ -10,6 +10,7 @@
 // the connected pad's own set (Xbox / PlayStation / Switch / neutral) once the
 // pad takes over. See inputMode() for why that is not the same as "a pad is
 // plugged in".
+import { useOsk } from "./osk-view";
 import { t, useLocale } from "../../../ui/app/i18n";
 import { Fragment, useEffect, useState } from "react";
 import {
@@ -123,6 +124,9 @@ export function FooterLegend() {
   const [legend, setLegend] = useState<Legend>({});
   const [set, setSet] = useState<GlyphSet>(() => pickSet());
 
+  // The on-screen keyboard has the pad: its own buttons.
+  const typing = useOsk().open && lastInputKind() !== "kbm";
+
   useEffect(() => {
     let last = "";
     const recompute = () => {
@@ -143,18 +147,19 @@ export function FooterLegend() {
   }, []);
 
   // Left cluster: system buttons. Right cluster: face-button actions.
+  const shown: Legend = typing ? { start: t("osk.done"), ok: t("osk.type"), secondary: t("osk.delete"), options: t("osk.space"), cancel: t("osk.close") } : legend;
   return (
     <div className="desk-legend">
       <div className="desk-legend-group">
         <Hint set={set} slot="navigate" label={t("footer.navigate")} />
-        <Hint set={set} slot="select" label={legend.select} />
-        <Hint set={set} slot="start" label={legend.start} />
+        <Hint set={set} slot="select" label={shown.select} />
+        <Hint set={set} slot="start" label={shown.start} />
       </div>
       <div className="desk-legend-group">
-        <Hint set={set} slot="ok" label={legend.ok} />
-        <Hint set={set} slot="secondary" label={legend.secondary} />
-        <Hint set={set} slot="options" label={legend.options} />
-        <Hint set={set} slot="cancel" label={legend.cancel} />
+        <Hint set={set} slot="ok" label={shown.ok} />
+        <Hint set={set} slot="secondary" label={shown.secondary} />
+        <Hint set={set} slot="options" label={shown.options} />
+        <Hint set={set} slot="cancel" label={shown.cancel} />
       </div>
     </div>
   );

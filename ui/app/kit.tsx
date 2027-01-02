@@ -12,7 +12,7 @@ import { t, tMsg } from "./i18n";
 import { Focusable, TextField, GamepadButton, ModalRoot, useKeyboardBumpers} from "@ludo/host";
 import { V2, fmtBytes, formatEta, formatSpeed } from "./theme";
 import { V2Focus, V2_FOCUS_STYLE} from "./focus";
-import { _forceGamepadFocus, _summonVirtualKeyboard, _dismissVirtualKeyboard } from "./shell";
+import { _forceGamepadFocus, _gpFocusEl, _summonVirtualKeyboard, _dismissVirtualKeyboard } from "./shell";
 import { useDownloadProgress } from "./downloads";
 import { _platIconCache, _platIconCacheSet, qGetImage, awaitCover, peekCover, qGetGameCover} from "./media";
 import { FaGamepad, FaSearch, FaTimesCircle, FaCheck, FaTimes} from "react-icons/fa";
@@ -276,6 +276,24 @@ export function PlatformIcon({ slug, fsSlug, size, onTone }: { slug?: string | n
 // `armed` inverts the danger combination — the tinted-background/red-text row
 // becomes a solid red fill with light text, so a half-pressed destructive row
 // reads as live at a glance rather than as another idle menu entry.
+/** For a menu of UserMenuRows: up from its first row goes to the last, and down
+ *  from the last to the first. A held direction stops at the end instead. */
+export function wrapMenu(e: any) {
+  const b = e?.detail?.button;
+  if ((b !== GamepadButton.DIR_UP && b !== GamepadButton.DIR_DOWN) || e.detail.is_repeat) return;
+  const at = _gpFocusEl();
+  const menu = at?.closest?.('[data-menu]') ?? (e.currentTarget as Element | null)?.closest?.('[data-menu]');
+  // One with a text field has more than rows to walk through.
+  if (!menu || menu.querySelector('input')) return;
+  const rows = [...(menu.querySelectorAll('[data-menu-row]') ?? [])].filter((r: any) => r.offsetParent) as HTMLElement[];
+  if (rows.length < 2) return;
+  const i = rows.findIndex((r) => r === at || r.contains(at!));
+  const to = b === GamepadButton.DIR_UP ? (i <= 0 ? rows[rows.length - 1] : null) : (i === rows.length - 1 ? rows[0] : null);
+  if (!to) return;
+  e.stopPropagation?.();
+  _forceGamepadFocus(to);
+}
+
 export function UserMenuRow({ icon, label, danger, armed, disabled, readable, onSelect, trailing, okHint }:
   { icon: any; label: any; danger?: boolean; armed?: boolean; disabled?: boolean; onSelect: () => void; trailing?: any;
     // With `disabled`: nothing to press, but something to read.
@@ -289,7 +307,7 @@ export function UserMenuRow({ icon, label, danger, armed, disabled, readable, on
     ? (hot ? '#ff6a6a' : V2.danger)
     : ((hot && !disabled) ? (danger ? 'rgba(255,80,80,0.12)' : V2.surfaceHover) : 'transparent');
   return (
-    <Focusable noFocusRing onActivate={() => !disabled && onSelect()} onClick={() => !disabled && onSelect()}
+    <Focusable noFocusRing data-menu-row={dim ? undefined : ''} onActivate={() => !disabled && onSelect()} onClick={() => !disabled && onSelect()}
       onOKActionDescription={okHint}
       onFocus={() => setHot(true)} onBlur={() => setHot(false)}
       onMouseEnter={() => setHot(true)} onMouseLeave={() => setHot(false)}
@@ -1459,7 +1477,7 @@ export function PickerModal({ title, message, children, items, onDismiss, closeM
           @keyframes umIn { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
         `}</style>
         <div onClick={dismiss} style={{ position: 'absolute', inset: 0 }} />
-        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           // Rows wider than the default (a region with its language flags)
           // widen the panel instead of wrapping, up to a limit.
           position: 'relative', width: message ? '420px' : 'max-content', minWidth: '340px',

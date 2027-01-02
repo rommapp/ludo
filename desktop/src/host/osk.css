@@ -1,0 +1,50 @@
+/* The on-screen keyboard (osk-view.tsx). The outer box only clips: the panel
+   slides out from behind the button bar. It must not fade itself, or the blur
+   inside it would come all at once at the end. */
+.osk {
+  position: fixed; left: 0; right: 0; bottom: var(--desk-legend-h); z-index: 1040;
+  padding-top: 60px; overflow: hidden; pointer-events: none;
+  font-family: var(--osk-font, inherit); user-select: none;
+}
+.osk-panel {
+  pointer-events: auto; display: flex; justify-content: center; padding: 16px 0 18px;
+  background: linear-gradient(rgba(13, 13, 23, .82), rgba(9, 9, 17, .94));
+  -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px);
+  border-top: 1px solid rgba(255, 255, 255, .09); box-shadow: 0 -18px 50px rgba(0, 0, 0, .45);
+}
+.osk-in .osk-panel { animation: oskIn .25s cubic-bezier(.22, 1, .36, 1) both; }
+.osk-out .osk-panel { animation: oskOut .19s cubic-bezier(.5, 0, .75, 0) both; pointer-events: none; }
+@keyframes oskIn { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes oskOut { from { transform: none; opacity: 1; } to { transform: translateY(100%); opacity: 0; } }
+@keyframes oskFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes oskFadeOut { from { opacity: 1; } to { opacity: 0; } }
+
+.osk-keys { position: relative; }
+.osk-key {
+  position: absolute; box-sizing: border-box; border-radius: 8px; cursor: pointer;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .07);
+  color: #fff; font-size: 18px; font-weight: 500;
+}
+.osk-act { background: rgba(255, 255, 255, .035); color: rgba(255, 255, 255, .75); font-size: 13px; }
+.osk-num { color: rgba(255, 255, 255, .6); font-size: 16px; }
+.osk-lit { background: rgba(139, 116, 232, .38); border-color: #8b74e8; color: #fff; }
+/* Key, highlight, letter: in that order, so the white glides under the letters. */
+.osk-l {
+  position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 7px;
+  transition: color .11s ease-out, opacity .14s ease;
+}
+.osk-l u { position: absolute; bottom: 7px; width: 22px; height: 2px; border-radius: 2px; background: currentColor; }
+.osk-c { opacity: 0; }
+.osk-on { opacity: 1; }
+.osk-at .osk-l { color: #0b0b14; }
+.osk-cur {
+  position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none;
+  transition: transform .11s cubic-bezier(.22, 1, .36, 1), width .11s cubic-bezier(.22, 1, .36, 1);
+}
+.osk-cur i { display: block; height: 100%; border-radius: 8px; background: #fff; box-shadow: 0 0 0 2px #8b74e8, 0 6px 18px rgba(0, 0, 0, .4); }
+
+@media (prefers-reduced-motion: reduce) {
+  .osk-in .osk-panel { animation-name: oskFadeIn; }
+  .osk-out .osk-panel { animation-name: oskFadeOut; }
+  .osk-cur { transition: none; }
+}

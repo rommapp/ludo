@@ -18,6 +18,7 @@
 // focused subtree; focus *targets* are found by DOM query so native buttons and
 // inputs participate too.
 
+import { padCapture, setPadDriving, showOsk } from "./osk";
 import { t } from "../../../ui/app/i18n";
 import { profileSpan } from "./profiler";
 import { GamepadButtonId } from "./gamepad-buttons";
@@ -1313,6 +1314,7 @@ function enterMouseMode(e?: Event) {
 }
 
 export function startGamepad() {
+  setPadDriving(() => lastInputKind() === "gamepad");
   window.addEventListener("mousemove", enterMouseMode, true);
 
   // Mirror Steam's gpfocus markers. On the Deck, Steam tags the gamepad-focused
@@ -1408,7 +1410,14 @@ export function startGamepad() {
   // window.__rommGamepad API; the keyboard path passes "keyboard".
   function direction(dir: DirName | null, src: "gamepad" | "keyboard" = "gamepad") {
     if (dir === curDir) return;
-    if (dir) enterGamepadMode(src);
+    // The on-screen keyboard has the pad: the focus stays in its field.
+    const typing = () => src === "gamepad" && padCapture.active();
+    if (dir && typing()) noteInput("gamepad");
+    else if (dir) enterGamepadMode(src);
+    const go = (d: DirName, repeat: boolean) => {
+      if (!typing()) step(d, true, repeat);
+      else if (padCapture.direction(d, repeat)) playSound("navigate");
+    };
     curDir = dir;
     clearTimeout(delayTimer);
     clearInterval(repeatTimer);
@@ -1423,14 +1432,24 @@ export function startGamepad() {
       // and the focused cover shimmered at 1.8x zoom. Card rows now glide on the
       // spring, which sets scrollLeft per frame with no compositor-side scroll
       // animation to interrupt, so that hazard is gone.
-      step(dir, true, false);
+      go(dir, false);
       delayTimer = setTimeout(() => {
-        repeatTimer = setInterval(() => step(dir, true, true), REPEAT_INTERVAL);
+        repeatTimer = setInterval(() => go(dir, true), REPEAT_INTERVAL);
       }, REPEAT_DELAY);
     }
   }
 
+  // Presses the on-screen keyboard took, whose releases are nobody else's.
+  const typed = new Set<number>();
   function button(id: number, pressed: boolean) {
+    if (pressed && padCapture.active()) {
+      noteInput("gamepad");
+      typed.add(id);
+      playSound(id === GamepadButtonId.CANCEL ? "back" : "activate");
+      padCapture.button(id, true);
+      return;
+    }
+    if (!pressed && typed.delete(id)) { padCapture.button(id, false); return; }
     if (pressed) { enterGamepadMode(); ensureFocusInOverlay(); }
     if (pressed) {
       // Sound the face buttons Steam sounds on the Deck. OK is played here on
@@ -1460,7 +1479,11 @@ export function startGamepad() {
         const tap = okPressSeen && document.activeElement === okPressTarget;
         okPressSeen = false;
         okPressTarget = null;
-        if (tap) (document.activeElement as HTMLElement | null)?.click();
+        if (tap) {
+          (document.activeElement as HTMLElement | null)?.click();
+          // On a text field, or on what put the focus in one.
+          showOsk();
+        }
       }
     }
   }

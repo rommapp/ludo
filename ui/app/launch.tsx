@@ -12,7 +12,7 @@ import { t, tMsg } from "./i18n";
 import { V2_FOCUS_STYLE } from "./focus";
 import { V2 } from "./theme";
 import { FaChevronRight, FaCog, FaPlay, FaPuzzlePiece, FaDownload, FaSync, FaTimes} from "react-icons/fa";
-import { UserMenuRow, MODAL_SCRIM_INSET} from "./kit";
+import { UserMenuRow, wrapMenu, MODAL_SCRIM_INSET} from "./kit";
 import { _broadcastLibRefresh } from "./events";
 import { EmuStatus, loadEmulatorStatus, standaloneFor } from "./emulator";
 import { invalidateStateThumbs } from "./tiles";
@@ -205,7 +205,7 @@ function MissingCoreModal({ gap, onPlay, closeModal }:
           @keyframes umIn { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
         `}</style>
         <div onClick={() => closeModal?.()} style={{ position: 'absolute', inset: 0 }} />
-        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" style={{
+        <Focusable noFocusRing autoFocus ref={panelRef} flow-children="vertical" data-menu="" onButtonDown={wrapMenu} style={{
           position: 'relative', width: '420px', maxWidth: '92vw', boxSizing: 'border-box',
           fontFamily: V2.font, color: V2.fg, padding: '8px',
           display: 'flex', flexDirection: 'column',
