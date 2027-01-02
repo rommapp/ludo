@@ -85,8 +85,22 @@ describe("on-screen keyboard", { skip: SKIP }, () => {
     assert.equal(await value(t), "zeld 2Mm", "shift is for one letter");
     await t.type("shift", "shift", "A", "B", "shift");
     assert.equal(await value(t), "zeld 2MmAB", "twice, until pressed again");
+    // A trigger held is capitals until it is let go, and leaves Shift alone.
+    const trigger = (id, down) => t.page.evaluate(([b, d]) => window.__rommGamepad.button(b, d), [id, down]);
+    await trigger(7, true);
+    await t.type("C", "D");
+    await trigger(8, true); await trigger(7, false);
+    await t.type("E");
+    await trigger(8, false);
+    await t.type("f");
+    assert.equal(await value(t), "zeld 2MmABCDEf", "held for capitals");
+    await t.pad(PAD.SECONDARY, PAD.SECONDARY, PAD.SECONDARY, PAD.SECONDARY);
+    // Closed with the trigger down, it opens in lower case again.
+    await trigger(7, true); await t.pad(PAD.CANCEL); await trigger(7, false);
+    await t.pad(PAD.OK); await t.page.waitForTimeout(400);
+    assert.match(await t.at(), /^[a-z]$/);
     await t.type("page", "@", "page");
-    assert.match(await t.page.locator(".desk-legend").innerText(), /Done[\s\S]*Type[\s\S]*Delete[\s\S]*Space[\s\S]*Close/);
+    assert.match(await t.page.locator(".desk-legend").innerText(), /Done[\s\S]*LT[\s\S]*RT[\s\S]*Shift[\s\S]*Type[\s\S]*Delete[\s\S]*Space[\s\S]*Close/);
     await t.pad(PAD.CANCEL);
     assert.equal(await t.open(), 0);
     assert.equal(await t.focus(), "DIV:Search", "back on the field for the pad");

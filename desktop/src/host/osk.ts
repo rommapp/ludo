@@ -27,14 +27,17 @@ export type OskState = {
   open: boolean; row: number; col: number; symbols: boolean;
   /** 1 for the next letter only, 2 until pressed again. */
   shift: 0 | 1 | 2;
+  /** L2 or R2 is down: capitals until it is let go, whatever Shift says. */
+  held: boolean;
   /** The key pressed last and how many presses there were, to animate it. */
   hit: string; hits: number;
   field: HTMLInputElement | HTMLTextAreaElement | null;
 };
 
-let state: OskState = { open: false, row: 1, col: 0, symbols: false, shift: 0, hit: "", hits: 0, field: null };
+let state: OskState = { open: false, row: 1, col: 0, symbols: false, shift: 0, held: false, hit: "", hits: 0, field: null };
 const subs = new Set<() => void>();
 export const oskState = () => state;
+export const oskCapitals = (s = state) => s.held || s.shift > 0;
 export function onOsk(cb: () => void) { subs.add(cb); return () => { subs.delete(cb); }; }
 function set(p: Partial<OskState>) { state = { ...state, ...p }; subs.forEach((f) => f()); }
 
@@ -123,7 +126,7 @@ const hit = (id: string) => set({ hit: id, hits: state.hits + 1 });
 export function oskPress(key: OskKey) {
   hit(key.id);
   if (key.char) {
-    oskType(state.shift ? key.char.toUpperCase() : key.char);
+    oskType(oskCapitals() ? key.char.toUpperCase() : key.char);
     if (state.shift === 1) set({ shift: 0 });
   } else if (key.act === "space") oskType(" ");
   else if (key.act === "delete") oskDelete();
@@ -142,6 +145,9 @@ function done() {
 // ── What the pad does while it is open ──────────────────────────────────────
 
 let deleting: any = null;
+// Both triggers can be down; capitals last until the second one is up.
+const triggers = new Set<number>();
+export const isTrigger = (id: number) => id === B.TRIGGER_LEFT || id === B.TRIGGER_RIGHT;
 function stopDeleting() { clearTimeout(deleting); deleting = null; }
 
 export const padCapture = {
@@ -153,6 +159,11 @@ export const padCapture = {
   /** Returns whether the highlight moved, for the tick. */
   direction: oskMove,
   button(id: number, pressed: boolean) {
+    if (isTrigger(id)) {
+      if (pressed) triggers.add(id); else triggers.delete(id);
+      if (state.open) set({ held: triggers.size > 0 });
+      return;
+    }
     if (!pressed) { if (id === B.SECONDARY) stopDeleting(); return; }
     if (id === B.OK) oskPress(rowKeys(state.row)[state.col]);
     else if (id === B.CANCEL) hideOsk();
@@ -187,12 +198,13 @@ export function showOsk() {
   if (!state.open) listen(true);
   // Start on a letter in the middle, like a hand would.
   wantX = 4.5;
-  set({ open: true, field: el, row: 2, col: 4, symbols: false, shift: 0, hit: "" });
+  set({ open: true, field: el, row: 2, col: 4, symbols: false, shift: 0, held: false, hit: "" });
 }
 
 function close() {
   if (!state.open) return;
   stopDeleting();
+  triggers.clear();
   listen(false);
   set({ open: false });
 }
