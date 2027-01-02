@@ -184,9 +184,18 @@ class _Sigil:
             cls._instance = cls()
         return cls._instance
 
-    def _load(self):
+    @staticmethod
+    def _candidates():
+        here = Path(__file__).resolve().parent
         candidates = []
         override = os.environ.get('LUDO_SIGIL_LIB')
+        if os.name == 'nt':
+            # No bare DLL names. A system copy can have the right version
+            # string and still predate the sync request's write_at field.
+            if override and os.path.isabs(override):
+                candidates.append(override)
+            candidates.append(str(here / 'bin' / 'windows-x86_64' / 'sigil.dll'))
+            return candidates
         if override:
             candidates.append(override)
         # The copy shipped inside this package, which is what makes Sigil
@@ -194,7 +203,6 @@ class _Sigil:
         # than in a sibling bin/ because this directory is the one both builds
         # already carry: the Decky zip vendors romm_sync_engine wholesale and
         # the desktop app imports the engine from the tree. See bin/README.md.
-        here = Path(__file__).resolve().parent
         # Non-x86 builds sit in a per-arch subdirectory; bin/libsigil.so is the
         # x86-64 one. A wrong-arch library fails CDLL with OSError, so trying
         # both is safe: an aarch64 machine without its own build falls through
@@ -213,8 +221,10 @@ class _Sigil:
             str(Path.home() / '.local' / 'lib' / 'libsigil.so'),
         ]
         # Last: whatever the dynamic loader already knows about.
-        candidates += ['libsigil.so', 'libsigil.dylib', 'sigil.dll']
-        for name in candidates:
+        return candidates + ['libsigil.so', 'libsigil.dylib']
+
+    def _load(self):
+        for name in self._candidates():
             try:
                 lib = ctypes.CDLL(name)
             except OSError:

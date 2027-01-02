@@ -12,9 +12,8 @@ section under the key the file itself carries. The result is byte-identical
 to the original, which the NCA's own name lets us check: an NCA is named for
 the first half of its SHA-256.
 
-zstd and AES come from the system's libzstd and libcrypto through ctypes, the
-way title_ids reaches libsigil. Both are part of every desktop Linux and of
-SteamOS, and neither has a pure-Python form worth carrying.
+Linux keeps its system libzstd/libcrypto ctypes backend. The Windows runtime
+uses Python 3.14's compression.zstd and the cryptography wheel.
 """
 
 import ctypes
@@ -61,6 +60,9 @@ def describe_failure(error):
     """What to tell the user about a failed decompression, in one sentence."""
     text = str(error)
     if isinstance(error, DecompressError) and 'not installed' in text:
+        if os.name == 'nt':
+            return ('Ludo needs its bundled zstd and OpenSSL dependencies to '
+                    'decompress it. Reinstall the Windows x64 package.')
         return ('Ludo needs the zstd and OpenSSL system libraries to '
                 'decompress it, and they are missing.')
     if isinstance(error, OSError) and error.errno == 28:
@@ -143,10 +145,14 @@ def _crypto():
 def available():
     """True when both native libraries load."""
     try:
+        if os.name == 'nt':
+            from compression import zstd  # noqa: F401
+            from cryptography.hazmat.primitives.ciphers import Cipher  # noqa: F401
+            return True
         _zstd()
         _crypto()
         return True
-    except DecompressError:
+    except (DecompressError, ImportError):
         return False
 
 
@@ -154,6 +160,16 @@ class _ZstdStream:
     """Incremental zstd decoder: feed compressed bytes, get decompressed bytes."""
 
     def __init__(self):
+        self._decoder = None
+        self._ctx = None
+        if os.name == 'nt':
+            try:
+                from compression import zstd
+            except ImportError as exc:
+                raise DecompressError('bundled zstd is not installed') from exc
+            self._decoder = zstd.ZstdDecompressor()
+            self.frame_done = False
+            return
         self._lib = _zstd()
         self._ctx = self._lib.ZSTD_createDCtx()
         if not self._ctx:
@@ -163,6 +179,19 @@ class _ZstdStream:
         self.frame_done = False
 
     def feed(self, data):
+        if self._decoder is not None:
+            from compression import zstd
+            try:
+                chunks = []
+                while data:
+                    if self._decoder.eof:
+                        self._decoder = zstd.ZstdDecompressor()
+                    chunks.append(self._decoder.decompress(data))
+                    data = self._decoder.unused_data
+            except zstd.ZstdError as exc:
+                raise DecompressError(f'zstd: {exc}') from exc
+            self.frame_done = self._decoder.eof
+            return b''.join(chunks)
         src = ctypes.create_string_buffer(data, len(data))
         inbuf = _InBuf(ctypes.cast(src, ctypes.c_void_p), len(data), 0)
         chunks = []
@@ -183,6 +212,9 @@ class _ZstdStream:
         return b''.join(chunks)
 
     def close(self):
+        if self._decoder is not None:
+            self._decoder = None
+            return
         if self._ctx:
             self._lib.ZSTD_freeDCtx(self._ctx)
             self._ctx = None
@@ -195,10 +227,17 @@ def _aes_ctr(key, counter, offset, data):
     of ``offset`` below them. An offset inside a block is handled by
     encrypting from the block start and dropping the lead-in.
     """
-    lib = _crypto()
     lead = offset & 0xF
     iv = counter[:8] + struct.pack('>Q', offset >> 4)
     src = b'\0' * lead + data
+    if os.name == 'nt':
+        try:
+            from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        except ImportError as exc:
+            raise DecompressError('bundled OpenSSL is not installed') from exc
+        cipher = Cipher(algorithms.AES(key), modes.CTR(iv)).encryptor()
+        return (cipher.update(src) + cipher.finalize())[lead:]
+    lib = _crypto()
     out = ctypes.create_string_buffer(len(src) + 16)
     outl = ctypes.c_int(0)
     ctx = lib.EVP_CIPHER_CTX_new()

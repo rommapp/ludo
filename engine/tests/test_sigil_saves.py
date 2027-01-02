@@ -123,7 +123,7 @@ def _ps1_card(saves):
 
 
 def _files(root):
-    return sorted(str(p.relative_to(root)) for p in root.rglob('*') if p.is_file())
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file())
 
 
 def ps1_converts_between_cores():

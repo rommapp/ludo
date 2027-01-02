@@ -21,6 +21,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -53,6 +54,19 @@ def drive(path):
     fat = ((length // cluster + 1) * 4 + 0xfff) & ~0xfff
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'wb') as f:
+        if sys.platform == 'win32':
+            # Mark the file sparse before extending it to the retail size.
+            import ctypes
+            import msvcrt
+            returned = ctypes.c_ulong()
+            handle = msvcrt.get_osfhandle(f.fileno())
+            control = ctypes.WinDLL('kernel32', use_last_error=True).DeviceIoControl
+            ptr, dword = ctypes.c_void_p, ctypes.c_ulong
+            control.argtypes = [ptr, dword, ptr, dword, ptr, dword, ctypes.POINTER(dword), ptr]
+            control.restype = ctypes.c_int
+            if not control(
+                    handle, 0x900C4, None, 0, None, 0, ctypes.byref(returned), None):  # FSCTL_SET_SPARSE
+                raise ctypes.WinError(ctypes.get_last_error())
         f.truncate(0x1DD156000)
         f.seek(start)
         f.write(struct.pack('<4sIIIH', b'FATX', 1, 32, 1, 0).ljust(0x1000, b'\xff'))
@@ -90,6 +104,39 @@ def game(title_id):
     return sigil_saves.Game(platform='xbox', save_id=title_id.upper())
 
 
+def write_at_roundtrip(root):
+    """Exercise the V2 callback across the real ABI on a disposable disk."""
+    image = drive(root / 'Kayıtlar' / 'hdd.img')
+    original = image.stat().st_size
+    put(image, OTHER, unit(OTHER, {'slot/data': b'keep'}))
+    writes = []
+    callback = sigil_saves._WRITE_AT_FN
+
+    def record(fn):
+        def write_at(ctx, path, offset, data, size):
+            writes.append((offset, size))
+            return fn(ctx, path, offset, data, size)
+        return callback(write_at)
+
+    with patch.object(sigil_saves, '_WRITE_AT_FN', record):
+        put(image, GAME, unit(GAME, {'slot/data': b'progress'}))
+    assert any(offset > 0 and size > 0 for offset, size in writes)
+    assert image.stat().st_size == original
+
+    # A failed write must reach Python as SIGIL_ERR_IO. Reject the first
+    # callback so even the target game's previous data must be unchanged.
+    with patch.object(sigil_saves, '_WRITE_AT_FN', lambda fn: callback(lambda *_: -1)):
+        try:
+            put(image, GAME, unit(GAME, {'slot/data': b'replacement'}))
+        except sigil_saves.SigilError as exc:
+            assert exc.code == -2
+        else:
+            raise AssertionError('a rejected write_at was reported as a success')
+    assert files(image, GAME)['slot/data'] == b'progress'
+    assert files(image, OTHER)['slot/data'] == b'keep'
+    print(f'PASS: Sigil V2 issued {len(writes)} write_at calls and propagated an I/O error')
+
+
 def manager(tmp, system, disc, cores=None):
     m = wii.manager(tmp / 'saves', disc)
     m.get_games = lambda: [{'rom_id': 7, 'platform_slug': 'xbox', 'is_downloaded': True,
@@ -118,6 +165,7 @@ def main():
         return 0
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
+        write_at_roundtrip(tmp)
         sync_core.cache_dir = lambda: tmp / 'cache'
         hdd = write(tmp / 'home' / 'hdd.img', b'x') or tmp / 'home' / 'hdd.img'
         toml = tmp / 'home' / '.var/app/net.retrodeck.retrodeck/config/xemu/xemu.toml'

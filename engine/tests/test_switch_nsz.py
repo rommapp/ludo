@@ -50,6 +50,9 @@ def test_load():
 
 
 def zstd_compress(data):
+    if os.name == 'nt':
+        from compression import zstd
+        return zstd.compress(data)
     lib = Z._zstd()
     lib.ZSTD_compressBound.restype = ctypes.c_size_t
     lib.ZSTD_compressBound.argtypes = [ctypes.c_size_t]

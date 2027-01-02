@@ -42,3 +42,33 @@ jobs:
       - name: Exercise normal exit, owner loss and forced process-tree cleanup
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.install.outcome == 'success' }}
         run: python desktop/tests/windows_process_tree.py
+
+  embedded-windows:
+    name: Embedded Windows x64 backend
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - name: Read the engine's Sigil pin
+        id: sigil
+        run: |
+          $pin = (Get-Content engine/romm_sync_engine/bin/SIGIL_COMMIT -Raw).Trim()
+          if ($pin -cnotmatch '^[a-f0-9]{40}$') { throw "Invalid Sigil revision" }
+          "revision=$pin" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v5
+        with:
+          repository: rommapp/argosy-sigil
+          ref: ${{ steps.sigil.outputs.revision }}
+          path: sigil-build/source
+          submodules: recursive
+          persist-credentials: false
+      - name: Stage the embedded backend and its native dependencies
+        run: python desktop/tools/prepare_windows_runtime.py --sigil sigil-build/source --output "$env:RUNNER_TEMP/Ludo İzmir 東京"
+      - name: Exercise the backend, archives and save callbacks without system Python on PATH
+        run: '& "$env:RUNNER_TEMP/Ludo İzmir 東京/python/python.exe" -B desktop/tests/windows_runtime.py'

@@ -39,6 +39,10 @@ if __name__ == "__main__" and os.name == "nt" and os.environ.pop("LUDO_OWNER_PIP
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from windows_lifetime import watch_owner
     _owner_stop = watch_owner()
+    if sys.flags.isolated:
+        # The Windows embeddable distribution runs with a private ._pth.
+        from windows_runtime import check_runtime
+        check_runtime()
 
 
 # ── The backend ─────────────────────────────────────────────────────────────

@@ -43,6 +43,17 @@ def main():
         check(f'{arch}/7zz is committed and executable',
               f.is_file() and os.access(f, os.X_OK))
 
+    with mock.patch.object(sys, 'platform', 'win32'), \
+            mock.patch.object(platform, 'machine', return_value='AMD64'), \
+            mock.patch.dict(os.environ, {'ROMM_7ZIP': ''}), \
+            mock.patch.object(shutil, 'which', return_value=None):
+        check('Windows never runs the Linux x86_64 binary', sync_core._find_7z() is None)
+
+    if not sys.platform.startswith('linux'):
+        exe = sync_core._find_7z()
+        if exe:
+            exercise_cli(exe)
+        return 1 if FAILS else 0
     here = BIN / _machine() / '7zz'
     if not here.is_file():
         print(f'SKIP no 7zz for {_machine()}')
@@ -66,8 +77,13 @@ def main():
         check('a 7zz without +x is found and made executable',
               found == str(copy) and os.access(copy, os.X_OK))
 
-    # End to end: a disc-shaped .7z unpacks through _extract_archive.
-    with tempfile.TemporaryDirectory() as d:
+    exercise_cli(here)
+    return 1 if FAILS else 0
+
+
+def exercise_cli(here):
+    # A disc-shaped .7z on a path that needs both spaces and Unicode.
+    with tempfile.TemporaryDirectory(prefix='Ludo İzmir 東京 ') as d:
         src = Path(d) / 'src' / 'Game (Europe)'
         src.mkdir(parents=True)
         (src / 'Game (Europe).cue').write_text('FILE "Game (Europe).bin" BINARY\n')
@@ -75,15 +91,13 @@ def main():
         archive = Path(d) / 'Game (Europe).7z'
         subprocess.run([str(here), 'a', '-bd', str(archive), str(src)],
                        check=True, capture_output=True)
-        with mock.patch.dict(os.environ, {'ROMM_7ZIP': ''}):
+        with mock.patch.dict(os.environ, {'ROMM_7ZIP': str(here)}):
             names = sync_core._archive_member_names(archive)
             out = Path(d) / 'out'
             ok = sync_core._extract_archive(archive, out)
         check('lists the members', any(n.endswith('.cue') for n in names))
         check('extracts the .cue and .bin',
               ok and (out / 'Game (Europe)' / 'Game (Europe).bin').stat().st_size == 4096)
-
-    return 1 if FAILS else 0
 
 
 if __name__ == '__main__':

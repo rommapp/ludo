@@ -2743,7 +2743,8 @@ def _find_7z():
     """Locate a 7-Zip CLI binary, returning its path or None.
 
     Search order: $ROMM_7ZIP env override, the 7zz bundled for this machine in
-    bin/<arch>/ inside this package (SteamOS and handheld distros ship no 7z,
+    bin/<arch>/ on Linux or bin/windows-x86_64/7za.exe on Windows
+    (SteamOS and handheld distros ship no 7z,
     and the Decky zip carries no py7zr), a bin/7zz beside the package, then
     anything on PATH.
     """
@@ -2755,8 +2756,14 @@ def _find_7z():
     here = Path(__file__).resolve().parent
     machine = (_plat.machine() or '').lower()
     machine = {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(machine, machine)
-    for cand in (here / 'bin' / machine / '7zz', here / 'bin' / '7zz',
-                 here.parent / 'bin' / '7zz'):
+    # The two 7zz files in the source tree are Linux ELF binaries.
+    bundled = ()
+    if sys.platform == 'win32' and machine == 'x86_64':
+        bundled = (here / 'bin' / 'windows-x86_64' / '7za.exe',)
+    elif sys.platform.startswith('linux'):
+        bundled = (here / 'bin' / machine / '7zz', here / 'bin' / '7zz',
+                   here.parent / 'bin' / '7zz')
+    for cand in bundled:
         if not cand.is_file():
             continue
         if not os.access(cand, os.X_OK):
@@ -3059,8 +3066,9 @@ def _sevenzip_total_size(exe, archive_path):
     """
     import subprocess, re
     try:
-        out = subprocess.run([exe, 'l', '-slt', str(archive_path)],
-                             capture_output=True, text=True, timeout=60).stdout
+        out = subprocess.run([exe, 'l', '-slt', '-sccUTF-8', str(archive_path)],
+                             capture_output=True, encoding='utf-8', errors='replace', timeout=60,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
     except Exception:
         return 0
     total = 0
@@ -3131,7 +3139,8 @@ def _extract_7z_cli(exe, archive_path, dest_dir, emit):
     total = _sevenzip_total_size(exe, archive_path)
     emit(0)
     cmd = [exe, 'x', '-y', '-bso0', '-bse0', f'-o{dest_dir}', str(archive_path)]
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
     stop = threading.Event()
     def _watch():
