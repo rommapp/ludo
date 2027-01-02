@@ -52,7 +52,7 @@ async function menu(run, { use = ok, open = {}, size = null } = {}) {
   } finally { await browser.close(); await srv.close(); }
 }
 const focusOn = (page, id) => page.waitForFunction((x) => document.activeElement?.dataset.shader === x, id, { timeout: 5000 });
-const behind = (page, src) => page.waitForFunction((x) => document.querySelector(".ig-game")?.getAttribute("src") === x, src, { timeout: 3000 });
+const behind = (page, src) => page.waitForFunction((x) => [...document.querySelectorAll(".ig-game")].pop()?.getAttribute("src") === x, src, { timeout: 3000 });
 const shot = async (page, n) => { if (SHOTS) { await page.waitForTimeout(500); await page.screenshot({ path: `${SHOTS}/${n}.png` }); } };
 
 test("the pictures come by themselves, the slow one when asked", { skip: SKIP }, async () => {
@@ -139,7 +139,7 @@ test("the game stays where Gaming Mode's picture had it", { skip: SKIP }, async 
   await menu(async (page) => {
     await page.keyboard.press("ArrowRight");
     await behind(page, pic("blue"));
-    const at = await page.evaluate(() => { const r = document.querySelector(".ig-game").getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); });
+    const at = await page.evaluate(() => { const r = document.querySelector(".ig-look").getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); });
     assert.deepEqual(at, [170, 40, 941, 720]);
   }, { open: { game_size: null, picture_size: [1920, 1080] }, size: [1411, 1080] });
 });

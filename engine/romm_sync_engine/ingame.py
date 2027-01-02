@@ -309,9 +309,12 @@ class InGame(StateNotes):
         try:
             import psutil
             for p in psutil.process_iter(['name', 'cmdline', 'uids']):
-                if p.info['name'] == 'retroarch' and p.info['uids'] \
-                        and p.info['uids'].real == os.getuid() \
-                        and str(self.content) in (p.info['cmdline'] or []):
+                cmd = p.info['cmdline'] or []
+                # A core can rename the process (PPSSPP does): the program's own
+                # name still says what it is.
+                if (p.info['name'] == 'retroarch' or cmd and Path(cmd[0]).name == 'retroarch') \
+                        and p.info['uids'] and p.info['uids'].real == os.getuid() \
+                        and str(self.content) in cmd:
                     return p.pid
         except Exception:
             pass

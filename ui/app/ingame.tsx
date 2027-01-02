@@ -20,7 +20,7 @@ import { CORE_SETTINGS_CSS, CoreChanges, changesText, CoreSettingsList } from ".
 import { runLaunch } from "./launch";
 import { GameCover } from "./media";
 import { pollEvery } from "./poll";
-import { ShaderRow, SHADERS_CSS } from "./shaders";
+import { ShaderRow, SHADERS_CSS, withoutPause } from "./shaders";
 import { V2 } from "./theme";
 
 type Section = 'load' | 'disc' | 'exit' | 'core' | 'ask' | 'shader';
@@ -281,30 +281,30 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
   // Drawn as large as the game was. It need not have filled the screen: with
   // whole multiples of the console's pixels, or inside a bezel, it doesn't.
   const [fit, setFit] = useState<any>(null);
+  const [lookFit, setLookFit] = useState<any>(null);
   useLayoutEffect(() => {
-    const size = look ? shots[look]?.size : info.game_size;
-    if (!size) { setFit(null); return; }
     // The window it is drawn in: Steam runs this in another, which has no size.
     const win = root.current?.ownerDocument.defaultView ?? window;
-    const measure = () => {
+    const place = (size?: [number, number] | null, part = false) => {
+      if (!size) return null;
       const px = win.devicePixelRatio || 1, z = (root.current as any)?.currentCSSZoom || 1;
       // A shader's picture is the game alone. Gaming Mode's first one was all of
       // the game's window, shown as large as fits: the game keeps its part of it.
-      const whole = look && !info.game_size ? info.picture_size : null;
+      const whole = part && !info.game_size ? info.picture_size : null;
       if (whole) {
         const r = inPage(root.current?.getBoundingClientRect())!, k = Math.min(r.width / whole[0], r.height / whole[1]);
         const width = size[0] * k, height = size[1] * k;
-        setFit({ width, height, margin: 0, left: (r.width - width) / 2, top: (r.height - height) / 2 });
-        return;
+        return { width, height, margin: 0, left: (r.width - width) / 2, top: (r.height - height) / 2 };
       }
       // One much smaller than the screen is the console's bare picture, which
       // RetroArch gives when it can't read the screen's: that says nothing.
       const real = size[1] * 2 >= win.innerHeight * px || size[0] * 2 >= win.innerWidth * px;
       // An odd pixel left over goes to the right and below, as RetroArch has it.
       const at = (screen: number, own: number) => Math.max(0, Math.floor((Math.round(screen * px) - own) / 2)) / px / z;
-      setFit(real ? { width: size[0] / px / z, height: size[1] / px / z, margin: 0,
-        left: at(win.innerWidth, size[0]), top: at(win.innerHeight, size[1]) } : null);
+      return real ? { width: size[0] / px / z, height: size[1] / px / z, margin: 0,
+        left: at(win.innerWidth, size[0]), top: at(win.innerHeight, size[1]) } : null;
     };
+    const measure = () => { setFit(place(info.game_size)); setLookFit(place(look ? shots[look]?.size : null, true)); };
     measure();
     win.addEventListener('resize', measure);
     return () => win.removeEventListener('resize', measure);
@@ -610,8 +610,9 @@ function InGameMenu({ info, closeModal }: { info: InGameInfo; closeModal?: () =>
     <Frame {...(live ? {} : { bHideCloseIcon: true, className: 'ig', closeModal: back, 'aria-label': title }) as any} onCancel={back}>
       <style>{CSS}</style>
       <div ref={root} {...(live ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})} className={`ig-root${live && !info.picture ? ' ig-live' : ''}${up ? ' ig-shown' : ''}${sec ? ` ig-sec-${sec}` : ''}${leaving ? ' ig-leaving' : ''}${peek ? ' ig-peek' : ''}`}>
-        {info.picture || look ? <img ref={picture} className={`ig-game${look ? ' ig-look' : ''}`} style={fit ?? undefined} src={(look && shots[look]?.picture) || info.picture!} alt="" />
+        {info.picture ? <img ref={picture} className="ig-game" style={fit ?? undefined} src={info.picture} alt="" />
           : live ? null : <div className="ig-art" aria-hidden><GameCover romId={info.rom_id} hasCover radius="0px" /></div>}
+        {look && shots[look] && <img className="ig-game ig-look" style={{ ...lookFit, clipPath: withoutPause(shots[look].size) }} src={shots[look].picture} alt="" />}
         <Backdrop picture={info.picture} bare={live} deep={false} />
         <Backdrop picture={info.picture} bare={live} deep whole={whole.current} />
         <div className="ig-ui">
