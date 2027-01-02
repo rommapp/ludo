@@ -504,6 +504,41 @@ test("decky: our own launch is left alone, and the session end returns focus", a
   host.launcher.stop();
 });
 
+for (const late of [false, true]) test(`decky: a game started again isn't covered by the library${late ? ", when Steam reports the old one's end late" : ""}`, async () => {
+  const appid = 889;
+  stubSteamClient({ shortcuts: { [appid]: { display_name: "RomM", app_type: 1073741824 } } });
+  const { host } = await loadShell(DECKY, { deckyUi: true });
+  const at = (pathname) => { globalThis.__stubRouter.WindowStore.GamepadUIMainWindowInstance.m_history = { location: { pathname } }; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const running = (on) => {
+    globalThis.window.SteamUIStore = { RunningApps: on ? [{ appid }] : [] };
+    globalThis.__onLifetime({ bRunning: on, unAppID: appid });
+  };
+  let opened = 0;
+  host.launcher.start({ openLibrary: () => { opened++; at("/romm-sync-library"); }, isOwnRoute: (p) => p.startsWith("/romm-sync") });
+  await host.launcher.hasTile();
+  await host.launcher.launchTile();
+  running(true);
+  at("/library/app/889");
+  // As timed on a Deck: 0.9 s from the end of one to the start of the next,
+  // which Ludo can have asked for before that end.
+  if (late) await host.launcher.launchTile();
+  running(false);
+  await wait(900);
+  assert.equal(opened, 1, "back to the library in between");
+  if (!late) await host.launcher.launchTile();
+  running(true);
+  at("/apprunning");
+  await wait(1500);
+  assert.equal(opened, 1, "the library was put over the new game");
+  assert.equal(host.launcher.sessionRunning(), true, "the new game is the session");
+  // And its own end still leads back.
+  running(false);
+  await wait(400);
+  assert.equal(opened, 2, "no way back after the second game");
+  host.launcher.stop();
+});
+
 // ── A game's own shortcut: platform collection, and a slow launch (#170) ────
 
 /** A Steam with collections, on top of stubSteamClient. The backend's registry

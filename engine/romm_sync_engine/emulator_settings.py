@@ -230,7 +230,7 @@ DOLPHIN = (
     _s(SCREEN, SCALING, SCALING_INFO, ('Enhancements', 'OutputResampling'),
        (('0', 'Automatic'), ('1', 'Bilinear'), ('2', 'B-Spline'), ('3', 'Mitchell-Netravali'),
         ('4', 'Catmull-Rom'), ('5', 'Sharp bilinear'), ('6', 'Area')), '0'),
-    _s(PICTURE, TV, TV_INFO, ('Enhancements', 'PostProcessingShader'),
+    _s(SCREEN, TV, TV_INFO, ('Enhancements', 'PostProcessingShader'),
        (('', 'Off'), ('crt_pi', 'CRT Pi'), ('crt_lottes_fast', 'Lottes CRT')), ''),
     _s(SCREEN, VSYNC, VSYNC_INFO, ('Hardware', 'VSync'), TRUE_FALSE, 'False'),
     _s(SCREEN, FPS, FPS_INFO, ('Settings', 'ShowFPS'), TRUE_FALSE, 'False'),
@@ -435,7 +435,7 @@ def _dolphin(exe, _settings):
         # The television ones came with version 2612.
         if setting != 'Enhancements/PostProcessingShader':
             return ()
-        have = dolphin_standalone.shaders(exe, [p.pid for p in processes('dolphin')])
+        have = dolphin_standalone.shaders(exe, processes('dolphin'))
         return {'crt_pi', 'crt_lottes_fast'} - have
     return Place(Ini, config / 'GFX.ini', data / 'GameSettings', sparse=True,
                  starts_empty=config.is_dir(), lacks=lacks,
