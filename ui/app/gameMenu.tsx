@@ -17,6 +17,7 @@ import { V2_FOCUS_STYLE } from "./focus";
 import { MODAL_SCRIM_INSET, ToastCover, UserMenuRow, wrapMenu } from "./kit";
 import { _forceGamepadFocus } from "./shell";
 import { useGameSteamShortcut } from "./steamShortcut";
+import { useHasLocalSaves } from "./deleteGame";
 
 export type GameMenuSpec = {
   romId: number;
@@ -49,6 +50,8 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
   useEffect(() => { const t = setTimeout(() => { if (panelRef.current) _forceGamepadFocus(panelRef.current); }, 60); return () => clearTimeout(t); }, []);
   const steam = useGameSteamShortcut(spec.romId, spec.name, spec.downloaded || !spec.noFile);
   const [armed, setArmed] = useState(false);
+  // An orphan's page already says more than this.
+  const takesSaves = useHasLocalSaves(spec.romId, armed && !spec.deleteLabel);
   const close = () => closeModal?.();
   const run = (fn: () => void) => () => { close(); fn(); };
   const sub = [spec.platform || '', spec.downloaded ? t('tile.downloaded') : ''].filter(Boolean).join('  ·  ');
@@ -135,6 +138,11 @@ function GameMenuModal({ spec, closeModal }: { spec: GameMenuSpec; closeModal?: 
                 label={armed ? (spec.deleteLabel || t('menu.confirmDelete')) : t('menu.delete')}
                 okHint={armed ? t('menu.confirmDelete') : t('menu.delete')}
                 onSelect={() => { if (armed) run(spec.onDelete!)(); else setArmed(true); }} />
+              {takesSaves && (
+                <div style={{ fontSize: '11.5px', color: V2.fg2, lineHeight: 1.35, padding: '4px 10px 6px' }}>
+                  {t('deleteGame.takesSaves')}
+                </div>
+              )}
             </>
           )}
         </Focusable>

@@ -4,7 +4,7 @@ import { LibGame, LibGroup } from "./types";
 import { _dlSucceeded, _setDlActive, awaitDownload, claimDownloadStart, releaseDownloadStart, runCollectionBatch, useDownloadProgress, useIsDownloading } from "./downloads";
 import { V2, fmtPlayTime, roundBtn} from "./theme";
 import { useCollectionSync, useOffline, useSaveActivityFor} from "./status";
-import { deleteCollectionRoms, deleteGame, downloadGame, getLibraryGames, getLocalDiscs, getLocalSiblings, resyncPlatform, toggleCollectionSync, getStateThumbnails, resolveSaveConflict } from "./rpc";
+import { countLocalSaves, deleteCollectionRoms, downloadGame, getLibraryGames, getLocalDiscs, getLocalSiblings, resyncPlatform, toggleCollectionSync, getStateThumbnails, resolveSaveConflict } from "./rpc";
 import { host, Focusable, GamepadButton, Menu, MenuItem, showContextMenu, showModal, ModalRoot } from "@ludo/host";
 import { toaster } from "./toast";
 import { maybePromptSwitchFirmware } from "./firmware";
@@ -20,6 +20,7 @@ import { MdFlashOn } from "react-icons/md";
 import { _forceGamepadFocus } from "./shell";
 import { BiosDetailModal } from "./pages/bios";
 import { openGameMenu } from "./gameMenu";
+import { deleteGameAsking } from "./deleteGame";
 import { launchGameSmart, offerCoreInstall, cannotLaunch, runLaunch} from "./launch";
 import { askSaveConflict } from "./saveConflict";
 import { askPs3Link } from "./ps3Link";
@@ -707,8 +708,9 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
     if (busy) return;
     setBusy('delete');
     try {
-      const r = await deleteGame(game.rom_id);
-      if (r?.success) {
+      const r = await deleteGameAsking(game.rom_id, game.name);
+      if (!r) return;
+      if (r.success) {
         setDl(false); libCacheSetDownloaded(game.rom_id, false);
         // The backend takes the other versions with it.
         setDownloadedRegionIds(new Set());
@@ -734,7 +736,8 @@ export const GameTile = memo(function GameTile({ game, onOpen, onActiveCover, fo
       return;
     }
     if (confirmDelete) { doDelete(); return; }
-    toaster.toast({ title: t('tile.deleteAsk'), body: t('tile.pressAgainDelete', { name: game.name }) });
+    void countLocalSaves(game.rom_id).catch(() => 0).then((n) => toaster.toast({ title: t('tile.deleteAsk'),
+      body: t(n > 0 ? 'tile.pressAgainDeleteSaves' : 'tile.pressAgainDelete', { name: game.name }) }));
     setConfirmDelete(true);
     if (confirmTimer.current) clearTimeout(confirmTimer.current);
     confirmTimer.current = setTimeout(() => setConfirmDelete(false), 3000);
